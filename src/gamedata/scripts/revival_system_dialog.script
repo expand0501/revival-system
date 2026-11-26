@@ -1,0 +1,728 @@
+-- Revival System 1.0.0 by Expand
+-- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
+-- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
+-- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
+--   mode "stay") until the dialog (gameplay\dialogs_revival_system.xml) is over: pay, debt or refuse.
+-- * A debt is a PDA task with a marker on the rescuer (misc\task\tm_revival_system.ltx, at most 5). While it is open he
+--   greets the player with it. Unpaid at the deadline or cancelled: goodwill loss. Rescuer dead: void, no penalty.
+-- No polling of its own: the dialog uses a time event only while it lasts, the debts use the task manager's check.
+
+local floor, max, min = math.floor, math.max, math.min
+
+local DATA_VERSION = 1
+local SLOTS = 5
+local TALK, DEBT = "revival_system_talk", "revival_system_debt"  -- dialog ids; DEBT is also the functor name
+local BASE_FRIEND, BASE_NEUTRAL = 3000, 6000
+local KILL_MIN, KILL_MAX, KILL_POWER = 500, 3000, 27000  -- RU per enemy killed, by rank / mutant class (fight script's power)
+local CARRY_FEE, CARRY_STEP = 1000, 10  -- RU per CARRY_STEP game minutes carried
+local CAP = 30000
+local LOSS_REFUSE, LOSS_UNPAID = 200, 400
+local ENEMIES = -1000             -- attitude at or below = hostile (game_relations.ENEMIES)
+local GW_MAX_DEFAULT = 3000       -- community goodwill upper limit when game_relations.ltx can't be read
+local OPEN_DELAY, OPEN_MAX, REOPEN = 800, 15000, 3  -- ms after the wake-up, ms to get it open, times
+
+local cur = nil      -- the dialog after the wake-up (nil = none); never saved
+local debts = {}     -- [slot] = { id, sec, sname, name, comm, sum, loss, t (CTime table), h, done }
+local cache = {}     -- [slot] = { t = CTime, hour, title, descr }; not saved
+local armed = {}     -- [npc id] = true: our debt dialog is his start dialog now
+
+local debug = false  -- MCM "Debug", set by the core
+
+local function log(fmt, ...)
+	if debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+local function tr(id)
+	return game.translate_string("st_revival_system_" .. id)
+end
+
+-- MCM "pay_cancel" (0.8.3): the task status check closes every debt, no new ones
+local cancel = false
+function set_cancel(on)
+	cancel = on and true or false
+end
+
+function set_debug(on)
+	debug = on and true or false
+end
+
+-- 0.9.15 (Expand): the camera turns to the savior's face while his talk after the wake-up is open, like Dynamic Dialog UI
+-- (Demonized, base GAMMA) does for every dialog; nothing when that mod tracks the NPC itself. The engine turns the camera
+-- smoothly and stops at the point (CCameraFirstEye::UpdateLookat, modded exes); re-aimed on the dialog's 0.25 s tick.
+local look = true    -- MCM "talk_look"
+local looking = false
+function set_look(on)
+	look = on and true or false
+end
+
+local function ddui_tracks()
+	local m = dialog_fov  -- Dynamic Dialog UI's module, nil when not installed
+	local s = type(m) == "table" and type(m.settings) == "table" and m.settings
+	return s and s.enabled ~= false and s.track_npc ~= false and true or false
+end
+
+local function look_at(o)
+	local actor = db.actor
+	if not (look and actor and o and actor.actor_look_at_point) or ddui_tracks() then
+		return
+	end
+	local p = utils_obj.safe_bone_pos(o, "bip01_head")
+	if p then
+		actor:actor_look_at_point(p)
+		if not looking then
+			looking = true
+			log("payment: camera turns to the savior")
+		end
+	end
+end
+
+local function stop_look()
+	if not looking then
+		return
+	end
+	looking = false
+	local actor = db.actor
+	if actor and actor.actor_stop_look_at_point then
+		actor:actor_stop_look_at_point()
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- price
+------------------------------------------------------------------------------------------------------------------
+-- RU for one killed enemy of this power (rank, or mutant class x 27000)
+function kill_fee(power)
+	return KILL_MIN + (KILL_MAX - KILL_MIN) * max(0, min(1, (tonumber(power) or 0) / KILL_POWER))
+end
+
+-- the rescuer's faction for goodwill (traders and the like have no player relation)
+local function faction_of(o)
+	local c = character_community(o)
+	if c == nil or c == "" or c == "trader" or c == "monster" or c == "actor" then
+		return "stalker"
+	end
+	return c
+end
+
+-- d: kills_fee (RU), minutes (carried), pct (MCM price, %). Returns the price and the rounded parts for the log.
+local function price_of(d, o, comm)
+	local base = o:relation(db.actor) == game_object.friend and BASE_FRIEND or BASE_NEUTRAL
+	local goodwill = relation_registry.community_goodwill(comm, AC_ID) or 0
+	local rel = max(0.75, min(1.25, 1 - goodwill / 6000))
+	local pct = max(0, tonumber(d.pct) or 100) / 100
+	local carry = floor((tonumber(d.minutes) or 0) / CARRY_STEP) * CARRY_FEE
+	local sum = (base + (tonumber(d.kills_fee) or 0) + carry) * rel * pct
+	sum = max(100, min(CAP * pct, sum))
+	return floor(sum / 100 + 0.5) * 100, base, carry, rel
+end
+
+-- highest community goodwill the game allows ([action_points] community_goodwill_limits, read once)
+local gw_max = nil
+local function goodwill_max()
+	if not gw_max then
+		local s = ini_sys and ini_sys:r_string_ex("action_points", "community_goodwill_limits")
+		local hi = s and tonumber(string.match(s, "^%s*%-?%d+%s*,%s*(%-?%d+)"))
+		gw_max = hi and hi > 0 and hi or GW_MAX_DEFAULT
+	end
+	return gw_max
+end
+
+-- 0.9.11 (Expand): extra share for a debt, 0 at the highest goodwill with his faction, `top` (MCM, 0.5 by default) at the lowest
+-- goodwill at which he is still not hostile to the player. That limit is where his whole attitude (general_goodwill:
+-- faction goodwill + faction relation + personal + rank / reputation) would reach the hostile line with everything else unchanged.
+local function debt_markup(o, comm, top)
+	top = max(0, tonumber(top) or 0)
+	if top <= 0 then
+		return 0, 0, 0
+	end
+	local g = relation_registry.community_goodwill(comm, AC_ID) or 0
+	local att = o:general_goodwill(db.actor) or g
+	local hi = goodwill_max()
+	local lo = g - (att - ENEMIES) + 1  -- goodwill at which his attitude would be one point above hostile
+	if hi <= lo then
+		return 0, g, lo
+	end
+	return top * max(0, min(1, (hi - g) / (hi - lo))), g, lo
+end
+
+local function round100(x)
+	return floor(x / 100 + 0.5) * 100
+end
+
+local function is_companion(o)
+	if o:has_info("npcx_is_companion") then
+		return true
+	end
+	local sq = get_object_squad(o)
+	return sq and axr_companions and axr_companions.companion_squads and axr_companions.companion_squads[sq.id] ~= nil or false
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- goodwill
+------------------------------------------------------------------------------------------------------------------
+local function lose_goodwill(comm, amount, why)
+	amount = floor(tonumber(amount) or 0)
+	if amount <= 0 or not comm then
+		return
+	end
+	relation_registry.change_community_goodwill(comm, AC_ID, -amount)
+	if dialogs_mlr and dialogs_mlr.show_goodwill_change_message then
+		dialogs_mlr.show_goodwill_change_message(comm, nil, nil, false)
+	end
+	log("payment: goodwill with %s -%d (%s)", comm, amount, why)
+end
+
+local function news(text)
+	if db.actor then
+		db.actor:give_game_news(tr("debt"), text, "ui_inGame2_PD_Otmecheniy_zonoy", 0, 10000)
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- debts
+------------------------------------------------------------------------------------------------------------------
+local function slot_of(task_id)
+	local n = type(task_id) == "string" and tonumber(string.match(task_id, "^revival_system_debt_(%d+)$"))
+	return n and n >= 1 and n <= SLOTS and n or nil
+end
+
+local function debt_of(id)
+	for i = 1, SLOTS do
+		local r = debts[i]
+		if r and r.id == id and not r.done then
+			return r, i
+		end
+	end
+	return nil
+end
+
+local function free_slot()
+	local tm = task_manager.get_task_manager()
+	for i = 1, SLOTS do
+		local tid = "revival_system_debt_" .. i
+		if not debts[i] and not tm.task_info[tid] and not (db.actor and db.actor:get_task(tid, true)) then
+			return i
+		end
+	end
+	return nil
+end
+
+-- game hours left (negative = over)
+local function hours_left(slot)
+	local r = debts[slot]
+	local c = cache[slot]
+	if not c then
+		c = {}
+		cache[slot] = c
+	end
+	if not c.t then
+		local ok, t = pcall(utils_data.CTime_from_table, r.t)
+		if not (ok and t) then
+			err("debt %d: saved time unreadable, starts again now", slot)
+			t = game.get_game_time()
+			r.t = utils_data.CTime_to_table(t)
+		end
+		c.t = t
+	end
+	return r.h - game.get_game_time():diffSec(c.t) / 3600
+end
+
+-- his start dialog: ours, or what the meet scheme / his profile has
+local function arm(o, on)
+	local id = o:id()
+	if on then
+		o:set_start_dialog(DEBT)
+		armed[id] = true
+		return
+	end
+	armed[id] = nil
+	local st = db.storage[id]
+	local sd = st and st.meet and st.meet.meet_manager and st.meet.meet_manager.startdialog
+	if sd and sd ~= "nil" and sd ~= "" then
+		o:set_start_dialog(sd)
+	else
+		o:restore_default_start_dialog()
+	end
+end
+
+-- the debt for d (the dialog's data); an open debt to the same rescuer grows and starts again. Returns true if kept.
+local function add_debt(d, why)
+	if cancel then
+		return false
+	end
+	local now = utils_data.CTime_to_table(game.get_game_time())
+	local r, slot = debt_of(d.id)
+	local sum = d.debt_sum or d.price
+	if r then
+		r.sum, r.loss, r.t, r.h = r.sum + sum, max(r.loss, d.loss_unpaid), now, d.hours
+		cache[slot] = nil
+		log("payment: debt %d to %s grows to %d (%s)", slot, r.name, r.sum, why)
+		return true
+	end
+	local se = alife_object(d.id)
+	slot = se and free_slot()
+	if not slot then
+		return false
+	end
+	debts[slot] = { id = d.id, sec = d.sec, sname = se:name(), name = d.name, comm = d.comm, sum = sum, loss = d.loss_unpaid,
+		t = now, h = d.hours }
+	cache[slot] = nil
+	task_manager.get_task_manager():give_task("revival_system_debt_" .. slot, nil)
+	log("payment: debt %d to %s, %d RU in %d h (%s)", slot, d.name, sum, d.hours, why)
+	return true
+end
+
+local function text_of(slot, field)
+	local r = debts[slot]
+	if not r then
+		return tr("debt")
+	end
+	local left = max(0, floor(hours_left(slot)))
+	local c = cache[slot]
+	if c.hour ~= left or c.sum ~= r.sum then
+		c.hour, c.sum = left, r.sum
+		c.title = strformat(tr("debt_title"), r.sum, r.name)
+		c.descr = strformat(tr("debt_descr"), r.name, r.sum, floor(left / 24), left % 24)
+	end
+	return field == "title" and c.title or c.descr
+end
+
+-- task_functor: title, descr, target
+local function functor(task_id, field)
+	local slot = slot_of(task_id)
+	if not slot then
+		return nil
+	end
+	if field == "target" then
+		local r = debts[slot]
+		return r and not r.done and r.id or nil
+	end
+	return text_of(slot, field)
+end
+
+-- task_status_functor, 1-2 x per second while the task is open (task_manager)
+local function status(tsk, task_id)
+	local slot = slot_of(task_id)
+	local r = slot and debts[slot]
+	if not r then
+		return slot and "fail" or nil
+	end
+	if r.done then
+		return r.done
+	end
+	if cancel then
+		r.done = "fail"  -- no goodwill loss (debt_end)
+		news(strformat(tr("debt_cancelled"), r.name))
+		log("payment: debt %d to %s cancelled (MCM)", slot, r.name)
+		return r.done
+	end
+	local se = alife_object(r.id)
+	if not (se and se:name() == r.sname and se:alive()) then
+		r.done = "fail"
+		news(strformat(tr("debt_void"), r.name))
+		log("payment: debt %d is void, %s is dead or gone", slot, r.name)
+		return r.done
+	end
+	if hours_left(slot) <= 0 then
+		r.done = "fail"
+		news(strformat(tr("debt_late"), r.name))
+		lose_goodwill(r.comm, r.loss, "debt not paid in time")
+		return r.done
+	end
+	local o = level.object_by_id(r.id)
+	if not o then
+		armed[r.id] = nil
+	elseif not armed[r.id] and not (cur and cur.id == r.id) and o:alive() and not o:is_talking() then
+		arm(o, true)
+	end
+	return nil
+end
+
+-- on_complete / on_fail / on_cancel of the task: the record goes; a task ended by something else counts as unpaid
+local function debt_end(actor, npc, p)
+	local slot = p and tonumber(p[1])
+	local r = slot and debts[slot]
+	if not r then
+		return
+	end
+	debts[slot], cache[slot] = nil, nil
+	if not r.done then
+		lose_goodwill(r.comm, r.loss, "debt task cancelled")
+	end
+	local o = level.object_by_id(r.id)
+	if o and armed[r.id] then
+		arm(o, false)
+	end
+	armed[r.id] = nil
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- dialog after the wake-up
+------------------------------------------------------------------------------------------------------------------
+local tick
+
+local function finish(why)
+	local d = cur
+	cur = nil
+	RemoveTimeEvent("revival_system_dialog", "tick")
+	stop_look()
+	if not d then
+		return
+	end
+	local o = level.object_by_id(d.id)
+	if o and o:section() == d.sec then
+		o:allow_break_talk_dialog(true)
+		arm(o, debt_of(d.id) ~= nil)
+	end
+	if revival_system_help.target() == d.id then
+		revival_system_help.clear()
+	end
+	log("payment: dialog over (%s, %s)", tostring(d.answer), why)
+end
+
+-- the dialog never opened or was broken off without an answer: he keeps it as a debt
+local function no_answer(why)
+	local d = cur
+	if d and not d.answer and not d.free then
+		d.answer = add_debt(d, why) and "debt" or "none"
+		if d.answer == "debt" then
+			news(strformat(tr("debt_auto"), d.name, d.debt_sum or d.price))
+		end
+	end
+	finish(why)
+end
+
+-- d: id, sec, name (the savior), cause, names (killed stalkers), more (of them), mutants (killed), kills_fee, place, minutes, pct, gw, hours,
+-- interest (MCM, % for the debt at the worst goodwill), quick (quick revival: story and thanks only), meds (name of the medicine used),
+-- nopay (MCM payment off or "Cancel all debts" on: story and thanks only)
+function begin(d)
+	if cur then
+		no_answer("a new rescue")
+	end
+	local o = d and d.id and level.object_by_id(d.id)
+	if not (db.actor and o and IsStalker(o) and o:alive() and o:section() == d.sec) then
+		return false
+	end
+	d.comm = faction_of(o)
+	d.companion = is_companion(o)
+	-- 0.9.11 (Expand): a quick revival is talked about, never paid; 0.9.15: nor with payment off in MCM (d.nopay)
+	d.free = d.companion or d.quick or d.nopay and true or false
+	local gw = max(0, tonumber(d.gw) or 100) / 100
+	d.loss_refuse, d.loss_unpaid = floor(LOSS_REFUSE * gw + 0.5), floor(LOSS_UNPAID * gw + 0.5)
+	d.hours = max(1, floor(tonumber(d.hours) or 72))
+	local base, carry, rel
+	d.price, base, carry, rel = price_of(d, o, d.comm)
+	local g, lo
+	d.markup, g, lo = debt_markup(o, d.comm, (tonumber(d.interest) or 50) / 100)
+	d.debt_sum = max(d.price, round100(d.price * (1 + d.markup)))
+	d.markup_pct = floor((d.debt_sum / d.price - 1) * 100 + 0.5)
+	d.t0, d.tries = time_global(), 0
+	cur = d
+	log("payment: %s (%s, %s) asks %d RU (base %d, kills %.0f, carry %d, relation x%.2f, MCM %s %%), debt %d RU (+%d %%: goodwill %d, not hostile from %d to %d)",
+		d.name, d.comm, d.companion and "companion, free" or (d.quick and "quick revival, free")
+			or (d.nopay and "payment off, free" or "paid"), d.price, base,
+		d.kills_fee or 0, carry, rel, tostring(d.pct), d.debt_sum, d.markup_pct, g, lo, goodwill_max())
+	revival_system_help.set_target(d.id, nil, "stay")
+	RemoveTimeEvent("revival_system_dialog", "tick")
+	CreateTimeEvent("revival_system_dialog", "tick", 0.25, tick)
+	return true
+end
+
+-- the player goes down again
+function abort(why)
+	if cur then
+		no_answer(why or "interrupted")
+	end
+end
+
+function active()
+	return cur
+end
+
+function debts_open()
+	return debts
+end
+
+tick = function()
+	local d, actor = cur, db.actor
+	if not d then
+		return true
+	end
+	ResetTimeEvent("revival_system_dialog", "tick", 0.25)
+	if not (actor and actor:alive()) then
+		cur = nil
+		return true
+	end
+	local now = time_global()
+	local o = level.object_by_id(d.id)
+	if o and o:section() == d.sec and not o:alive() then
+		d.answer = d.answer or "dead"
+		finish("the rescuer died")
+		return true
+	end
+	if actor:is_talking() then
+		if d.called and not d.opened then
+			d.opened = now
+			log("payment: dialog opened")
+		end
+		if d.opened and o and o:alive() then
+			look_at(o)
+		end
+		return false
+	end
+	stop_look()
+	if d.answer then
+		finish("answered")
+		return true
+	end
+	if d.opened then  -- closed without an answer
+		d.opened, d.called = nil, nil
+		d.t0 = now
+		d.tries = d.tries + 1
+	end
+	if d.tries >= REOPEN or now - d.t0 > OPEN_MAX then
+		no_answer(d.tries > 0 and "broken off" or "could not be opened")
+		return true
+	end
+	if not o or now - d.t0 < OPEN_DELAY or IsWounded(o) or o:best_enemy() or not main_hud_shown() then
+		return false
+	end
+	o:enable_talk()
+	o:set_start_dialog(TALK)
+	o:allow_break_talk_dialog(false)
+	actor:run_talk_dialog(o, true)
+	d.called = true
+	return false
+end
+
+-- phrases: preconditions, actions, texts (gameplay\dialogs_revival_system.xml)
+function is_free()
+	return not cur or cur.free and true or false
+end
+
+function is_paid()
+	return not is_free()
+end
+
+function can_pay()
+	return cur and db.actor:money() >= cur.price or false
+end
+
+function can_debt()
+	return cur and (debt_of(cur.id) ~= nil or free_slot() ~= nil) or false
+end
+
+function on_free()
+	if cur then
+		cur.answer = "free"
+	end
+end
+
+local function take_money(npc, sum)
+	local actor = db.actor
+	if not (npc and actor) or actor:money() < sum then
+		return false
+	end
+	dialogs.relocate_money(npc, sum, "out")
+	return true
+end
+
+function on_pay(a, b)
+	local npc = a and b and dialogs.who_is_npc(a, b)
+	if cur and not cur.answer and take_money(npc, cur.price) then
+		cur.answer = "paid"
+		log("payment: %d RU paid", cur.price)
+	end
+end
+
+function on_debt()
+	if cur and not cur.answer then
+		cur.answer = add_debt(cur, "agreed") and "debt" or "none"
+	end
+end
+
+function on_refuse()
+	if cur and not cur.answer then
+		cur.answer = "refused"
+		lose_goodwill(cur.comm, cur.loss_refuse, "refused to pay")
+	end
+end
+
+-- what put the player down (0.7.1): d.why = the exact line (aft.why of the core), else the general one of the cause
+local function reason(d)
+	if d.why then
+		local id = "st_revival_system_talk_why_" .. d.why
+		local s = game.translate_string(id)
+		if s and s ~= id then
+			return strformat(s, d.why_name and game.translate_string(d.why_name) or "-")
+		end
+	end
+	return tr("talk_cause_" .. tostring(d.cause))
+end
+
+function text_story()
+	local d = cur
+	if not d then
+		return tr("talk_hello")
+	end
+	local p = { tr("talk_hello"), reason(d) }
+	if d.names and #d.names > 0 then
+		local list = table.concat(d.names, ", ")
+		if (d.more or 0) > 0 then
+			list = strformat(tr("talk_more"), list, d.more)
+		end
+		p[#p + 1] = strformat(tr("talk_killed"), list)
+	end
+	if (d.mutants or 0) > 0 then
+		p[#p + 1] = strformat(tr("talk_mutants"), d.mutants)
+	end
+	if d.quick then
+		p[#p + 1] = d.meds and strformat(tr("talk_quick_meds"), d.meds) or tr("talk_quick")
+	elseif d.place then
+		local m = floor(d.minutes or 0)
+		p[#p + 1] = strformat(tr("talk_carried"), d.place, floor(m / 60), m % 60)
+	end
+	return table.concat(p, " ")
+end
+
+function text_price()
+	local d = cur
+	if not d then
+		return tr("talk_hello")
+	end
+	local o = level.object_by_id(d.id)
+	local friend = o and o:relation(db.actor) == game_object.friend
+	local s = strformat(tr(friend and "talk_price_friend" or "talk_price"), d.price)
+	-- 0.9.11 (Expand): the debt costs more the less his faction trusts the player
+	if (d.markup_pct or 0) > 0 then
+		return s .. " " .. strformat(tr("talk_price_debt"), d.debt_sum, d.markup_pct)
+	end
+	return s .. " " .. tr("talk_price_debt_none")
+end
+
+function text_pay()
+	return strformat(tr("talk_pay"), cur and cur.price or 0)
+end
+
+function text_debt_offer()
+	return strformat(tr("talk_debt_sum"), cur and (cur.debt_sum or cur.price) or 0)
+end
+
+function text_deadline()
+	local d = cur
+	local h = d and d.hours or 0
+	if d and (d.markup_pct or 0) > 0 then
+		return strformat(tr("talk_deadline_more"), d.debt_sum, floor(h / 24), h % 24)
+	end
+	return strformat(tr("talk_deadline"), floor(h / 24), h % 24)
+end
+
+-- the debt dialog: the NPC talked to
+local function talk_debt(a, b)
+	local npc
+	if a and b then
+		npc = dialogs.who_is_npc(a, b)
+	else
+		npc = a
+	end
+	if not (npc and npc.id) or npc:id() == AC_ID then
+		return nil
+	end
+	local r, slot = debt_of(npc:id())
+	return r, slot, npc
+end
+
+function can_pay_debt(a, b)
+	local r = talk_debt(a, type(b) == "userdata" and b or nil)
+	return r and db.actor:money() >= r.sum or false
+end
+
+function on_pay_debt(a, b)
+	local r, slot, npc = talk_debt(a, type(b) == "userdata" and b or nil)
+	if r and take_money(npc, r.sum) then
+		r.done = "complete"
+		log("payment: debt %d to %s paid, %d RU", slot, r.name, r.sum)
+	end
+end
+
+function text_debt(npc)
+	local r, slot = talk_debt(npc)
+	if not r then
+		return tr("debt_wait")
+	end
+	local left = max(0, floor(hours_left(slot)))
+	return strformat(tr("debt_text"), r.sum, floor(left / 24), left % 24)
+end
+
+function text_debt_pay(npc)
+	local r = talk_debt(npc)
+	return strformat(tr("talk_pay"), r and r.sum or 0)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- callbacks
+------------------------------------------------------------------------------------------------------------------
+local function save_state(m_data)
+	local list = {}
+	for i = 1, SLOTS do
+		if debts[i] then
+			list[i] = debts[i]
+		end
+	end
+	m_data.revival_system_debts = next(list) and { v = DATA_VERSION, list = list } or nil
+end
+
+local function load_state(m_data)
+	debts, cache, armed, cur = {}, {}, {}, nil
+	local d = m_data.revival_system_debts
+	m_data.revival_system_debts = nil
+	if type(d) ~= "table" then
+		return
+	end
+	if d.v ~= DATA_VERSION or type(d.list) ~= "table" then
+		err("saved debts of an unknown version ignored")
+		return
+	end
+	for i = 1, SLOTS do
+		local r = d.list[i]
+		if type(r) == "table" and tonumber(r.id) and tonumber(r.sum) and tonumber(r.h) and type(r.t) == "table" then
+			debts[i] = r
+		end
+	end
+end
+
+local function actor_on_first_update()
+	armed, cur = {}, nil
+	RemoveTimeEvent("revival_system_dialog", "tick")
+	-- a saved debt whose task is gone (removed by another mod): nothing owed any more
+	local tm = task_manager.get_task_manager()
+	for i = 1, SLOTS do
+		if debts[i] and not tm.task_info["revival_system_debt_" .. i] then
+			log("payment: debt %d has no task any more, dropped", i)
+			debts[i] = nil
+		end
+	end
+end
+
+function on_game_start()
+	if task_functor and task_status_functor and xr_effects then
+		task_functor[DEBT] = functor
+		task_status_functor[DEBT] = status
+		xr_effects.revival_system_debt_end = debt_end
+	else
+		err("task scripts missing: no debts")
+	end
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("actor_on_net_destroy", function()
+		cur = nil
+		RemoveTimeEvent("revival_system_dialog", "tick")
+	end)
+end

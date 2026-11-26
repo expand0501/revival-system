@@ -1,0 +1,66 @@
+-- Revival System 1.0.0 by Expand
+-- The mod's own debug log (0.6.9, Expand: easier to follow than the shared xray log).
+-- MCM "Debug" on: every debug line goes to appdata\logs\revival_system.log (next to the xray logs), flushed at once
+-- so it can be read while the game runs and survives a crash. One header per game launch; a file above MAX_SIZE is
+-- started anew. Errors always go to the xray log, and to this file too once it is open.
+-- Only used while debugging (lines are written one by one), never in normal play.
+
+local VERSION  = "1.0.0"
+local TAG      = "[RevivalSystem]"
+local NAME     = "revival_system.log"
+local MAX_SIZE = 2 * 1024 * 1024  -- bytes: an older file this big is replaced at the next launch
+
+local sformat, date = string.format, os.date
+local file   = nil    -- open file handle (nil = not opened yet)
+local failed = false  -- the file can't be written: debug lines go to the xray log instead
+
+local function open()
+	if file or failed then
+		return file
+	end
+	local fs = getFS and getFS()
+	local path = fs and fs:update_path("$logs$", NAME)
+	if not path then
+		failed = true
+		printf("%s ! debug log: no $logs$ folder, debug lines go to the xray log", TAG)
+		return nil
+	end
+	local f = io.open(path, "a")
+	if f and (f:seek("end") or 0) > MAX_SIZE then
+		f:close()
+		f = io.open(path, "w")
+	end
+	if not f then
+		failed = true
+		printf("%s ! debug log: can't write %s, debug lines go to the xray log", TAG, path)
+		return nil
+	end
+	file = f
+	file:write(sformat("\n==== Revival System %s debug log, %s ====\n", VERSION, date("%Y-%m-%d %H:%M:%S")))
+	file:flush()
+	printf("%s debug log: %s", TAG, path)
+	return file
+end
+
+local function put(text)
+	local t = time_global and time_global() or 0
+	file:write(sformat("%s %9.2f  %s\n", date("%H:%M:%S"), t / 1000, text))
+	file:flush()
+end
+
+-- one debug line (the callers check MCM "Debug")
+function dbg(text)
+	if open() then
+		put(text)
+	else
+		printf("%s %s", TAG, text)
+	end
+end
+
+-- an error line: always in the xray log (with the tag), also in our file once it is open
+function err(text)
+	printf("%s ! %s", TAG, text)
+	if file then
+		put("! " .. text)
+	end
+end

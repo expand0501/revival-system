@@ -1,0 +1,3934 @@
+-- Revival System 1.0.0 by Expand
+-- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
+--
+-- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
+--   death from a cause enabled in MCM, with at least one rescuer nearby
+--   -> the death is cancelled, the player falls to the ground, half conscious (screen and sound fade in and out),
+--      can't be hurt, enemies forget him
+--   -> the screen goes black and he wakes up where he fell
+--      (MCM health, Body Health System limbs hurt by the knockdown at the MCM value, radiation 0, psy health 100 %).
+-- 0.2.0 = step 2 (the fight, revival_system_fight.script): the rescuers fight the enemies, really (up to the MCM
+--   time limit, then calculated) or calculated right away; all rescuers dead or a failed luck roll = real death
+--   under the black screen. Blackout once the fight is over (at least 8 s on the ground). Since 0.6.7 one MCM
+--   "Time on the ground" limits the wait for rescuers, the real fight and the quick revival chance.
+--   MCM "Always go down": with nobody near, the player still goes down and the mod looks for rescuers on every
+--   enemy scan until the wait time is up; nobody by then = real death. Every real death of the mod fades to full
+--   black and silence. Carry to a base, dialog and payment come in the next versions.
+-- 0.3.0 = step 3 (revival_system_items.script): a successful rescue leaves the items the player doesn't keep in a
+--   backpack stash at the knockdown spot (moved during the blackout; the wake-up waits until the move is done).
+-- 0.4.0 = step 4 (revival_system_carry.script): after the move the player is carried to the nearest usable base or
+--   safe spot (game time skipped by the distance, the savior's squad comes along); another level = a level change,
+--   resumed from the saved state (pending) on the new level.
+-- 0.5.0: the sleep places come from revival_system_places.script (built-in list, lists shared as small mods, the
+--   player's own list written by the Sleep Place Editor addon); owners "auto" = whoever lives there now.
+-- 0.6.0: after the fight the savior runs to the player (revival_system_help.script). Medicine for the cause
+--   (revival_system_meds.script) allows a quick revival on the spot (luck roll, better the sooner the savior arrived;
+--   cooldown in game hours, reset at a base or by sleeping), adds a bonus to the survival chance and opens secret
+--   sleep places; without it the rescuers carry the player to a base. The survival chance is set per cause and drops
+--   with the carry time (half-life, floor); a failed roll is a real death under the black screen.
+--
+-- Why the file name starts with "aaa": base GAMMA calls callbacks in registration order and scripts start in file
+-- name order, so our actor_on_before_hit runs before G.A.M.M.A. Actor Damage Balancer (which applies damage itself
+-- from shit.power). Keeping health at 100 % during the knockdown is the safety net if the order is different.
+--
+-- Camera: anims\camera_effects\revival_system\fall_*.anm (collapse, modelled on the engine's first-person death
+-- camera, which rides the ragdoll's head and so can't be used on a living player), breath.anm (cyclic, while lying)
+-- and wake_*.anm, all built by tools\build_revival_cam.py with the method and wake-up curve of Sleep Animation by
+-- Fenix (denis_62587), who also made the eyelid curve of the wake-up effect.
+--
+-- Log tag: [RevivalSystem]. Design: DESIGN.md in the mod's repository.
+
+local floor, min, max, abs, deg, asin = math.floor, math.min, math.max, math.abs, math.deg, math.asin
+
+
+local HIT_WINDOW    = 2000   -- ms: a hit this fresh is the cause of death
+local TICK          = 0.5    -- s between knockdown updates (health, enemies, sound, breathing)
+local ENEMY_SCAN    = 1000   -- ms between scans for rescuers / enemies (Expand: 1 s)
+local BLACKOUT_TIME = 4500   -- ms from the start of the blackout to the wake-up (revival_system_blackout.ppe fade)
+local ITEMS_MAX     = 15000  -- ms after the blackout start: wake up even if the item move is still running
+local CARRY_VERSION = 1      -- version of the saved carry state (m_data.revival_system_carry)
+local WAKE_TIMEOUT  = 14000  -- ms: end the wake-up even if the camera callback never comes (animation: 10 s)
+local SND_CHECK     = 1000   -- ms after the start: log an error if the heartbeat is not playing
+local RESCUE_R_MAX  = 150    -- m: rescuer search radius with MCM "Only if seen or heard" (Expand: max radius)
+local NOTICE_BEFORE = 3000   -- ms: "seen or heard" also counts a stalker who noticed the player this long before the fall
+local RUN_BASE      = 10000  -- ms: the savior's run may take this long plus the distance at RUN_SPEED
+local RUN_SPEED     = 3      -- m/s: slow estimate of a run (paths are longer than the straight line)
+local RUN_MAX       = 60000  -- ms: longest run
+local RUN_STUCK     = 8000   -- ms without getting 1 m closer (and no enemy) = stuck, give up
+local ARRIVE_DIST   = 2.5    -- m: the savior has arrived
+-- black screen over the calculated rest of a real fight (MCM "calc_black" s, 0.6.4): fades in, the calculation runs
+-- when it is fully black, holds, then fades out back to the knockdown screen (revival_system_calc.ppe)
+-- the savior kneels next to the player (0.6.4): at least kneel_min ms and until his "heal wounded" line ends,
+-- kneel_max ms. One table with the functions below (the main chunk is near the 200 locals limit).
+local aft = { black_id = 97107, fade = 1500, kneel_min = 3000, kneel_max = 8000, wounded_max = 2000,
+	see_after = 3500,  -- ms after the knockdown screen starts: the first blink is over (BLINK.first + BLINK.len)
+	black_lid = 0.35,  -- the blackout starts only when the eyes are at most this much shut (lid_at, smooth fade)
+	news_away = 5000,  -- x of the news window while it is moved off screen (it keeps updating there)
+	thump_vol = 1.0,   -- volume of the body hitting the ground (compensated for the muffled world volume)
+	-- 0.6.7 (Expand: one "Time on the ground" for every knockdown)
+	min_down = 8000,   -- ms on the ground at least before the blackout (or the whole time, if shorter)
+	-- the time runs out: from end_from of it (0.6.8: from the fall, Expand) the screen dims (black_infinite.ppe up to
+	-- end_dim), the world sound fades (x (1 - end_vol)) and the heartbeat slows down (to end_freq of its speed)
+	dim_id = 97108, end_from = 0, end_dim = 0.4, end_vol = 0.5, end_freq = 0.75,
+	-- 0.6.10 (Expand's test of 0.6.8)
+	msg_id = "revival_system_msg",  -- our wrapping message static (modxml_revival_system.script)
+	bhs_quiet = 1500,  -- ms: after a level change the carried black phase lasts until BHS built its HUD (no new
+	bhs_max = 10000,   --   static for bhs_quiet), at most bhs_max more: it builds one static every 0.2 s
+	-- 0.6.11 (Expand's test of 0.6.10)
+	reason_id = "revival_system_reason",  -- static of the death reason (modxml_revival_system.script)
+	shot_pp = 97109,  -- post-process id: black from the finishing shot on (0.6.35)
+	death_wait = 1000,  -- ms: a death without a rescue gets its black screen only if the player is really dead by then
+	run_gain = 5000,    -- ms: past his time limit the savior's run goes on while he got 1 m closer within this (0.6.59),
+	run_more = 30000,   -- ms more at most
+	near_max = 3000,    -- ms the savior may take for the last steps from ARRIVE_DIST to his kneeling spot (0.6.58)
+}
+-- body hitting the ground (vanilla names; G.A.M.M.A.'s Oleh's Miscellaneous Sound Improvements replaces 01-04)
+local SND_THUMP = { "material\\dead-body\\collide\\hithard01hl", "material\\dead-body\\collide\\hithard02hl",
+	"material\\dead-body\\collide\\hithard03hl", "material\\dead-body\\collide\\hithard04hl" }
+local FINISH = {             -- finishing (one table: the main chunk is near the 200 locals limit)
+	aim_max  = 14000, -- ms from reaching the player to the shot order (voice line cap 12 s + state change)
+	fire_max = 3000,  -- ms after the shot order: dead even without a seen shot (the engine's kill-wounded also
+	                  -- hits "virtually" when it can't shoot, stalker_kill_wounded_actions.cpp)
+	watch    = 0.1,   -- s: shot check while he fires (one magazine read, at most fire_max)
+	after_shot = 500, -- ms from the shot to the death, so the shot is heard (0.6.18); black from the shot on (0.6.35)
+	bite     = 1000,  -- ms a mutant is on the player within reach before its last attack (0.6.3)
+	bite_min = 500,   -- ms from its attack sound (0.6.36) to the death: the sound's length within these two
+	bite_max = 1500,
+	nudge    = 1000,  -- ms: a mutant that hasn't picked the player by then gets a light touch from him,
+	nudge_rep = 8000, -- ms: again this much later (its attack memory keeps the player 15 s)
+	feel     = 45,    -- m: farther away it keeps the player in its attack memory only by the touch (or by sight)
+	-- 0.6.46: mutants that "attack on the move" (aom_enabled: boar, dog, cat, snork, bloodsucker) strike while they run
+	-- past and circle aom_far_radius (8-15 m) away for aom_prepare_time in between
+	aom_stuck = 16000, -- ms without getting closer (others: RUN_STUCK)
+	aom_more  = 15000, -- ms more time than others
+	reach    = 3.0,   -- m: mutant within reach of the player (center to center)
+	reach_big = 4.5,  -- m: the same for big mutants (pseudogiant, chimera)
+}
+local STATE_VERSION = 1      -- version of the saved state (m_data.revival_system_state: quick revival cooldown)
+local BOOST         = 2      -- "Rescuers boost" on: x2 damage dealt, half damage taken
+-- outcomes that end in a real death: all rescuers dead, failed survival roll ("luck"), nobody came while waiting
+-- "wounded" (0.6.58, Expand): every rescuer left lies wounded, nobody can come
+local FAILED        = { lost = true, luck = true, alone = true, exposed = true, wounded = true,
+	road = true }  -- killed in an ambush while carrying the player (0.9.0)
+local CALC_AT       = 2000   -- ms: calculated fight is settled now (while the screen is dark after the impact)
+local CAM_ID_WAKE   = 97101  -- camera effector id of the wake-up animation
+local PP_ID         = 97102  -- post-process id (knockdown / blackout / wake-up use the same one)
+local CAM_ID_FALL   = 97103  -- fall + lying (holds the lying pose until removed)
+local CAM_ID_BREATH = 97104  -- breathing while lying (cyclic, on top of the fall)
+local PP_PALE       = 97105  -- pale screen while down (revival_system_pale.ppe, scaled by MCM "pale")
+local PALE_SPEED    = 0.7    -- fade speed of the pale screen (engine factor units per second)
+local PP_DARK       = 97106  -- blinks while down (revival_system_blink.ppe, scaled by MCM "dark", 0.6.26)
+local CAM_DIR       = "camera_effects\\revival_system\\"
+-- s from the start of fall_s_* / fall_c_* (standing / crouching) to the head hitting the ground at normal speed
+-- (FLINCH + fall_time in tools\build_revival_cam.py); the knockdown screen's first dark moment is made for these
+local IMPACT_S, IMPACT_C = 1.0, 0.76
+local FALL_K_MIN, FALL_K_MAX = 0.5, 2.0  -- MCM "Fall speed" range (50 .. 200 %)
+local PITCH_STEP, PITCH_MAX, CROUCH_BELOW = 15, 75, 1.3  -- camera file choice (start pitch, stance), as Sleep Animation
+
+-- First existing file wins. GAMMA replaces the vanilla heartbeat with a near-empty file (Desman Horror Overhaul
+-- fixes) and "No Tinnitus Sound Effects" silences the ringing, so base GAMMA mods' own sounds come first:
+-- G.A.M.M.A. Actor Damage Balancer (one heartbeat, played looped), Perk-Based Artefacts (heartbeat loop) and
+-- Body Health System (ringing).
+local SND_HEART    = { "grok_adb\\heartbeat", "perk_based_artefacts\\heartbeat_loop", "affects\\heartbeat" }
+local SND_TINNITUS = { "bhs\\tinnitusx", "affects\\tinnitus3a" }
+local HEART_VOL    = 0.8
+local TINNITUS_VOL = 0.6
+-- The world volume factor (psSoundVFactor) also scales our sounds: compensated up to this. The engine clamps the
+-- final gain to 1 (SoundRender_TargetA.cpp), so a big factor can't get louder than the sound itself (0.6.26: was 3,
+-- which let the heartbeat drop with the world sound while the eyes were shut).
+local HEART_MAX    = 20.0
+local VOL_OPEN     = 0.6   -- world volume factor with eyes open (muffled), lower as the time runs out (aft.end_vol)
+local BLACK_VOL    = 0.05  -- world volume factor during the blackout
+
+-- 0.6.26 (Expand): slow blinks while down instead of the 12 s darkness loop. Each blink plays
+-- revival_system_blink.ppe once (BLINK_* in tools\build_revival_fx.py: same close / hold / open times and smoothstep
+-- shape as lid_at below). While the eyes are shut the screen gets a bit darker and paler and the world sound a bit
+-- quieter (by the share of the time on the ground gone); the heartbeat slows down continuously.
+local BLINK = {
+	close = 1000, hold = 600, open = 1600,  -- ms: eyes closing, shut, opening (0.6.27: 2x slower, Expand)
+	len = 3200,                             -- ms: close + hold + open
+	gap_min = 6000, gap_max = 10000,        -- ms from the start of one blink to the next (0.6.27: 2x longer)
+	first = 250,       -- ms after the knockdown screen starts: the first blink (eyes shut when the head hits the ground)
+	vol = 0.3,         -- world volume with the eyes shut, x the open level
+	step = 0.033,      -- s between volume updates while a blink runs (only then, ~3.2 s every 6-10 s)
+	loop_step = 0.2,   -- s between heartbeat speed updates for a looped heartbeat file
+	dim0 = 0.1,        -- run-out dimming after the first blink (aft.end_dim at the end), x MCM "dark"
+	pale0 = 0.5,       -- pale screen at the fall, x MCM "pale"; full by the end of the time
+	fx_speed = 8,      -- pp factor speed of those steps (engine: exponential, ~95 % in 0.37 s, while the eyes are shut)
+	beat_file = "grok_adb\\heartbeat",  -- one beat (0.59 s): played beat by beat, the gap grows smoothly
+	beat_from = 620, beat_to = 950,     -- ms from one beat to the next at the fall / at the end of the time
+	death_pp = "revival_system_death.ppe",  -- 0.2 s fade to black when finished off (DEATH_LID)
+	death_text = 0.2,  -- s: the death reason appears this long after the black screen starts
+}
+
+-- settings changed by MCM (revival_system_mcm.script); these are the defaults without MCM
+local DEFAULTS = {
+	enabled         = true,
+	cause_stalker   = true,  -- shot, stabbed or blown up by a stalker
+	cause_mutant    = true,
+	cause_explosion = true,  -- explosions nobody threw (barrels, mines, own grenade)
+	cause_anomaly   = false, -- Expand's choice (0.6.5)
+	cause_fall      = true,
+	cause_radiation = true,
+	cause_psy       = true,
+	cause_bleeding  = true,
+	cause_hunger    = true,  -- hunger and thirst
+	cause_other     = true,  -- anything not recognised
+	-- %: speed of the fall animation per cause (100 = normal speed, as built; Expand's values, 0.6.5)
+	fall_speed_stalker   = 120,
+	fall_speed_mutant    = 140,
+	fall_speed_explosion = 160,
+	fall_speed_anomaly   = 180,
+	fall_speed_fall      = 140,
+	fall_speed_radiation = 80,
+	fall_speed_psy       = 80,
+	fall_speed_bleeding  = 80,
+	fall_speed_hunger    = 60,
+	fall_speed_other     = 100,
+	radius          = 60,    -- m around the player where rescuers and enemies are looked for
+	neutral_chance  = 50,    -- % chance that a neutral stalker helps
+	always_down     = true,  -- go down even with nobody near and wait for rescuers to come
+	down_time       = 30,    -- s on the ground at most (0.6.7): nobody came by then = real death; a real fight still
+	                         --   going is calculated; the quick revival chance falls over this time
+	pale            = 50,    -- %: colours fade toward gray while down (0 = off)
+	dark            = 50,    -- %: strength of the blinks and the run-out dimming while down (100 = shut eyes
+	                         -- fully black, 0 = off; default 80 until 0.6.17, Expand: too black)
+	fight_mode      = "real",   -- "real": real fight up to down_time, then calculated; "calc": calculated at once
+	rescuers_boost  = true,  -- rescuers deal twice the damage and take half (was a 0-300 % slider, "rescuer_boost")
+	finish_lost     = true,  -- lost fight, no rescuer alive: the nearest enemy stalker with a gun finishes you off
+	finish_mutants  = true,  -- the same when the nearest such enemy is a mutant: it comes and attacks you
+	calc_black      = 4,     -- s of black screen while the rest of a real fight is calculated (0 = off)
+	search_preset   = "normal", -- MCM preset that fills radius (not read by the script)
+	seen_heard      = true,  -- rescuers only if they saw or heard the player (search up to RESCUE_R_MAX)
+	found_radius    = 15,    -- m: with seen_heard, a stalker this close always counts (0.6.5, was fixed 15 m)
+	stall_calc      = true,  -- real fight: no hits between the sides for stall_time s = settle it by calculation
+	stall_time      = 8,     -- s without hits for stall_calc (0.6.8, was fixed 8 s)
+	meds_bonus      = 15,    -- %: added to the survival chance when there is medicine for the cause
+	wait_loss       = 30,    -- %: share of the cause's survival chance lost by waiting the whole time on the ground (0.9.10)
+	quick_min       = 10,    -- %: lowest quick revival chance, reached at the end of down_time (0.6.6)
+	quick_cooldown  = 24,    -- game hours between quick revivals (0 = none); reset at a base or by sleeping
+	falloff_half    = 120,   -- game minutes of carrying that halve the survival chance
+	falloff_floor   = 30,    -- %: the chance never drops below this share of its start value
+	black_time      = 3,     -- s of full black after the carry, before the wake-up
+	news_hide       = 10,    -- s the news window stays hidden after waking (old news expire meanwhile)
+	death_reason    = true,  -- a real death shows why there was no rescue (0.6.11)
+	hide_continue   = true,  -- no blinking "Press Space to continue" on the death screen (0.6.16, read by modxml)
+	hide_game_over  = true,  -- no red "GAME OVER" title on the death screen (0.6.18, read by modxml)
+	head_death      = true,  -- Body Health System head at 0: no rescue, instant black and silence (0.6.16)
+	items           = true,  -- leave the items not kept in a backpack stash at the knockdown spot
+	keep_list       = true,  -- keep vanilla's stash keep list (PDA, torch, bolts ...: backpack_stash.ltx)
+	keep_meds       = true,
+	keep_food       = true,  -- food and drink
+	keep_ammo       = true,  -- ammo for the guns in slots
+	keep_belt       = true,  -- belt artefacts
+	keep_mags       = true,  -- carried magazines (Mags Redux / Mags Reloaded only)
+	carry           = true,  -- carried to the nearest usable base (revival_system_bases.ltx); off = wake where you fell
+	base_more       = 30,    -- %: a base less than this much farther than the nearest safe spot is preferred (0.8.0)
+	wake_dist       = 1.8,   -- m: how far in front of the player the savior waits at the wake-up (0.8.0)
+	kneel_dist      = 1.12,  -- m from the camera to the kneeling savior (0.8.0)
+	wake_health     = 20,    -- %: health after waking (0.8.1, was fixed)
+	limb_health     = 50,    -- %: health of the Body Health System limbs hurt by the knockdown, after waking (0.8.1)
+	limb_bone       = true,  -- the limb hurt by a knockdown hit = the bone really hit, not BHS's random redirect (0.9.10)
+	limb_other      = 100,   -- %: the other limbs wake up with this share of their health at the knockdown (0.8.2)
+	carry_speed     = 3,     -- km/h: the game time skipped by the carry distance
+	road            = true,  -- the carry is shown on the map (revival_system_road.script, 0.9.0)
+	road_rate       = 60,    -- s of the map per game hour of the carry (a fight adds about 5 s; at least 4 s)
+	road_max        = 120,    -- s: never longer (without fights)
+	road_roll       = true,  -- the survival roll is made while the map is shown (off: one roll before it)
+	road_delay      = 10,    -- game min lost by a won fight
+	road_volume     = 60,    -- %: steps and fights on the way
+	road_ambush     = true,  -- hostile squads near the way can attack (calculated fight)
+	road_range      = 75,    -- m from the way
+	road_fights     = 2,     -- at most this many fights per carry
+	road_sneak      = 40,    -- %: base chance to pass a squad unseen (+ savior's rank, night, weather)
+	road_sneak_max  = 85,    -- %: never more than this
+	msg_time        = 10,    -- s: how long the message after waking up stays on screen
+	ironman_life    = true,  -- a revival costs an Ironman life
+	pay_dialog      = true,  -- the savior asks for payment in his talk after the wake-up (revival_system_dialog.script, 0.7.0;
+	                         -- since 0.9.15 the talk opens anyway, off = story and thanks only)
+	talk_look       = true,  -- the camera turns to the savior's face in that talk, unless Dynamic Dialog UI does it (0.9.15)
+	pay_preset      = "normal", -- MCM preset that fills the three below (not read by the script)
+	pay_price       = 100,   -- %: price of a rescue
+	pay_goodwill    = 100,   -- %: goodwill lost for refusing / for a debt not paid
+	pay_cancel      = false, -- before uninstalling: every debt task is closed, nobody asks for payment (0.8.3)
+	pay_hours       = 72,    -- game hours to pay a debt
+	pay_interest    = 50,    -- %: a debt costs this much more at the lowest goodwill that isn't hostile, 0 at the highest (0.9.11)
+	debug         = false, -- log lines + report after waking + test key
+	debug_key       = -1,    -- test key (needs debug): knock yourself down without dying
+}
+local CAUSES = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
+-- MCM tab of each setting (revival_system/<tab>/<key>); everything not listed is on the "rescue" tab
+local TAB = {
+	enabled = "main", carry = "main", ironman_life = "main", debug = "main", debug_key = "main",
+	items = "items", keep_list = "items", keep_meds = "items", keep_food = "items", keep_ammo = "items",
+	keep_belt = "items", keep_mags = "items", head_death = "causes",
+	dark = "screen", pale = "screen", black_time = "screen", msg_time = "screen", news_hide = "screen",  -- 0.8.1
+	death_reason = "screen", hide_game_over = "screen", hide_continue = "screen",
+	pay_dialog = "payment", pay_preset = "payment", pay_price = "payment", pay_goodwill = "payment", pay_hours = "payment", pay_cancel = "payment",
+	pay_interest = "payment",  -- 0.9.11
+	talk_look = "payment",  -- 0.9.15
+}
+for i = 1, #CAUSES do
+	local c = CAUSES[i]
+	DEFAULTS["survive_" .. c] = 100  -- %: survival chance per cause (before the medicine bonus and the carry falloff)
+	DEFAULTS["quick_" .. c] = true   -- quick revival on the spot allowed for this cause
+	TAB["cause_" .. c], TAB["fall_speed_" .. c] = "causes", "causes"
+	TAB["survive_" .. c], TAB["quick_" .. c] = "causes", "causes"
+end
+local cfg = {}
+
+-- state of the running sequence (nil = none). Never saved: saving is blocked while it runs.
+local seq = nil
+-- last hit on the player (for the cause of death)
+local hit_t, hit_type, hit_who, hit_kind = 0, -1, nil, nil
+-- world volume to restore after a load / level change in the middle of a sequence
+local restore_vol = nil
+-- music volume factor to restore after a silent death (restore_vol holds the world one)
+local restore_music = nil
+-- true while the mod kills the player itself (lost fight): our death handler must not catch that death
+local allow_death = false
+-- true from a failed rescue until the next load / main menu: the death stays silent (see patch_death_sound)
+local silent_death = false
+-- carry to another level: the state to resume on the new level. The level change saves the game and loads it
+-- (CALifeUpdateManager::change_level), which restarts the scripts, so it goes through save_state / load_state.
+local pending = nil
+-- true from our ChangeLevel until the level is gone: actor_on_net_destroy must not give the UI back
+local changing_level = false
+-- HUD pieces we hid (shown again at the end), see hide_extras()
+local hidden_statics = {}
+local hidden_news = false
+local news_pos = nil       -- {x, y} of the news window before it was moved off screen (hide_extras)
+local hidden_windows = {}  -- module name -> true, see HUD_WINDOWS
+-- quick revival cooldown (saved): { t = CTime table of the last quick revival, h = hours } or nil
+local cooldown = nil
+-- full-screen black layer over the whole HUD (show_black)
+local black_wnd = nil
+
+-- Scripts whose module-level HUD window (<module>.HUD, a dialog drawn on the HUD) shows even while the HUD is hidden:
+-- * actor_status: status icons. They hide themselves through main_hud_shown(), unless a mod like "G_FLAT's Status
+--   Icons Always Shown" replaces that check with "always".
+-- * ui_sidhud_mcm: G.A.M.M.A. Minimalist HUD's radiation bar (bottom left); its Update always shows it.
+-- * factionID_hud_mcm: Identification UI (faction icon over the NPC you look at); it never checks the HUD state.
+local HUD_WINDOWS = { "actor_status", "ui_sidhud_mcm", "factionID_hud_mcm" }
+
+-- Body Health System custom statics (zzz_player_injuries.script HUDUpdate / ParamBar), each also with the "_43" /
+-- "_1610" aspect-ratio suffix it adds on 4:3 and 16:10 screens, and the bars with their "_bg" background.
+local BHS_STATICS = {}
+do
+	local bars = {
+		"bhs_health_bar", "bhs_stamina_bar",
+		"bhs_health_head_bar", "bhs_health_torso_bar", "bhs_health_leftarm_bar", "bhs_health_rightarm_bar",
+		"bhs_health_leftleg_bar", "bhs_health_rightleg_bar",
+		"bhs_health_head_bar_green", "bhs_health_torso_bar_green", "bhs_health_leftarm_bar_green",
+		"bhs_health_rightarm_bar_green", "bhs_health_leftleg_bar_green", "bhs_health_rightleg_bar_green",
+	}
+	local names = { "body_health_system", "body_health_system_text", "cop_debug", "bhs_garbage" }
+	for i = 1, #bars do
+		names[#names + 1] = bars[i]
+		names[#names + 1] = bars[i] .. "_bg"
+	end
+	for i = 1, #names do
+		BHS_STATICS[#BHS_STATICS + 1] = names[i]
+		BHS_STATICS[#BHS_STATICS + 1] = names[i] .. "_43"
+		BHS_STATICS[#BHS_STATICS + 1] = names[i] .. "_1610"
+	end
+	-- not BHS: the disguise suspicion meter (gameplay_disguise.script hud_update)
+	BHS_STATICS[#BHS_STATICS + 1] = "bar_disguise"
+end
+
+local snd_heart = nil
+
+------------------------------------------------------------------------------------------------------------------
+-- settings and log
+------------------------------------------------------------------------------------------------------------------
+local function get_opt(key)
+	local v = ui_mcm and ui_mcm.get and ui_mcm.get("revival_system/" .. (TAB[key] or "rescue") .. "/" .. key)
+	if v == nil then
+		return DEFAULTS[key]
+	end
+	return v
+end
+
+local function load_settings()
+	for k in pairs(DEFAULTS) do
+		cfg[k] = get_opt(k)
+	end
+	revival_system_dialog.set_debug(cfg.debug)
+	revival_system_dialog.set_cancel(cfg.pay_cancel)
+	revival_system_dialog.set_look(cfg.talk_look)
+	revival_system_carry.set_options(cfg.base_more, cfg.wake_dist)
+	revival_system_help.set_options(cfg.kneel_dist)
+end
+
+-- debug lines go to the mod's own appdata\logs\revival_system.log (0.6.9, revival_system_log.script)
+local function log(fmt, ...)
+	if cfg.debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- cause of death
+------------------------------------------------------------------------------------------------------------------
+local function who_kind(who)
+	if not who then
+		return "none"
+	end
+	local id = who:id()
+	if id == AC_ID then
+		return "self"
+	end
+	if IsStalker(who) then
+		return "stalker"
+	end
+	if IsMonster(who) then
+		return "mutant"
+	end
+	if IsAnomaly(who) then
+		return "anomaly"
+	end
+	return "other"
+end
+
+local function event_running()
+	local surge = surge_manager and surge_manager.is_started and surge_manager.is_started()
+	local psi = psi_storm_manager and psi_storm_manager.is_started and psi_storm_manager.is_started()
+	return surge and true or false, psi and true or false
+end
+
+-- 0.6.55: game_object.satiety always reads 1.0 (the engine's base GetSatiety), the actor's condition object is right
+local function satiety_of(actor)
+	local act = actor.cast_Actor and actor:cast_Actor()
+	local cond = act and act:conditions()
+	return cond and cond.GetSatiety and cond:GetSatiety() or 1
+end
+
+-- returns cause, killer id (killer only for stalker / mutant), detail for the death reason ("thirst", 0.6.22)
+local function detect_cause(who_id)
+	local actor = db.actor
+	local surge, psi = event_running()
+
+	if time_global() - hit_t <= HIT_WINDOW then
+		local tp, kind = hit_type, hit_kind
+		local npc = (kind == "stalker" or kind == "mutant")
+		-- emission psy hits and psi-storm vortex hits are sent by the game "from the player himself"
+		if (surge or psi) and not npc and (tp == hit.telepatic or tp == hit.shock) then
+			return "event"
+		end
+		if kind == "stalker" then return "stalker", hit_who end
+		if kind == "mutant" then return "mutant", hit_who end
+		if kind == "anomaly" then return "anomaly" end
+		if tp == hit.explosion then return "explosion" end
+		if tp == hit.radiation then return "radiation" end
+		if tp == hit.telepatic then return "psy" end
+		if kind == "self" and (tp == hit.strike or tp == hit.wound) then return "fall" end
+		if tp == hit.burn or tp == hit.shock or tp == hit.chemical_burn or tp == hit.light_burn then
+			return "anomaly"
+		end
+		return "other"
+	end
+
+	-- emission wave: surge_manager kills the player outside cover with kill(actor) while his health is still above
+	-- zero (a death from bleeding, hunger ... during an emission happens at zero health and is not the emission)
+	if surge and who_id == AC_ID and actor.health > 0 then
+		return "event"
+	end
+
+	local psy_h = actor.psy_health
+	if arszi_psy and arszi_psy.get_psy_health then
+		psy_h = min(psy_h, arszi_psy.get_psy_health() or 1)
+	end
+	if psy_h <= 0.05 then return "psy" end
+	if actor.radiation >= 0.3 then return "radiation" end
+	if actor.bleeding > 0 then return "bleeding" end
+	if satiety_of(actor) < 0.2 then return "hunger" end
+	if actor_status_thirst and actor_status_thirst.get_water_deprivation
+	and (actor_status_thirst.get_water_deprivation(true) or 0) >= 3 then
+		return "hunger", nil, "thirst"  -- one MCM cause; the third value names the death reason (0.6.22)
+	end
+	return "other"
+end
+
+-- 0.7.1: what exactly put the player down, for the savior's story (reason() of revival_system_dialog): key, string id of the mutant's name.
+-- Taken at the knockdown (the killer may be gone later); nil = the general line of the cause (stalkers: always, 0.8.5, Expand). Phantoms never get here.
+aft.why_mutants = { "psysucker", "bloodsucker", "pseudodog", "psy_dog", "dog", "rat", "tushkano", "zombie", "cat", "flesh", "boar", "fracture", "snork", "poltergeist", "burer", "controller", "chimera", "gigant", "karlik", "lurker" }
+aft.why_fem = { pseudodog = true, psy_dog = true, rat = true, flesh = true, chimera = true }  -- feminine in Russian: own line (0.8.5)
+aft.why_anomaly = { [hit.burn] = "burn", [hit.light_burn] = "burn", [hit.shock] = "shock", [hit.chemical_burn] = "acid",
+	[hit.strike] = "gravity", [hit.wound] = "gravity", [hit.telepatic] = "psy" }
+function aft.why(cause, killer_id, detail)
+	if cause == "hunger" then
+		return detail == "thirst" and "thirst" or nil
+	elseif cause == "anomaly" then
+		return aft.why_anomaly[hit_type]
+	end
+	local o = killer_id and level.object_by_id(killer_id)
+	if cause == "mutant" and o then
+		local sec = o:section()
+		for i = 1, #aft.why_mutants do
+			local m = aft.why_mutants[i]
+			if string.sub(sec, 1, #m) == m then
+				return aft.why_fem[m] and "mutant_f" or "mutant", "st_revival_system_mutant_" .. m
+			end
+		end
+	end
+	return nil
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- Ironman
+-- Vanilla gamemode_ironman (and Sleeping Ironman) counts the death in its own actor_on_before_death by rewriting
+-- death_count in every save file of the playthrough, and deletes them on the last life, even when we cancel the
+-- death. It does not change the in-memory value, so we decide from memory and settle after a successful revival.
+------------------------------------------------------------------------------------------------------------------
+local function ironman_state()
+	local st = alife_storage_manager.get_state()
+	local im = st and st.ironman
+	if im and im.uuid and im.death_count and im.death_limit then
+		return im
+	end
+	return nil
+end
+
+local function is_last_life()
+	local im = ironman_state()
+	return im and (im.death_count + 1 >= im.death_limit) or false
+end
+
+-- adds delta to death_count in every save file of this playthrough (same method as vanilla)
+local function adjust_ironman_files(uuid, delta)
+	if not USE_MARSHAL then
+		return
+	end
+	local fs = getFS()
+	local flist = fs:file_list_open_ex("$game_saves$", bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*.scoc")
+	if not flist then
+		return
+	end
+	local changed = 0
+	for it = 0, flist:Size() - 1 do
+		local full = flist:GetAt(it):NameFull()
+		local file_name = string.sub(full, 0, #full - #".scoc")
+		local path = fs:update_path("$game_saves$", "") .. file_name .. ".scoc"
+		local f = io.open(path, "rb")
+		if f then
+			local data = f:read("*all")
+			f:close()
+			local decoded = data and alife_storage_manager.decode(data)
+			local d = decoded and decoded.ironman
+			if d and d.uuid == uuid and d.death_count and d.death_limit then
+				d.death_count = max(0, d.death_count + delta)
+				local encoded = marshal.encode(decoded)
+				local w = encoded and io.open(path, "wb")
+				if w then
+					w:write(encoded)
+					w:close()
+					changed = changed + 1
+				end
+			end
+		end
+	end
+	log("ironman: death_count %+d in %d save files", delta, changed)
+end
+
+local function settle_ironman()
+	local im = ironman_state()
+	if not im then
+		return
+	end
+	if cfg.ironman_life then
+		im.death_count = im.death_count + 1  -- the save files already have it (vanilla handler)
+		log("ironman: revival cost a life (%d / %d)", im.death_count, im.death_limit)
+	else
+		adjust_ironman_files(im.uuid, -1)
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- other mods that revive the player themselves
+------------------------------------------------------------------------------------------------------------------
+-- GAMMA Perk-Based Artefacts: Seraphim ("Rain of Revival") cancels the death itself. Step aside when such an
+-- artefact is on the belt.
+local function wears_revive_artefact()
+	local fns = perk_based_artefacts and perk_based_artefacts.artefact_on_before_death_functions
+	if not fns then
+		return false
+	end
+	local found = false
+	db.actor:iterate_belt(function(_, item)
+		if item and fns[item:section()] then
+			found = true
+		end
+	end, db.actor)
+	return found
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- effects
+------------------------------------------------------------------------------------------------------------------
+local function find_sound(list)
+	local fs = getFS()
+	for i = 1, #list do
+		if fs:exist("$game_sounds$", list[i] .. ".ogg") then
+			return list[i]
+		end
+	end
+	return nil
+end
+
+-- eyelid of the running blink at time now (ms): 0 = open, 1 = shut; same curve as revival_system_blink.ppe
+local function lid_at(now)
+	local t = seq and seq.blink_t and now - seq.blink_t
+	if not t or t < 0 or t >= BLINK.len then
+		return 0
+	end
+	local x
+	if t < BLINK.close then
+		x = t / BLINK.close
+		return x * x * (3 - 2 * x)
+	end
+	t = t - BLINK.close
+	if t < BLINK.hold then
+		return 1
+	end
+	x = (t - BLINK.hold) / BLINK.open
+	return 1 - x * x * (3 - 2 * x)
+end
+
+local function set_world_volume(k)
+	if not seq then
+		return
+	end
+	local v = max(0, min(1, seq.vol * k))
+	level.set_snd_volume(v)
+	if snd_heart and snd_heart:playing() then
+		snd_heart.volume = min(HEART_MAX, HEART_VOL / max(v, 0.05))
+	end
+end
+
+local function start_sounds()
+	local ring = find_sound(SND_TINNITUS)
+	if ring then
+		sound_object(ring):play_no_feedback(db.actor, sound_object.s2d, 0, vector():set(0, 0, 0), TINNITUS_VOL, 1.0)
+	else
+		err("no ringing sound found (%s)", table.concat(SND_TINNITUS, ", "))
+	end
+	local heart = find_sound(SND_HEART)
+	if heart then
+		snd_heart = sound_object(heart)
+		if heart == BLINK.beat_file then
+			seq.beat_next = time_global()  -- one beat at a time (aft.fx), the first one now
+		else
+			snd_heart:play(db.actor, 0, sound_object.s2d + sound_object.looped)
+			snd_heart.volume = HEART_VOL
+		end
+	else
+		err("no heartbeat sound found (%s)", table.concat(SND_HEART, ", "))
+	end
+	log("sounds: heartbeat %s (playing %s), ringing %s, world volume %.2f, effects volume %s",
+		tostring(heart), tostring(snd_heart and snd_heart:playing()), tostring(ring), level.get_snd_volume() or -1,
+		tostring(get_console_cmd(2, "snd_volume_eff")))
+end
+
+-- Pale screen: a constant full desaturation effect at a strength of MCM "pale" %, fading in after the fall and
+-- out after the wake-up (the engine fades a removed effect at the same speed).
+local function start_pale()
+	local k = min(1, (tonumber(cfg.pale) or 0) / 100)
+	if k <= 0 then
+		return
+	end
+	level.add_pp_effector("revival_system_pale.ppe", PP_PALE, true)
+	level.set_pp_effector_factor(PP_PALE, 0.001)
+	level.set_pp_effector_factor(PP_PALE, k * BLINK.pale0, PALE_SPEED)  -- paler with each blink (aft.blink_shut)
+	seq.pale = true
+end
+
+local function stop_pale()
+	if seq and seq.pale then
+		seq.pale = false
+		level.remove_pp_effector(PP_PALE)
+	end
+end
+
+-- One blink (0.6.26): revival_system_blink.ppe played once at a strength of MCM "dark" % (shut eyes = black at
+-- 100 %). A new one replaces the finished one on the same id (CCameraManager::AddPPEffector). The engine drops an
+-- effect whose factor is ~0, so 0 % adds nothing. Removing it fades it out (engine), which blends into the blackout.
+local function start_dark()
+	local k = min(1, (tonumber(cfg.dark) or 0) / 100)
+	if k <= 0 then
+		return
+	end
+	level.add_pp_effector("revival_system_blink.ppe", PP_DARK, false)
+	level.set_pp_effector_factor(PP_DARK, k)
+	seq.dark = true
+end
+
+local function stop_dark()
+	if seq and seq.dark then
+		seq.dark = false
+		level.remove_pp_effector(PP_DARK)
+	end
+end
+
+local function stop_sounds()
+	if snd_heart then
+		if snd_heart:playing() then
+			snd_heart:stop()
+		end
+		snd_heart = nil
+	end
+end
+
+-- wake-up animation tag, read before any camera change (same choice as Sleep Animation)
+local function camera_tag()
+	local dir = device().cam_dir
+	local pitch = deg(asin(max(-1, min(1, dir.y))))
+	local bucket = floor(pitch / PITCH_STEP + 0.5) * PITCH_STEP
+	bucket = max(-PITCH_MAX, min(PITCH_MAX, bucket))
+	local eye = device().cam_pos.y - db.actor:position().y
+	local stance = eye < CROUCH_BELOW and "c" or "s"
+	return stance .. "_" .. (bucket < 0 and "m" or "p") .. abs(bucket)
+end
+
+-- Collapse to the ground and lie there: one camera file per stance and start pitch (seq.tag), holding the lying pose
+-- until removed, plus a cyclic breathing file on top. Played by the engine, no per-frame script work. The wake-up
+-- file starts from the same lying pose. (The first test builds drove the custom camera from script; its smoothing
+-- made the fall look like a slow slide.)
+-- Speed (seq.fall_k, MCM "Fall speed" of the cause): the modded exes' add_cam_effector takes a playback speed as
+-- 8th argument (cam_fov 0 and power 0 = unchanged, hud affect true = the engine default). Its lifetime stays the
+-- file's length (an hour), so the lying pose is reached at any speed. An exe without that argument raises a Lua
+-- error: then the fall plays at normal speed (seq.fall_k = 1) and the speed is not tried again.
+local cam_speed_ok = true
+
+local function start_fall()
+	local anm = CAM_DIR .. "fall_" .. seq.tag .. ".anm"
+	local ok = false
+	if seq.fall_k ~= 1 and cam_speed_ok then
+		local e
+		ok, e = pcall(level.add_cam_effector, anm, CAM_ID_FALL, false, "", 0, true, 0, seq.fall_k)
+		if not ok then
+			cam_speed_ok = false
+			err("can't change the speed of the fall camera, it plays at normal speed (%s)", tostring(e))
+		end
+	end
+	if not ok then
+		seq.fall_k = 1
+		level.add_cam_effector(anm, CAM_ID_FALL, false, "")
+	end
+	level.add_cam_effector(CAM_DIR .. "breath.anm", CAM_ID_BREATH, true, "")
+end
+
+-- The time on the ground runs out (0.6.7, Expand): from aft.end_from of it (0.6.8: from the fall) to its end the
+-- screen dims, the world sound fades and the heartbeat slows down (then they stay). Returns 0 .. 1, continuous.
+-- 0.6.26: the screen and the world sound change in steps while the eyes are shut (aft.blink_shut); the heartbeat
+-- follows this value smoothly (the gap between beats in aft.fx, or the speed of a looped file here).
+function aft.ending(now)
+	local s = seq
+	local q = min(1, max(0, ((now - s.t_start) / (s.t_limit or 30000) - aft.end_from) / (1 - aft.end_from)))
+	s.q_heart = q
+	if not s.beat_next and snd_heart and snd_heart:playing() then
+		snd_heart.frequency = 1 - (1 - aft.end_freq) * q
+	end
+	return q
+end
+
+-- The eyes are shut (0.6.26): the screen gets a bit darker (black_infinite.ppe on dim_id, scaled by MCM "dark")
+-- and paler (MCM "pale"), and the world sound a bit quieter (aft.knock_vol), by the share of the time gone. The
+-- pp factors glide there (fx_speed) while the eyes stay shut.
+function aft.blink_shut(now)
+	local s = seq
+	local q = aft.ending(now)
+	s.q_prev, s.q_blink, s.t_shut = s.q_blink or 0, q, now
+	local k = min(1, max(0, (tonumber(cfg.dark) or 0) / 100))
+	if k > 0 then
+		local id = aft.dim_id
+		if not s.dim then
+			s.dim = true
+			level.add_pp_effector("black_infinite.ppe", id, true)
+			level.set_pp_effector_factor(id, 0.001)
+		end
+		level.set_pp_effector_factor(id, max(0.001, (BLINK.dim0 + (aft.end_dim - BLINK.dim0) * q) * k), BLINK.fx_speed)
+	end
+	if s.pale then
+		local p = min(1, (tonumber(cfg.pale) or 0) / 100)
+		level.set_pp_effector_factor(PP_PALE, max(0.001, p * (BLINK.pale0 + (1 - BLINK.pale0) * q)), BLINK.fx_speed)
+	end
+end
+
+-- World volume factor while down: muffled open level, lower after each blink (stepped while the eyes are shut),
+-- dipping with the eyelid, toward BLACK_VOL under the calculation black screen.
+function aft.knock_vol(now)
+	local s = seq
+	local q = s.q_blink or 0
+	if s.t_shut and now - s.t_shut < BLINK.hold then
+		q = s.q_prev + (q - s.q_prev) * (now - s.t_shut) / BLINK.hold
+	end
+	local v = VOL_OPEN * (1 - aft.end_vol * q) * (1 - (1 - BLINK.vol) * lid_at(now))
+	local kb = s.cb and min(1, (now - s.cb.t) / aft.fade)
+		or s.cb_out and max(0, 1 - (now - s.cb_out) / aft.fade) or 0
+	if kb > 0 then
+		v = v + (BLACK_VOL - v) * kb
+	end
+	return v
+end
+
+-- Blinks and heartbeat (0.6.26), one time event: every BLINK.step s while a blink runs (smooth sound), otherwise it
+-- sleeps until the next blink or beat. Blinks only in the knockdown stage; beats until stop_sounds().
+function aft.fx()
+	local s = seq
+	local actor = db.actor
+	if not (s and actor) then
+		return true
+	end
+	local now = time_global()
+	local wait = 1
+	if s.stage == "knock" then
+		if s.blink_next and now >= s.blink_next then
+			s.blink_t = now
+			s.blink_next = now + math.random(BLINK.gap_min, BLINK.gap_max)
+			s.shut_done = false
+			start_dark()
+		end
+		if s.blink_t and not s.shut_done and now - s.blink_t >= BLINK.close then
+			s.shut_done = true
+			aft.blink_shut(now)
+		end
+		s.vol_k = aft.knock_vol(now)
+		set_world_volume(s.vol_k)
+		if s.blink_t and now - s.blink_t < BLINK.len + BLINK.step * 1000 then
+			wait = BLINK.step
+		elseif s.blink_next then
+			wait = (s.blink_next - now) / 1000
+		end
+		if not s.beat_next then
+			aft.ending(now)  -- a looped heartbeat file: its speed
+			wait = min(wait, BLINK.loop_step)
+		end
+	end
+	if s.beat_next and snd_heart then
+		if now >= s.beat_next then
+			if s.stage == "knock" then
+				aft.ending(now)
+			end
+			snd_heart:play(actor, 0, sound_object.s2d)
+			local v = level.get_snd_volume() or 1
+			snd_heart.volume = min(HEART_MAX, HEART_VOL / max(v, 0.05))
+			local gap = BLINK.beat_from + (BLINK.beat_to - BLINK.beat_from) * (s.q_heart or 0)
+			s.beat_next = s.beat_next + gap
+			if s.beat_next <= now then
+				s.beat_next = now + gap  -- far behind (pause, slow frame): no burst of beats
+			end
+		end
+		wait = min(wait, (s.beat_next - now) / 1000)
+	elseif s.stage ~= "knock" then
+		return true  -- no heartbeat left to play and no blinks
+	end
+	ResetTimeEvent("revival_system_blink", "fx", max(0, wait))
+	return false
+end
+
+-- the head hits the ground: a thump (time event at the impact of the fall)
+function aft.thump()
+	local list = {}
+	local fs = getFS()
+	for i = 1, #SND_THUMP do
+		if fs:exist("$game_sounds$", SND_THUMP[i] .. ".ogg") then
+			list[#list + 1] = SND_THUMP[i]
+		end
+	end
+	local actor = db.actor
+	if #list == 0 or not (seq and actor) then
+		if #list == 0 then
+			err("no thump sound found")
+		end
+		return true
+	end
+	local cur = level.get_snd_volume() or 1
+	local vol = min(3.0, aft.thump_vol * (seq.vol or 1) / max(cur, 0.05))  -- 3: same loudness as before 0.6.26
+	sound_object(list[math.random(#list)]):play_no_feedback(actor, sound_object.s2d, 0, vector():set(0, 0, 0), vol, 1.0)
+	return true
+end
+
+-- Knockdown screen: blur (cyclic, 12 s) and the blinks (aft.fx). The first blink shuts the eyes at the impact of a
+-- normal-speed fall, so a slower fall starts all this seq.lag ms later (time event).
+local function start_fx()
+	if seq and seq.stage == "knock" then
+		level.remove_pp_effector(PP_ID)
+		level.add_pp_effector("revival_system_knockdown.ppe", PP_ID, true)
+		seq.blink_next = time_global() + BLINK.first
+		ResetTimeEvent("revival_system_blink", "fx", 0)  -- wake the blink / heartbeat event to plan the first blink
+	end
+	return true
+end
+
+local function stop_fall()
+	level.remove_cam_effector(CAM_ID_FALL)
+	level.remove_cam_effector(CAM_ID_BREATH)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- enemies forget the player while he is down
+------------------------------------------------------------------------------------------------------------------
+local function blind(id)
+	local f = seq.finish
+	if seq.blind[id] or (f and f.mutant and not f.done and f.id == id) then  -- not the mutant sent to attack
+		return
+	end
+	local o = level.object_by_id(id)
+	local actor = db.actor
+	if actor and o and o:alive() and (IsStalker(o) or IsMonster(o)) then
+		o:enable_memory_object(actor, false)
+		-- 0.6.14 (Expand: enemies kept shooting for 2-3 s after the fall): the line above only keeps the player from
+		-- being picked as a new enemy; an enemy already picked stays selected while he is in sight
+		-- (CEnemyManager::need_update). memory_remove_links drops him from every memory and the selection at once
+		-- (CMemoryManager::remove_links), as G.A.M.M.A.'s disguise does; on_enemy_eval keeps him from coming back.
+		if o.memory_remove_links then
+			o:memory_remove_links(actor)
+		end
+		seq.blind[id] = true
+	end
+end
+
+local function unblind_all()
+	if not (seq and seq.blind and db.actor) then
+		return
+	end
+	for id in pairs(seq.blind) do
+		local o = level.object_by_id(id)
+		if o and o:alive() then
+			o:enable_memory_object(db.actor, true)
+		end
+	end
+	seq.blind = {}
+end
+
+-- Enemies that still target the player are made to forget him again, every tick while he is down (0.6.16, Expand:
+-- they still shot for 2-3 s). The modded exes cache an NPC's "is he my enemy" answer for 200 +-97 ms
+-- (enemy_manager.cpp CEnemyManager::useful, g_enemy_manager_useful_cache_time): one who sees the player again
+-- within that time after memory_remove_links picks him again, and keeps him while he is in sight
+-- (CEnemyManager::need_update). The next tick's removal comes after the cache ran out: on_enemy_eval answers then.
+function aft.reblind(actor)
+	local n = 0
+	for id in pairs(seq.blind) do
+		local o = level.object_by_id(id)
+		local e = o and o:alive() and o:best_enemy()
+		if e and e:id() == AC_ID and o.memory_remove_links then
+			o:memory_remove_links(actor)
+			n = n + 1
+		end
+	end
+	if n > 0 and (seq.reblinds or 0) < 10 then
+		seq.reblinds = (seq.reblinds or 0) + n
+		log("%d enemies still targeted you: made them forget you again", n)
+	end
+end
+
+local function on_enemy_eval(obj, enemy, flags)
+	if seq and enemy and enemy:id() == AC_ID then
+		flags.override = true
+		-- the mutant sent to finish the player off (0.6.3) may see him as its enemy
+		local f = seq.finish
+		flags.result = (f and f.mutant and not f.done and obj and obj:id() == f.id) and true or false
+	elseif seq and enemy and obj and revival_system_fight.ignore_wounded(obj:id(), enemy:id()) then
+		flags.override = true  -- a wounded hostile rescuer is out of the fight (0.6.46)
+		flags.result = false
+	end
+end
+
+local function scan_enemies()
+	local found = revival_system_fight.enemies_near(db.actor:position(), cfg.radius, {})
+	local real = (seq.fight == "real")
+	for id in pairs(found) do
+		blind(id)
+		if real and revival_system_fight.add_enemy(id) then
+			log("enemy %d joined the fight", id)
+		end
+	end
+end
+
+-- Disguise: rescuers who turned hostile (the G.A.M.M.A. disguise system exposed the player) are enemies now and
+-- don't help. Returns true when no rescuer is left (the caller ends the rescue: the exposing side finishes the
+-- player off, Expand 0.6.2).
+local function check_disguise()
+	local turned = revival_system_fight.drop_hostile()
+	if #turned == 0 then
+		return false
+	end
+	local gone = {}
+	for i = 1, #turned do
+		gone[turned[i]] = true
+		blind(turned[i])
+		seq.enemies[#seq.enemies + 1] = turned[i]
+	end
+	local left = {}
+	for i = 1, #seq.rescuers do
+		if not gone[seq.rescuers[i]] then
+			left[#left + 1] = seq.rescuers[i]
+		end
+	end
+	seq.rescuers = left
+	log("disguise: %d rescuer(s) turned hostile, %d rescuer(s) left", #turned, revival_system_fight.rescuers_alive())
+	if seq.savior and gone[seq.savior] then
+		if revival_system_help.target() == seq.savior then
+			revival_system_help.clear()
+		end
+		seq.savior = revival_system_fight.pick_savior(db.actor:position())
+		seq.help = nil
+		seq.help_done = nil
+		seq.t_arrive = nil
+	end
+	return revival_system_fight.rescuers_alive() == 0
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- full black layer
+-- Post-process black (the blackout .ppe) does not cover the UI, and custom statics / HUD dialogs that other mods
+-- create while the player is carried (Body Health System re-creates its bars one by one after a level change) were
+-- seen through it. CUIGameCustom::Render draws the HUD dialogs last (DoRenderDialogs), so a full-screen black dialog
+-- added with AddDialogToRender covers everything. Kept referenced while added, always removed (hide_black) before
+-- the reference is dropped.
+-- 0.6.38: also the black of a real death (0.6.39: and of the blackout and the calculation, once fully black).
+-- The engine draws tracers after the post-process (CLevel::OnRender:
+-- BulletManager().Render()), so bullets were seen flying over a .ppe black; the HUD comes after them. Text of custom
+-- statics is drawn at once (CUILines::Draw flushes its font), under this layer: the death reason is part of it.
+------------------------------------------------------------------------------------------------------------------
+class "RevivalSystemBlack" (CUIScriptWnd)
+function RevivalSystemBlack:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("revival_system_black.xml")
+	self.img = xml:InitStatic("black", self)
+	self.reason = xml:InitStatic("reason", self)
+end
+
+local function show_black()
+	if black_wnd then
+		return
+	end
+	local hud = get_hud()
+	if not hud then
+		return
+	end
+	black_wnd = RevivalSystemBlack()
+	hud:AddDialogToRender(black_wnd)
+end
+
+local function hide_black()
+	if not black_wnd then
+		return
+	end
+	local hud = get_hud()
+	if hud then
+		hud:RemoveDialogToRender(black_wnd)
+	end
+	black_wnd = nil
+end
+
+-- ms on the ground at most (MCM "Time on the ground", 0.6.7)
+local function down_ms()
+	return max(5, tonumber(cfg.down_time) or DEFAULTS.down_time) * 1000
+end
+
+local function rescue_opts(since)
+	if not cfg.seen_heard then
+		return nil
+	end
+	return { since = since, rescue_radius = RESCUE_R_MAX, found_r = tonumber(cfg.found_radius) or DEFAULTS.found_radius }
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- quick revival cooldown (game hours, saved; reset at a base and by sleeping)
+------------------------------------------------------------------------------------------------------------------
+local function cooldown_active()
+	if not (cooldown and cooldown.t and cooldown.h and cooldown.h > 0) then
+		return false
+	end
+	local ok, t = pcall(utils_data.CTime_from_table, cooldown.t)
+	if not (ok and t) then
+		cooldown = nil
+		return false
+	end
+	return game.get_game_time():diffSec(t) < cooldown.h * 3600
+end
+
+local function cooldown_start()
+	local h = tonumber(cfg.quick_cooldown) or 0
+	if h <= 0 then
+		cooldown = nil
+		return
+	end
+	cooldown = { t = utils_data.CTime_to_table(game.get_game_time()), h = h }
+end
+
+local function cooldown_reset(why)
+	if cooldown then
+		cooldown = nil
+		log("quick revival cooldown reset (%s)", why)
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- sequence
+------------------------------------------------------------------------------------------------------------------
+local tick  -- forward
+
+-- HUD pieces that show_indicators(false) doesn't hide:
+-- * Body Health System draws its HUD as custom statics from local code. The engine draws custom statics whatever
+--   hud_draw says (UIGameCustom.cpp: CUIGameCustom::Render), but skips a hidden one (StaticDrawableWrapper::Draw
+--   checks IsShown), and BHS only sets them up when they are missing. So we hide them by name, again on every tick
+--   (BHS re-creates them when its HUD mode changes), and show only the ones we hid.
+-- * The news / messages window (as WearableDevices' "Radio Messages" toggle does).
+-- * The HUD windows of HUD_WINDOWS (status icons, Minimalist HUD radiation bar): hidden directly, the engine skips
+--   hidden HUD dialogs (CDialogHolder::DoRenderDialogs checks IsShown), and their own updates only touch child
+--   windows.
+-- rawget: only a module that is already loaded. The game loads script files under lower-case names
+-- (factionid_hud_mcm); _G["factionID_hud_mcm"] would load a second, empty copy of the script (seen in the log), whose
+-- HUD is nil, so the real window was never hidden.
+local function hud_window(name)
+	local m = rawget(_G, name) or rawget(_G, string.lower(name))
+	local w = type(m) == "table" and m.HUD
+	if w and w.IsShown and w.Show then
+		return w
+	end
+	return nil
+end
+
+-- returns how many custom statics it hid now (0 = none new: BHS has built its HUD, see the "carried" stage)
+local function hide_extras()
+	local n = 0
+	local hud = get_hud()
+	if hud then
+		for i = 1, #BHS_STATICS do
+			local name = BHS_STATICS[i]
+			local cs = hud:GetCustomStatic(name)
+			local w = cs and cs:wnd()
+			if w and w:IsShown() then
+				w:Show(false)
+				hidden_statics[name] = true
+				n = n + 1
+			end
+		end
+	end
+	-- news window: moved off screen, not hidden. A hidden window is not updated, and a news line starts its fade timer
+	-- at its first update (UILanimController.h), so news that came while hidden showed its full time afterwards.
+	local menu = ActorMenu and ActorMenu.get_messages_menu and ActorMenu.get_messages_menu()
+	local p = menu and menu:GetWndPos()
+	if p then
+		if p.x < aft.news_away / 2 then
+			news_pos = { x = p.x, y = p.y }
+			menu:SetWndPos(vector2():set(aft.news_away, p.y))
+		end
+		hidden_news = true  -- also when a previous rescue's move is still on (news_pos kept)
+	end
+	for i = 1, #HUD_WINDOWS do
+		local name = HUD_WINDOWS[i]
+		local w = hud_window(name)
+		if w and w:IsShown() then
+			w:Show(false)
+			hidden_windows[name] = true
+		end
+	end
+	return n
+end
+
+local function show_news()
+	if hidden_news then
+		hidden_news = false
+		local menu = ActorMenu and ActorMenu.get_messages_menu and ActorMenu.get_messages_menu()
+		local p = menu and news_pos and menu:GetWndPos()
+		if p and p.x >= aft.news_away / 2 then
+			menu:SetWndPos(vector2():set(news_pos.x, news_pos.y))
+		end
+		news_pos = nil
+	end
+end
+
+-- keep_news: the news window stays hidden (MCM "Hide news after waking", shown again by show_news)
+local function show_extras(keep_news)
+	local hud = get_hud()
+	if hud then
+		for name in pairs(hidden_statics) do
+			local cs = hud:GetCustomStatic(name)
+			local w = cs and cs:wnd()
+			if w then
+				w:Show(true)
+			end
+		end
+	end
+	hidden_statics = {}
+	if not keep_news then
+		show_news()
+	end
+	for name in pairs(hidden_windows) do
+		local w = hud_window(name)
+		if w then
+			w:Show(true)
+		end
+	end
+	hidden_windows = {}
+end
+
+local function restore_ui()
+	local actor = db.actor
+	level.enable_input()
+	show_indicators(true)
+	level.show_weapon(true)
+	if actor and seq and seq.slot and seq.slot ~= 0 and actor:item_in_slot(seq.slot) then
+		actor:activate_slot(seq.slot)
+	end
+end
+
+-- The game's debug menu (debug mode only, opened by its key on release: ui_debug_launcher, kCUSTOM17) can't open
+-- while down: level.disable_input() stops the key callbacks and every UI key and mouse input (CLevel::IR_On*).
+-- level_input still passes the key release to on_before_key_release, so the key opens the menu here, and input is
+-- on while a script window is open (GUI_on_show / GUI_on_hide, _GUIs = the open script windows), off otherwise.
+local debug_menu = false  -- the debug key was used during this knockdown
+
+local function on_gui_show()
+	if seq and debug_menu then
+		level.enable_input()
+	end
+end
+
+local function on_gui_hide()
+	if seq and debug_menu and is_empty(_GUIs) then
+		level.disable_input()
+	end
+end
+
+local function on_before_key_release(dik, bind, dis, flags)
+	if not (seq and DEV_DEBUG and bind == key_bindings.kCUSTOM17) then
+		return
+	end
+	if not (ui_debug_launcher and ui_debug_launcher.start_debug_main) or not is_empty(_GUIs) then
+		return
+	end
+	debug_menu = true
+	level.enable_input()
+	ui_debug_launcher.start_debug_main()
+	if is_empty(_GUIs) then
+		level.disable_input()  -- it didn't open
+	end
+	flags.ret_value = false
+end
+
+local function debug_menu_callbacks(on)
+	if on then
+		RegisterScriptCallback("on_before_key_release", on_before_key_release)
+		RegisterScriptCallback("GUI_on_show", on_gui_show)
+		RegisterScriptCallback("GUI_on_hide", on_gui_hide)
+	else
+		UnregisterScriptCallback("on_before_key_release", on_before_key_release)
+		UnregisterScriptCallback("GUI_on_show", on_gui_show)
+		UnregisterScriptCallback("GUI_on_hide", on_gui_hide)
+		debug_menu = false
+	end
+end
+
+-- HUD kept hidden through a real death (die): given back on the next load, or if the player didn't die after all
+local death_ui_hidden = false
+
+local function restore_death_ui()
+	if not death_ui_hidden then
+		return
+	end
+	death_ui_hidden = false
+	level.enable_input()
+	show_indicators(true)
+	level.show_weapon(true)
+	show_extras()
+end
+
+-- The finishing shot (0.6.35): the engine sends bullet_on_init in the call that plays the shot sound. Registered only
+-- from the finisher's aim to his shot; it only notes the shot and wakes fin.watch for the next update.
+function aft.on_bullet(b)
+	local f = seq and seq.finish
+	if f and not f.shot and b and b.parent_id == f.id and revival_system_help.finish_phase() == "fire" then
+		f.shot = true
+		f.t_fire = f.t_fire or time_global()
+		ResetTimeEvent("revival_system_finish", "watch", 0)
+	end
+end
+
+function aft.unhook_shot()
+	if aft.hooked then
+		aft.hooked = nil
+		UnregisterScriptCallback("bullet_on_init", aft.on_bullet)
+	end
+end
+
+-- ends everything (also used on load / level change / real death): no game rules applied here.
+-- dying: the HUD stays hidden and input off (the death follows under the black screen).
+local function cleanup(dying, keep_news)
+	RemoveTimeEvent("revival_system_calc", "layer")
+	RemoveTimeEvent("revival_system_tick", "tick")
+	RemoveTimeEvent("revival_system_fx", "start")
+	RemoveTimeEvent("revival_system_blink", "fx")
+	RemoveTimeEvent("revival_system_fx", "thump")
+	RemoveTimeEvent("revival_system_finish", "watch")
+	aft.unhook_shot()
+	UnregisterScriptCallback("on_enemy_eval", on_enemy_eval)
+	revival_system_shots.stop()
+	debug_menu_callbacks(false)
+	revival_system_help.clear()
+	hide_black()
+	revival_system_road.stop()
+	revival_system_fight.stop()
+	revival_system_items.stop()
+	stop_sounds()
+	if seq then
+		if db.actor then
+			unblind_all()
+			stop_fall()
+			level.remove_cam_effector(CAM_ID_WAKE)
+			level.remove_pp_effector(PP_ID)
+			level.remove_pp_effector(aft.black_id)
+			level.remove_pp_effector(aft.dim_id)
+			stop_dark()
+			stop_pale()
+			if not dying then
+				level.remove_pp_effector(aft.shot_pp)  -- a death keeps it: no gap in the black
+				restore_ui()
+			end
+		end
+		level.set_snd_volume(seq.vol or 1)
+	end
+	if dying then
+		death_ui_hidden = true
+	else
+		show_extras(keep_news)
+	end
+	restore_vol = nil
+	if aft.marks then
+		aft.marks = nil
+		local a = db.actor
+		if a then
+			a:disable_hit_marks(aft.marks_prev or false)
+		end
+	end
+	seq = nil
+end
+
+-- Body Health System limbs (0.8.1, Expand): the limbs hurt by the hits that knocked the player down wake up at MCM
+-- "limb_health", every other limb at MCM "limb_other" of what it had when he went down, without its temporary health
+-- (0.8.2: medicine, BHS "timedhp", a part of the limb's health that runs out). Whole points, rounded up. BHS's own
+-- actor_on_before_death sets every limb to full, after ours (aft.head_gone; otherwise limbs_now notices it).
+aft.limb = { t = -100000, hurt = {}, b = {}, h = {}, tm = {}, fix = {} }
+-- 0.9.10 (Expand): BHS sends 8 % of arm hits and 25 % of leg hits to another limb at random (zzz_player_injuries
+-- actor_on_hit_callback). With MCM "limb_bone" the bone really hit decides which limb the knockdown hurt, and the limb BHS
+-- took the points from gets them back at the wake-up. Bones from the stalker skeleton (as the DOGMA limb fix maps them).
+aft.limb_of = {
+	[14] = "head", [15] = "head", [16] = "head", [17] = "head", [18] = "head", [19] = "head",
+	[2] = "torso", [11] = "torso", [12] = "torso", [13] = "torso",
+	[20] = "leftarm", [21] = "leftarm", [22] = "leftarm", [23] = "leftarm", [24] = "leftarm", [25] = "leftarm", [26] = "leftarm",
+	[27] = "leftarm", [28] = "leftarm", [29] = "leftarm", [30] = "leftarm", [31] = "leftarm", [32] = "leftarm",
+	[33] = "rightarm", [34] = "rightarm", [35] = "rightarm", [36] = "rightarm",
+	[3] = "leftleg", [4] = "leftleg", [5] = "leftleg", [6] = "leftleg",
+	[7] = "rightleg", [8] = "rightleg", [9] = "rightleg", [10] = "rightleg",
+}
+aft.limb_same = 50  -- ms: hits this close together are one (pellets, an explosion; Actor Damage Balancer drops hits for 33 ms)
+
+-- 0.8.3 (Expand): BHS's public recieved_damage (Actor Damage Balancer calls it for every hit) tells which limb a hit hurt,
+-- whatever the order of the callbacks. Hits after the one that took the last health count with it.
+function aft.patch_limbs()
+	local bhs = zzz_player_injuries
+	if aft.limb.patched or not (bhs and type(bhs.health) == "table") then
+		return
+	end
+	local orig = bhs.recieved_damage
+	if type(orig) ~= "function" then
+		err("Body Health System without recieved_damage: hurt limbs unknown (only a head or torso at 0)")
+		return
+	end
+	local L = aft.limb
+	L.patched = true
+	local function after(bone, ...)
+		local now, hp, new = time_global(), db.actor and db.actor.health or 1, true
+		local real = cfg.limb_bone ~= false and aft.limb_of[bone]
+		if real and bhs.health[real] == nil then
+			real = nil
+		end
+		for limb, v in pairs(bhs.health) do
+			if type(L.b[limb]) == "number" and v < L.b[limb] then
+				if new then
+					new = false
+					if now - L.t > aft.limb_same and hp > 0 then
+						for k in pairs(L.hurt) do L.hurt[k] = nil end
+						for k in pairs(L.fix) do L.fix[k] = nil end
+					end
+					L.t = now
+				end
+				if real and limb ~= real then  -- BHS's random redirect: the bone hit counts, the points come back
+					L.hurt[real] = true
+					L.fix[limb] = (L.fix[limb] or 0) + L.b[limb] - v
+				else
+					L.hurt[limb] = true
+				end
+			end
+		end
+		if not new then  -- what the limbs had after the hit, should BHS's death handler run before ours
+			local timed = bhs.timedhp
+			for limb, v in pairs(bhs.health) do
+				L.h[limb] = v
+				L.tm[limb] = type(timed) == "table" and timed[limb] or 0
+			end
+		end
+		return ...
+	end
+	bhs.recieved_damage = function(amount, bone, ...)
+		for limb, v in pairs(bhs.health) do
+			L.b[limb] = v
+		end
+		return after(bone, orig(amount, bone, ...))
+	end
+end
+
+-- at the knockdown: { h = {limb = health}, t = {limb = temporary health}, hurt = {limb = true} } (plain data, saved for
+-- a carry to another level) or nil without BHS
+function aft.limbs_now()
+	local bhs = zzz_player_injuries
+	if not (bhs and type(bhs.health) == "table" and type(bhs.maxhp) == "table") then
+		return nil
+	end
+	local L = aft.limb
+	local fresh = time_global() - L.t <= HIT_WINDOW and abs(hit_t - L.t) <= aft.limb_same
+	local timed = type(bhs.timedhp) == "table" and bhs.timedhp or {}
+	local health = bhs.health
+	if fresh then  -- every limb full although one was just hurt: BHS's death handler ran before ours
+		local full, hurt = true, false
+		for limb, mx in pairs(bhs.maxhp) do
+			full = full and health[limb] == mx
+			hurt = hurt or type(L.h[limb]) == "number" and type(mx) == "number" and L.h[limb] < mx
+		end
+		if full and hurt then
+			health, timed = L.h, L.tm
+			log("limbs: Body Health System reset them first, values of the last hit used")
+		end
+	end
+	local r = { h = {}, t = {}, hurt = {} }
+	for limb, mx in pairs(bhs.maxhp) do
+		local v = health[limb]
+		if type(v) == "number" and fresh and type(L.fix[limb]) == "number" then
+			v = v + L.fix[limb]  -- points BHS's redirect took (0.9.10)
+		end
+		if type(mx) == "number" and type(v) == "number" then
+			-- head or torso at 0 would kill him again at once (BHS PartialDamage)
+			if (fresh and L.hurt[limb]) or (v <= 0 and (limb == "head" or limb == "torso")) then
+				r.hurt[limb] = true
+			end
+			r.h[limb] = max(0, min(mx, v))
+			r.t[limb] = tonumber(timed[limb]) or 0
+		end
+	end
+	return r
+end
+
+function aft.restore_limbs(actor, limbs)
+	local bhs = zzz_player_injuries
+	if not (bhs and type(bhs.health) == "table" and type(bhs.maxhp) == "table") then
+		return
+	end
+	local timed = type(bhs.timedhp) == "table" and bhs.timedhp or nil
+	local k = max(5, min(100, tonumber(cfg.limb_health) or DEFAULTS.limb_health)) / 100
+	local k2 = max(5, min(100, tonumber(cfg.limb_other) or DEFAULTS.limb_other)) / 100
+	local txt = {}
+	for limb, mx in pairs(bhs.maxhp) do
+		if type(mx) == "number" and bhs.health[limb] ~= nil then
+			local v = limbs and not limbs.hurt[limb] and limbs.h[limb] or nil
+			if v then
+				v = math.ceil(max(0, v - (limbs.t[limb] or 0)) * k2 - 0.001)
+				if limb == "head" or limb == "torso" then
+					v = max(1, v)  -- 0 would kill him again
+				end
+			else
+				v = max(1, math.ceil(mx * k - 0.001))
+			end
+			bhs.health[limb] = v
+			save_var(actor, "health." .. limb, v)
+			if timed and timed[limb] ~= nil then
+				timed[limb] = 0
+				save_var(actor, "timedhp." .. limb, 0)
+			end
+			txt[#txt + 1] = string.format("%s %s/%s%s", limb, tostring(v), tostring(mx), limbs and limbs.hurt[limb] and " (hurt)" or "")
+		end
+	end
+	log("limbs after waking: %s", table.concat(txt, ", "))
+end
+
+local function apply_wake_conditions()
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	actor:set_health_ex(max(0.05, min(1, (tonumber(cfg.wake_health) or DEFAULTS.wake_health) / 100)))
+	-- The setter heals wounds: ChangeBleeding subtracts the value from every part of every wound (CWound::Incarnation),
+	-- and G.A.M.M.A.'s wounds can be bigger than 1 (passing 1 left the bleeding and its screen effect).
+	actor.bleeding = 100
+	actor.radiation = 0    -- absolute in the modded exes
+	actor.psy_health = 1   -- absolute in the modded exes
+	if arszi_psy and arszi_psy.set_psy_health then
+		arszi_psy.set_psy_health(1)
+	end
+	aft.restore_limbs(actor, seq and seq.limbs)
+end
+
+-- Who rescued the player (0.6.41): name and section kept for the message and the wake-up (he may be offline then).
+-- A dead savior is replaced by another living rescuer, if there is one.
+function aft.keep_savior()
+	local s = seq
+	s.sav_name, s.sav_sec = nil, nil
+	local actor = db.actor
+	local o = s.savior and level.object_by_id(s.savior)
+	if actor and not (o and IsStalker(o) and o:alive()) then
+		s.savior = revival_system_fight.pick_savior(actor:position())
+		o = s.savior and level.object_by_id(s.savior)
+	end
+	if o and IsStalker(o) and o:alive() then
+		s.sav_name, s.sav_sec = o:character_name(), o:section()
+	end
+end
+
+-- Every tick (500 ms) of the black phase before the wake-up, until the savior stands next to the player.
+function aft.place_savior(now)
+	local s = seq
+	if not s.sav_sec or s.placed or FAILED[s.outcome] or now - s.t_stage < 500 then
+		return
+	end
+	local r, why = revival_system_carry.place_savior(s.savior, s.sav_sec, s.sent)
+	if r == "here" or r == "moved" then
+		s.placed, s.stay = true, true
+		revival_system_help.set_target(s.savior, nil, "stay")
+		log("wake-up: savior %d %s", s.savior, r == "here" and "stands in front of you" or "moved in front of you")
+	elseif r == "sent" then
+		s.sent = true
+		log("wake-up: savior %d teleported to you, waiting until he is online", s.savior)
+	elseif why ~= s.place_why then
+		s.place_why = why
+		log("wake-up: savior %d not placed (%s)", s.savior, tostring(why))
+	end
+end
+
+local function start_blackout()
+	revival_system_help.clear()
+	aft.keep_savior()
+	seq.stage = "black"
+	seq.t_stage = time_global()
+	-- medicine for the cause (found in decide()): used now, before the item move (it may be in the backpack list)
+	if seq.meds and not FAILED[seq.outcome] then
+		if revival_system_meds.consume(seq.meds) then
+			seq.meds_used = seq.meds.sec
+			log("medicine used: %s (%s)", seq.meds.sec, seq.meds.src)
+		else
+			seq.meds = nil
+		end
+	end
+	level.remove_pp_effector(PP_ID)
+	level.remove_pp_effector(aft.black_id)
+	level.remove_pp_effector(aft.dim_id)
+	stop_dark()
+	level.add_pp_effector("revival_system_blackout.ppe", PP_ID, false)
+	log("blackout")
+	-- a successful rescue (also a successful test): the items not kept go into a stash while the screen is black
+	if cfg.items and not FAILED[seq.outcome] then
+		seq.stash = revival_system_items.start({
+			keep_list = cfg.keep_list, keep_meds = cfg.keep_meds, keep_food = cfg.keep_food,
+			keep_ammo = cfg.keep_ammo, keep_belt = cfg.keep_belt, keep_mags = cfg.keep_mags, debug = cfg.debug,
+		})
+	end
+end
+
+local function start_wake()
+	revival_system_help.clear()
+	if seq.stay and seq.savior then
+		revival_system_help.set_target(seq.savior, nil, "stay")  -- stands there until finish()
+	end
+	hide_black()
+	level.remove_pp_effector(aft.dim_id)  -- quick revival: still dimmed
+	seq.stage = "wake"
+	seq.t_stage = time_global()
+	unblind_all()
+	UnregisterScriptCallback("on_enemy_eval", on_enemy_eval)
+	revival_system_shots.stop()
+
+	apply_wake_conditions()
+
+	-- 0.9.10: facing the savior before the wake-up animation (it plays from the current view)
+	if seq.stay and seq.savior and not FAILED[seq.outcome] then
+		local a = revival_system_carry.face_savior(seq.savior)
+		if a then
+			log("wake-up: turned toward savior %d (%.0f deg to the side)", seq.savior, a)
+		end
+	end
+
+	-- under the black screen: wake-up animation first (starts from the lying pose), then drop the lying one
+	local anm = CAM_DIR .. "wake_" .. (seq.tag or "s_p0") .. ".anm"
+	level.add_cam_effector(anm, CAM_ID_WAKE, false, "aaa_revival_system.on_wake_anim_end")
+	stop_fall()
+	level.remove_pp_effector(PP_ID)
+	level.remove_pp_effector(aft.shot_pp)  -- debug test that ended with the shot
+	level.add_pp_effector("revival_system_wake.ppe", PP_ID, false)
+	log("wake-up (%s)", anm)
+	local o = cfg.debug and seq.savior and level.object_by_id(seq.savior)
+	if o and db.actor then
+		local d, a, y = revival_system_carry.from_actor(db.actor, o:position())
+		log("wake-up: savior %d %.1f m away, %.0f deg from your view, %.1f m higher, held %s", seq.savior, d, a, y, tostring(seq.stay))
+	end
+end
+
+-- Carry to another level: Ironman settled now (the level change saves the game), the state kept for the new level
+-- (save_state), the running sequence dropped without giving the UI back (input stays off, the HUD hidden), then the
+-- level change. Scripts restart after it; actor_on_first_update resumes from `pending`.
+local function carry_to_level(dest)
+	local s = seq
+	if not s.debug then
+		settle_ironman()
+	end
+	local p = dest.to_pos
+	pending = {
+		v = CARRY_VERSION, cause = s.cause, debug = s.debug and true or false, outcome = s.outcome,
+		savior = s.savior, kills = s.kills or 0, lost = s.lost or 0, nres = #s.rescuers, nen = #s.enemies,
+		stashed = s.stash and revival_system_items.moved() or 0, vol = s.vol or 1, slot = s.slot or 0,
+		news = hidden_news and true or false, level = dest.level, smart = dest.smart, name = dest.name,
+		minutes = s.carry_min or 0, meds = s.meds_used,
+		lvid = dest.to_lvid, x = p.x, y = p.y, z = p.z, exact = dest.exact and true or false, yaw = dest.yaw,
+		sav_name = s.sav_name, sav_sec = s.sav_sec, bill = s.bill,
+		why = s.why, why_name = s.why_name, limbs = s.limbs,
+	}
+	RemoveTimeEvent("revival_system_tick", "tick")
+	RemoveTimeEvent("revival_system_fx", "start")
+	RemoveTimeEvent("revival_system_blink", "fx")
+	UnregisterScriptCallback("on_enemy_eval", on_enemy_eval)
+	revival_system_shots.stop()
+	debug_menu_callbacks(false)
+	unblind_all()
+	revival_system_help.clear()
+	hide_black()
+	revival_system_road.stop()
+	revival_system_fight.stop()
+	revival_system_items.stop()
+	stop_sounds()
+	seq = nil
+	changing_level = true
+	log("carry: level change to %s", tostring(dest.level))
+	ChangeLevel(p, dest.to_lvid, dest.to_gvid, vector():set(0, 0, 0))
+end
+
+-- 0.9.10 (Expand): waiting for the rescuer costs up to MCM "wait_loss" % of the cause's chance, in a straight line over
+-- the time on the ground (fall to the savior's arrival). Taken once per knockdown. Returns the factor (1 = no loss).
+local function wait_factor()
+	local s = seq
+	if not s.wait_k then
+		local loss = max(0, min(100, tonumber(cfg.wait_loss) or DEFAULTS.wait_loss)) / 100
+		local t0, t1 = s.t_start or 0, s.t_arrive or time_global()
+		local q = min(1, max(0, (t1 - t0) / max(1000, s.t_limit or 30000)))
+		s.wait_k = 1 - loss * q
+		log("waiting: %.1f s of %.0f s on the ground, survival chance x%.2f", (t1 - t0) / 1000, (s.t_limit or 30000) / 1000, s.wait_k)
+	end
+	return s.wait_k
+end
+
+-- Survival chance (%) after minutes of carrying: MCM chance of the cause x the waiting factor + medicine bonus (max 100),
+-- times the falloff 0.5 ^ (minutes / half-life), never below the MCM floor share. Returns chance, base, bonus, factor, waiting factor.
+local function survival_chance(minutes)
+	local base = max(0, min(100, tonumber(cfg["survive_" .. seq.cause]) or 100))
+	local bonus = seq.meds and max(0, tonumber(cfg.meds_bonus) or 0) or 0
+	local half = max(1, tonumber(cfg.falloff_half) or DEFAULTS.falloff_half)
+	local floor_k = max(0, min(1, (tonumber(cfg.falloff_floor) or DEFAULTS.falloff_floor) / 100))
+	local k = max(floor_k, 0.5 ^ ((minutes or 0) / half))
+	local w = wait_factor()
+	return min(100, base * w + bonus) * k, base, bonus, k, w
+end
+
+-- the black phase before the wake-up (MCM "Black screen", s)
+local function black_ms()
+	return max(500, (tonumber(cfg.black_time) or DEFAULTS.black_time) * 1000)
+end
+
+local die  -- forward
+local fin = {}  -- finishing (functions below); forward because wait_scan uses it (0.6.13)
+
+-- the player is moved to dest (game time, squads, level change or teleport)
+function aft.carry_go(dest)
+	local actor = db.actor
+	local s = seq
+	if not dest.safe then
+		cooldown_reset("carried to a base")
+	end
+	s.carry_min = revival_system_carry.travel(dest, cfg.carry_speed, s.savior, cfg.debug, s.road_extra)
+	s.carried = { level = dest.level, smart = dest.smart, name = dest.name, minutes = s.carry_min }
+	if not dest.same then
+		carry_to_level(dest)
+		return
+	end
+	show_black()
+	-- a wake-up point set by hand, exactly; otherwise a checked node (revival_system_carry.node_near)
+	actor:set_actor_position(dest.exact or dest.node_pos)
+	if dest.yaw then
+		actor:set_actor_direction(dest.yaw)
+	end
+	s.stage = "carried"
+	s.t_stage = time_global()
+	log("carry: moved on this level to %s", dest.sid)
+end
+
+-- 0.9.0: the way there on the map first (stage "road"). Returns true when it is shown.
+function aft.road_begin(dest)
+	local s = seq
+	if not cfg.road then
+		return false
+	end
+	local place = revival_system_places.label(dest.level, dest.name, dest.smart)
+	local title = s.sav_name and strformat(game.translate_string("st_revival_system_road_title"), s.sav_name, place)
+		or strformat(game.translate_string("st_revival_system_road_title_none"), place)
+	local minutes = revival_system_carry.minutes(dest, cfg.carry_speed)
+	local secs = min(tonumber(cfg.road_max) or DEFAULTS.road_max, max(4, minutes / 60 * (tonumber(cfg.road_rate) or DEFAULTS.road_rate)))
+	local ok = revival_system_road.begin(dest, {
+		savior = s.savior, minutes = minutes, secs = secs,
+		volume = tonumber(cfg.road_volume) or DEFAULTS.road_volume, world = s.vol, ambush = cfg.road_ambush, range = tonumber(cfg.road_range) or DEFAULTS.road_range,
+		sneak = tonumber(cfg.road_sneak) or DEFAULTS.road_sneak, sneak_max = tonumber(cfg.road_sneak_max) or DEFAULTS.road_sneak_max,
+		fights = tonumber(cfg.road_fights) or DEFAULTS.road_fights, boost = cfg.rescuers_boost and BOOST or 1, debug = cfg.debug,
+		title = title, delay = tonumber(cfg.road_delay) or DEFAULTS.road_delay,
+		chance = cfg.road_roll and function(extra)
+			return survival_chance(minutes + extra) / 100
+		end or nil,
+	})
+	if not ok then
+		return false
+	end
+	s.stage, s.t_stage, s.dest = "road", time_global(), dest
+	hide_black()  -- the map covers the screen
+	return true
+end
+
+-- every tick of stage "road"
+function aft.road_tick(now)
+	local s = seq
+	local r, res = revival_system_road.update(now)
+	if not r then
+		return
+	end
+	if res then
+		s.kills, s.lost = (s.kills or 0) + #res.kills, (s.lost or 0) + res.lost
+		local b, m = s.bill, aft.make_bill(res.kills)
+		if b then
+			b.fee, b.mutants, b.more = b.fee + m.fee, b.mutants + m.mutants, b.more + m.more
+			for i = 1, #m.names do
+				if #b.names < 4 then
+					b.names[#b.names + 1] = m.names[i]
+				else
+					b.more = b.more + 1
+				end
+			end
+		end
+		s.savior, s.road_extra = res.savior, res.extra
+		if res.chance then
+			log("survival roll: on the way, %d min lost in fights, %.2f left, drawn %.2f: %s", res.extra, res.S, res.u,
+				r == "died" and "died" or r == "lost" and "not reached, killed in an ambush" or "survived")
+		end
+	end
+	show_black()
+	revival_system_road.stop()
+	local o = s.savior and level.object_by_id(s.savior)
+	if r == "lost" then
+		s.outcome = "road"
+	elseif r == "died" then
+		s.outcome = "luck"
+	elseif o and IsStalker(o) and o:alive() then
+		s.sav_name, s.sav_sec = o:character_name(), o:section()
+	elseif o and not aft.rescuers_lost(now) then
+		aft.keep_savior()  -- he died while the map was shown, not in an ambush
+	end
+	log("road: %s, savior %s", r, tostring(s.savior))
+	if FAILED[s.outcome] then
+		if not s.debug then
+			die()  -- removes the tick event
+			return
+		end
+		s.sav_name, s.sav_sec = nil, nil
+		s.stage, s.t_stage = "carried", now  -- a test lives: wakes up where it happened
+		return
+	end
+	aft.carry_go(s.dest)
+end
+
+-- After the blackout of a successful rescue (items already in the stash): the survival roll, then carried to a
+-- sleep place (any, with medicine for the cause; else a base only), or wake up here.
+local function carry_or_wake()
+	local actor = db.actor
+	local s = seq
+	local dest = actor and cfg.carry and not FAILED[s.outcome]
+		and revival_system_carry.pick(s.savior, cfg.debug, not s.meds) or nil
+	if dest and cfg.road_roll and aft.road_begin(dest) then
+		return  -- the roll is made on the way (MCM road_roll)
+	end
+	if not FAILED[s.outcome] then
+		local m = dest and revival_system_carry.minutes(dest, cfg.carry_speed) or 0
+		local chance, base, bonus, k, w = survival_chance(m)
+		local roll = math.random(100)
+		log("survival roll: cause %s %d %% x%.2f waiting, medicine bonus %d %%, carry %d min (x%.2f) = %.0f %%, roll %d: %s",
+			s.cause, base, w, bonus, m, k, chance, roll, roll <= chance and "survived" or "died")
+		if roll > chance then
+			s.outcome = "luck"
+			if not s.debug then
+				die()  -- removes the tick event
+				return
+			end
+			dest = nil  -- a test lives: wakes up where it happened, with a message
+		end
+	end
+	if not dest then
+		s.stage = "carried"  -- not moved: the same black phase, then the wake-up here
+		s.t_stage = time_global()
+		show_black()
+		return
+	end
+	if cfg.road_roll or not aft.road_begin(dest) then
+		aft.carry_go(dest)
+	end
+end
+
+-- On the new level after carry_to_level: black screen, HUD hidden and input off again, the player on the spot's
+-- node, then the usual wake-up after the MCM black screen time.
+local function resume_carry(p)
+	local actor = db.actor
+	changing_level = false
+	if not (actor and actor:alive()) then
+		level.enable_input()
+		level.set_snd_volume(p.vol or 1)
+		return
+	end
+	local now = time_global()
+	seq = {
+		stage = "carried", t_start = now, t_stage = now, resumed = true,
+		cause = p.cause or "other", debug = p.debug, outcome = p.outcome, savior = p.savior,
+		kills = p.kills or 0, lost = p.lost or 0, nres = p.nres or 0, nen = p.nen or 0, rescuers = {}, enemies = {},
+		blind = {}, vol = p.vol or 1, slot = p.slot or 0, settled = true, stashed = p.stashed or 0,
+		carried = { level = p.level, smart = p.smart, name = p.name, minutes = p.minutes or 0 }, lag = 0, fall_k = 1,
+		meds_used = p.meds, sav_name = p.sav_name, sav_sec = p.sav_sec,
+		bill = type(p.bill) == "table" and p.bill or nil, why = p.why, why_name = p.why_name,
+		limbs = type(p.limbs) == "table" and type(p.limbs.h) == "table" and type(p.limbs.t) == "table" and type(p.limbs.hurt) == "table"
+			and p.limbs or nil,
+	}
+	restore_vol = seq.vol
+	hidden_news = p.news and true or false
+	if actor:is_talking() then
+		actor:stop_talk()
+	end
+	hide_hud_all()
+	level.disable_input()
+	show_indicators(false)
+	level.show_weapon(false)
+	if actor:active_slot() ~= 0 then
+		actor:activate_slot(0)
+	end
+	hide_extras()
+	level.remove_pp_effector(PP_ID)
+	level.add_pp_effector("black_infinite.ppe", PP_ID, true)
+	show_black()
+	set_world_volume(BLACK_VOL)
+	-- the level change put the player at the spot with the game vertex's node; move onto a checked node near it
+	if p.x and p.y and p.z and p.exact then
+		actor:set_actor_position(vector():set(p.x, p.y, p.z))  -- a wake-up point set by hand
+		if p.yaw then
+			actor:set_actor_direction(p.yaw)
+		end
+	elseif p.x and p.y and p.z then
+		local _, np = revival_system_carry.node_near(vector():set(p.x, p.y, p.z), p.lvid)
+		if np then
+			actor:set_actor_position(np)
+		else
+			err("no AI node near the carry spot on %s: staying where the level change put the player", tostring(p.level))
+		end
+	end
+	seq.tag = camera_tag()  -- the wake-up file for the view at the new spot
+	if DEV_DEBUG then
+		debug_menu_callbacks(true)
+	end
+	RemoveTimeEvent("revival_system_tick", "tick")
+	CreateTimeEvent("revival_system_tick", "tick", 0, tick)
+	log("carry: resumed on %s", tostring(p.level))
+end
+
+-- what the rescuers killed, for the savior's story and price (plain data, saved for a carry to another level, 0.7.0)
+function aft.make_bill(kills)
+	local b = { names = {}, more = 0, mutants = 0, fee = 0 }
+	for _, k in pairs(kills or {}) do
+		b.fee = b.fee + revival_system_dialog.kill_fee(k.power)
+		if not k.stalker then
+			b.mutants = b.mutants + 1
+		elseif #b.names < 4 and k.name and k.name ~= "" then
+			b.names[#b.names + 1] = k.name
+		else
+			b.more = b.more + 1
+		end
+	end
+	return b
+end
+
+-- the savior's dialog after the wake-up (0.7.0), not when he couldn't come to the player.
+-- 0.9.11 (Expand): after a quick revival too (he stays where he knelt, in front of the player): the story and thanks, no payment.
+-- 0.9.14 (Expand): always; MCM "pay_dialog" off (or "pay_cancel" on) = the story and thanks only, no payment asked.
+function aft.start_dialog(s)
+	if not (s.stay and s.savior and s.sav_sec) or FAILED[s.outcome] then
+		return
+	end
+	local b, c = s.bill or {}, s.carried
+	local quick = s.quick_done and true or false
+	revival_system_dialog.begin({
+		id = s.savior, sec = s.sav_sec, name = s.sav_name or "-", cause = s.cause, why = s.why, why_name = s.why_name,
+		names = b.names, more = b.more, mutants = b.mutants, kills_fee = b.fee,
+		place = not quick and c and revival_system_places.label(c.level, c.name, c.smart) or nil, minutes = c and c.minutes or 0,
+		pct = cfg.pay_price, gw = cfg.pay_goodwill, hours = cfg.pay_hours, interest = cfg.pay_interest,
+		quick = quick, meds = quick and s.meds_used and revival_system_meds.item_name(s.meds_used) or nil,
+		nopay = not cfg.pay_dialog or cfg.pay_cancel and true or false,
+	})
+end
+
+-- the fight is over: outcome "none" (no enemy fought) / "won" / "lost" (all rescuers dead). The survival roll
+-- (outcome "luck" when it fails) comes after the blackout, when the carry time is known.
+local function end_fight(won)
+	local nk, nl, kills = revival_system_fight.finish()
+	seq.kills, seq.lost = nk, nl
+	seq.bill = aft.make_bill(kills)
+	local outcome
+	if not won then
+		outcome = "lost"
+	elseif seq.fight == "none" then
+		outcome = "none"
+	else
+		outcome = "won"
+	end
+	seq.outcome = outcome
+	seq.fight = "done"
+	local actor = db.actor
+	local savior = actor and revival_system_fight.pick_savior(actor:position())
+	if savior then
+		seq.savior = savior
+	end
+	log("fight over: %s, enemies killed %d, rescuers lost %d, savior %s", outcome, nk, nl, tostring(seq.savior))
+end
+
+-- The real fight turns into a calculated one (time limit, no hits): with MCM "calc_black" the screen goes black
+-- first, the calculation runs once it is fully black (update_fight), and the player comes to again afterwards
+-- (update_calc_black) to see what follows: the savior coming to kneel, or the winners coming to finish him off.
+function aft.calc_rest(now, fmt, ...)
+	-- 0.6.32: no rescuer met any enemy: there is no fight to calculate, they just come to help
+	local n, txt, nr = revival_system_fight.contacts()
+	log("fighters: %s", txt)
+	if n + nr == 0 then
+		log("no enemy is in contact with a rescuer: no fight")
+		seq.fight = "none"
+		end_fight(true)
+		return
+	end
+	local secs = tonumber(cfg.calc_black) or DEFAULTS.calc_black
+	if secs <= 0 then
+		log(fmt, ...)
+		end_fight(revival_system_fight.resolve())
+		return
+	end
+	log(fmt .. " (under a black screen)", ...)
+	seq.cb = { t = now, hold = secs * 1000 }
+	local id = aft.black_id
+	level.remove_pp_effector(id)
+	-- 0.6.39: linear 1.5 s fade in the file; a factor (exponential in the engine) was only ~63 % black by then
+	level.add_pp_effector("revival_system_calc.ppe", id, false)
+	RemoveTimeEvent("revival_system_calc", "layer")
+	CreateTimeEvent("revival_system_calc", "layer", aft.fade / 1000, function()
+		if seq and seq.cb then
+			show_black()  -- no tracers over the black
+		end
+		return true
+	end)
+end
+
+-- every tick while the calculation black screen is up (after the calculation): fades out when the hold is over.
+-- Returns true while it still holds (help, finishing and the blackout wait).
+function aft.update_calc_black(now)
+	local cb = seq.cb
+	if now - cb.t < aft.fade + cb.hold then
+		return true
+	end
+	hide_black()
+	level.remove_pp_effector(aft.black_id)  -- the engine fades a removed effect out (1 s)
+	seq.cb = nil
+	seq.cb_out = now
+	seq.see_at = now + aft.fade  -- the savior / finisher start when the black has faded out
+	log("calculation done: you come to again")
+	return false
+end
+
+-- called every tick (500 ms) on the ground until the fight is over
+local function update_fight(now)
+	local f = seq.fight
+	if f == "calc" then
+		if now - seq.t_fight >= CALC_AT + seq.lag then
+			end_fight(revival_system_fight.resolve())
+		end
+	elseif f == "real" and seq.cb then
+		if now - seq.cb.t >= aft.fade then  -- fully black: the calculated deaths can't be seen
+			end_fight(revival_system_fight.resolve())
+		end
+	elseif f == "real" then
+		local r, e, rv = revival_system_fight.status()
+		if r == 0 then
+			end_fight(false)
+		elseif e == 0 and (rv == 0 or revival_system_fight.free_rescuer()) then
+			-- 0.6.45 (Expand): rescuers still fighting each other keep the fight open until the timers below; nobody
+			-- has to wait for them when another rescuer is free to come
+			if rv > 0 then
+				log("rescuers still fight each other (%d pairs), another one is free", rv)
+			end
+			end_fight(true)
+		else
+			local last = max(seq.t_fight, revival_system_fight.last_hit() or 0)
+			if now - seq.t_start >= seq.t_limit then
+				aft.calc_rest(now, "time on the ground is up (%d rescuers, %d enemies left): calculating the rest", r, e)
+			elseif cfg.stall_calc and now - last >= max(1, tonumber(cfg.stall_time) or DEFAULTS.stall_time) * 1000 then
+				aft.calc_rest(now, "no hits in the fight for %.0f s (%d rescuers, %d enemies): calculating the rest",
+					(now - last) / 1000, r, e)
+			end
+		end
+	end
+end
+
+local function restore_volumes()
+	silent_death = false
+	if restore_vol then
+		level.set_snd_volume(restore_vol)
+		restore_vol = nil
+	end
+	if restore_music then
+		if level.set_music_volume then
+			level.set_music_volume(restore_music)
+		end
+		restore_music = nil
+	end
+end
+
+-- The rescue failed (rescuers dead, luck, nobody came): real death, still under the black screen and in silence.
+-- The game's Ironman handler already counted this death when it was cancelled, and counts it again now: take the
+-- first count back from the save files.
+die = function()
+	local s = seq
+	local killer = s.killer and level.object_by_id(s.killer)
+	if not (killer and killer:alive()) then
+		killer = nil
+		for i = 1, #s.enemies do
+			local o = level.object_by_id(s.enemies[i])
+			if o and o:alive() then
+				killer = o
+				break
+			end
+		end
+	end
+	log("rescue failed (%s): real death", tostring(s.outcome))
+	local im = ironman_state()
+	if im then
+		adjust_ironman_files(im.uuid, -1)
+	end
+	local vol = s.vol or 1
+	local music = level.get_music_volume and level.get_music_volume() or nil
+	-- still seeing the world (finished off, 0.6.26 Expand): a 0.2 s fade to black; already black (blackout,
+	-- calculation black screen): black at once, a new effect on PP_ID would start from a clear screen
+	local fade = s.stage == "knock" and not s.cb
+	cleanup(true)  -- HUD stays hidden on the death screen
+	local actor = db.actor
+	if not (actor and actor:alive()) then
+		return
+	end
+	-- black screen and no sound into the death; the factors are runtime only (not the saved volume settings) and
+	-- come back on the next load or in the main menu (restore_volumes)
+	if not (s.finish and s.finish.black) then  -- black since the shot (0.6.35): that effect stays
+		level.add_pp_effector(fade and BLINK.death_pp or "black_infinite.ppe", PP_ID, not fade)
+	end
+	restore_vol = vol
+	restore_music = music
+	silent_death = true
+	local f = s.finish
+	local key = s.outcome
+	if f and f.done and key ~= "exposed" then
+		key = (key == "alone" and "alone_" or "") .. (f.mutant and "mutant" or "finished")
+	end
+	-- the layer hides the tracers; during a 0.2 s fade it waits for reason_later
+	if not fade or (s.finish and s.finish.black) then
+		show_black()
+	end
+	aft.reason_later(key)
+	level.set_snd_volume(0)
+	if level.set_music_volume then
+		level.set_music_volume(0)
+	end
+	allow_death = true
+	actor:kill(killer or actor)
+	aft.watch_death("a failed rescue")
+end
+
+-- if another mod saves the player anyway, don't leave the screen black and silent
+function aft.watch_death(what)
+	RemoveTimeEvent("revival_system_die", "check")
+	CreateTimeEvent("revival_system_die", "check", 2, function()
+		local a = db.actor
+		if a and a:alive() then
+			level.remove_pp_effector(PP_ID)
+			level.remove_pp_effector(aft.shot_pp)
+			allow_death = false
+			restore_volumes()
+			restore_death_ui()
+			hide_black()
+			aft.reason_off()
+			err("the player did not die after %s (another mod saved him?)", what)
+		end
+		return true
+	end)
+end
+
+-- Body Health System's head at 0 (MCM "Destroyed head = death", 0.6.16, Expand). BHS kills the player itself when
+-- the head (or torso) limb reaches 0 (zzz_player_injuries PartialDamage: actor.health = -1) and its own
+-- actor_on_before_death sets every limb back to full. Callbacks run in the order they were registered
+-- (axr_main make_callback) and on_game_start runs the scripts in file name order, so ours (aaa_) still sees the 0
+-- (inference: the engine's file list is sorted by name).
+function aft.head_gone()
+	local bhs = zzz_player_injuries
+	local h = bhs and type(bhs.health) == "table" and bhs.health.head
+	return type(h) == "number" and h <= 0
+end
+
+-- Test (0.6.17, Expand): console "run_string aaa_revival_system.test_head()" (needs the -dbg launch flag, the engine
+-- has no script console commands). Sets Body Health System's head to 0; BHS kills the player on its next update
+-- exactly as a destroyed head does.
+function test_head()
+	local bhs = zzz_player_injuries
+	local actor = db.actor
+	if not (actor and actor:alive() and bhs and type(bhs.health) == "table" and type(bhs.health.head) == "number") then
+		printf("[RevivalSystem] ! test_head: Body Health System not found, or the player is not alive")
+		return
+	end
+	bhs.health.head = 0
+	printf("[RevivalSystem] test_head: Body Health System head set to 0")
+	log("test: Body Health System head set to 0")
+end
+
+-- no rescue: black screen (fade = 0.2 s, else at once) and silence into the death screen (as die() does after a failed
+-- rescue); vol, music = the volumes to give back on the next load or in the main menu
+function aft.black_death(key, vol, music, fade)
+	restore_vol = vol or 1
+	restore_music = music
+	silent_death = true
+	level.add_pp_effector(fade and BLINK.death_pp or "black_infinite.ppe", PP_ID, not fade)
+	if not fade then
+		show_black()  -- a fade: reason_later shows it when it is over
+	end
+	level.set_snd_volume(0)
+	if level.set_music_volume then
+		level.set_music_volume(0)
+	end
+	hide_extras()
+	death_ui_hidden = true
+	aft.reason_later(key)
+end
+
+function aft.music_volume()
+	return level.get_music_volume and level.get_music_volume() or nil
+end
+
+function aft.head_death()
+	log("head destroyed (Body Health System): no rescue, instant death")
+	-- 0.6.23 (Expand): a bullet as the last hit (BHS takes the head down on its update right after it) = "shot"
+	local shot = time_global() - hit_t <= HIT_WINDOW and hit_type == hit.fire_wound
+	aft.black_death(shot and "head_shot" or "head", level.get_snd_volume(), aft.music_volume())
+	aft.watch_death("the head death")
+end
+
+-- seconds the message after waking stays on screen (MCM "Message time")
+local function msg_time()
+	return max(1, floor(tonumber(cfg.msg_time) or DEFAULTS.msg_time))
+end
+
+-- The message after waking stays for MCM "Message time": actor_menu.set_msg removes it at that time, but the
+-- engine drops the static at its own ttl first (gameplay_notification, ui_custom_msgs.xml: 3 s). m_endTime < 0 =
+-- no engine timeout (StaticDrawableWrapper::IsActual).
+-- 0.6.10: our own static with word wrap (modxml_revival_system.script, DXML), the game's one-line static ran past
+-- the screen edges; that one only without DXML. m_endTime is in seconds of the engine's global time.
+local function show_msg(text)
+	local hud = get_hud()
+	if hud and modxml_revival_system and modxml_revival_system.ready() then
+		local cs = hud:AddCustomStatic(aft.msg_id, true)
+		local w = cs and cs:wnd()
+		local tc = w and w:TextControl()
+		if tc then
+			tc:SetText(text)
+			cs.m_endTime = time_global() / 1000 + msg_time()
+			return
+		end
+		err("message static %s missing: using the game's message line", aft.msg_id)
+	end
+	actor_menu.set_msg(1, text, msg_time())
+	local gn = hud and hud:GetCustomStatic("gameplay_notification")
+	if gn then
+		gn.m_endTime = -1
+	end
+end
+
+-- 0.8.4: while input is off (runtime god mode) the engine stores every health loss and applies the sum on the first
+-- condition update after it (CEntityCondition::m_fDeltaHealth): right at the end of the wake-up. Taken back here: a gain
+-- bigger than the stored loss fills the health on that update, then the health of the wake-up is set again.
+function aft.drop_stored_loss()
+	local actor = db.actor
+	if not (actor and actor:alive()) then
+		return
+	end
+	local h = actor.health
+	if h <= 0 then
+		return
+	end
+	actor:change_health(100)
+	if h >= 1 then
+		return  -- full anyway
+	end
+	local t = time_global()
+	level.add_call(function()
+		local a = db.actor
+		if not a or seq or not a:alive() then
+			return true
+		end
+		if a.health > h then
+			a:set_health_ex(h)
+			log("stored health loss dropped, health %.2f", h)
+			return true
+		end
+		if time_global() - t > 2000 then
+			err("stored health loss: no condition update (god mode?)")
+			return true
+		end
+		return false
+	end, function() end)
+end
+
+local function finish()
+	if not seq then
+		return
+	end
+	local s = seq
+	if not (s.debug or s.settled) then
+		settle_ironman()
+	end
+	-- before cleanup(), which forgets the move (after a level change the count was saved)
+	local stashed = s.stashed or (s.stash and revival_system_items.moved()) or 0
+	local hold = (tonumber(cfg.news_hide) or 0) > 0
+	aft.drop_stored_loss()  -- before cleanup() ends the god mode
+	cleanup(false, hold)  -- first, so the HUD is back before the report arrives
+	if hold and hidden_news then
+		RemoveTimeEvent("revival_system_news", "show")
+		CreateTimeEvent("revival_system_news", "show", tonumber(cfg.news_hide) or 0, function()
+			if not seq then
+				show_news()  -- a new rescue keeps it hidden and shows it itself at its end
+			end
+			return true
+		end)
+	end
+	local tr = game.translate_string
+	if s.debug and FAILED[s.outcome] and db.actor then
+		show_msg(strformat(tr("st_revival_system_debug_lost"), tr("st_revival_system_fight_" .. s.outcome)))
+	elseif db.actor and (s.sav_name or s.carried or stashed > 0 or s.quick_done or s.meds_used) then
+		local parts = {}
+		local item = s.meds_used and revival_system_meds.item_name(s.meds_used)
+		if s.quick_done then
+			parts[#parts + 1] = strformat(tr("st_revival_system_quick"), s.sav_name or "-", item or "-")
+		end
+		local c = s.carried
+		if c then
+			local m = floor(c.minutes or 0)
+			local place = revival_system_places.label(c.level, c.name, c.smart)
+			if s.sav_name then
+				parts[#parts + 1] = strformat(tr("st_revival_system_carried_by"), s.sav_name, place, floor(m / 60), m % 60)
+			else
+				parts[#parts + 1] = strformat(tr("st_revival_system_carried"), place, floor(m / 60), m % 60)
+			end
+		elseif s.sav_name and not s.quick_done then
+			parts[#parts + 1] = strformat(tr("st_revival_system_rescuer"), s.sav_name)
+		end
+		if item and not s.quick_done then
+			parts[#parts + 1] = strformat(tr("st_revival_system_meds_used"), item)
+		end
+		if stashed > 0 then
+			parts[#parts + 1] = tr("st_revival_system_items_left")
+		end
+		show_msg(table.concat(parts, " "))
+	end
+	if cfg.debug and db.actor then
+		local savior = s.savior and level.object_by_id(s.savior)
+		local txt = strformat(game.translate_string("st_revival_system_debug_report"),
+			game.translate_string("st_revival_system_cause_" .. s.cause), s.nres or #s.rescuers, s.nen or #s.enemies,
+			s.sav_name or (savior and savior:character_name()) or "-")
+		txt = txt .. " " .. strformat(game.translate_string("st_revival_system_debug_fight"),
+			game.translate_string("st_revival_system_fight_" .. tostring(s.outcome or "none")), s.kills or 0, s.lost or 0)
+		local im = ironman_state()
+		if im then
+			txt = txt .. " " .. strformat(game.translate_string("st_revival_system_debug_lives"),
+				max(0, im.death_limit - im.death_count - 1))
+		end
+		db.actor:give_game_news("Revival System", txt, "ui_inGame2_PD_Otmecheniy_zonoy", 0, 10000)
+	end
+	log("done")
+	aft.start_dialog(s)
+end
+
+-- camera callback at the end of the wake-up animation (called by name from the engine)
+function on_wake_anim_end()
+	if seq and seq.stage == "wake" then
+		finish()
+	end
+end
+
+-- rescuers found (at the knockdown or while waiting): set up the fight with everyone near now
+local function begin_fight(sides, now)
+	seq.rescuers, seq.enemies, seq.savior = sides.rescuers, sides.enemies, sides.savior
+	seq.t_fight = now
+	for i = 1, #sides.enemies do
+		blind(sides.enemies[i])
+	end
+	local fighting = revival_system_fight.start(sides, cfg.rescuers_boost and BOOST or 1)
+	if fighting == 0 then
+		seq.fight = "none"
+		end_fight(true)
+	elseif cfg.fight_mode == "calc" then
+		seq.fight = "calc"
+	else
+		seq.fight = "real"
+		revival_system_fight.begin_real()
+	end
+	return fighting
+end
+
+-- "Always go down": nobody could help at the knockdown. Every scan looks for rescuers again (a neutral's help roll
+-- is made once per stalker); none by the end of the wait time = real death.
+local function wait_scan(now)
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	local sides = revival_system_fight.pick_sides(actor:position(), cfg.radius, cfg.neutral_chance, seq.killer,
+		seq.rolled, true, rescue_opts(seq.t_start - NOTICE_BEFORE))
+	if not sides then
+		return
+	end
+	local f = seq.finish
+	if #sides.rescuers > 0 then
+		if f and f.t_fire then
+			return  -- too late: the finisher already fires
+		end
+		if f then
+			fin.cancel("rescuers came")
+		end
+		local fighting = begin_fight(sides, now)
+		log("rescuers came after %.1f s: %d rescuers, %d enemies (%d fight), fight %s, savior %s",
+			(now - seq.t_start) / 1000, #sides.rescuers, #sides.enemies, fighting, tostring(seq.fight),
+			tostring(seq.savior))
+		return
+	end
+	seq.enemies = sides.enemies
+	for i = 1, #sides.enemies do
+		blind(sides.enemies[i])  -- skips the mutant sent to attack
+	end
+	-- nobody to help and enemies that aren't fighting anyone: the nearest of them comes to finish the player off as
+	-- soon as he can see (Expand, 0.6.13). The scans go on meanwhile: help that comes before the shot calls him off.
+	if not f and #sides.enemies > 0 and now >= (seq.see_at or 0) and fin.pick("alone", actor) then
+		seq.outcome = "alone"  -- die() needs it if the shot comes
+		log("nobody came in %.1f s and an enemy is free: he comes to finish you", (now - seq.t_start) / 1000)
+		fin.start(now, "alone")
+		f = seq.finish
+		if not f then
+			seq.outcome = nil
+		end
+	end
+	if now >= seq.wait_end then
+		seq.outcome = "alone"
+		seq.fight = "done"  -- a finisher on his way goes on (tick), no more interruptions
+		if f then
+			log("time on the ground is up: %d goes on finishing you", f.id)
+		else
+			log("nobody came in %d s", seq.wait_s)
+		end
+	end
+end
+
+-- The savior runs to the player once the fight is won (revival_system_help.script). Every way out clears the run
+-- target: arrival (he kneels until the blackout / quick revival, which clear it), death of the savior (one other
+-- rescuer takes over), no progress for RUN_STUCK, the time limit, and cleanup().
+
+-- the savior is next to the player: he kneels (help scheme) and says the game's "heal wounded" line
+-- (theme wounded_medkit, as xr_help_wounded does; silent for communities without it)
+function aft.savior_arrived(now, id)
+	local s = seq
+	s.t_arrive = now
+	s.help_done = true
+	revival_system_help.arrived()
+	-- 0.6.58 (Expand): danger stays ignored while he kneels too (grenades excepted); clear() at the blackout or the quick
+	-- revival ends it. Saviors who had arrived walked off in "raid" (danger) when it ended here.
+	if revival_system_help.target() == id then
+		revival_system_help.ignore_danger(true)
+	end
+	if xr_sound and xr_sound.set_sound_play then
+		xr_sound.set_sound_play(id, "wounded_medkit")
+	end
+end
+
+-- the kneeling is over: aft.kneel_min and the line ended, aft.kneel_max, savior gone, or nobody arrived
+function aft.kneel_over(now)
+	local s = seq
+	local t = s.t_arrive
+	if not t or now - t >= aft.kneel_max then
+		return true
+	end
+	local o = s.savior and level.object_by_id(s.savior)
+	if not (o and o:alive()) then
+		return true
+	end
+	if now - t < aft.kneel_min then
+		return false
+	end
+	-- is he still speaking? (set_sound_play returns no sound object for NPC themes, see revival_system_help.script)
+	local talking = (o:active_sound_count() or 0) > 0
+	if cfg.debug and not s.kneel_logged then
+		s.kneel_logged = true
+		local e = o:best_enemy()
+		local bd = o:best_danger()
+		local dev = device()
+		log("run: savior %d state %s, %.1f m away (camera %.2f m, spot missed by %s), voice line %s, enemy %s, danger type %s, action %s, wounded %s", s.savior,
+			tostring(state_mgr.get_state(o)), o:position():distance_to(db.actor:position()),
+			dev and o:position():distance_to(dev.cam_pos) or -1, revival_system_help.spot_error(), talking and "still playing" or "over or none", tostring(e and e:id() or nil), tostring(bd and bd:type() or nil),
+			tostring(utils_obj and utils_obj.get_current_action_id and utils_obj.get_current_action_id(o)),
+			tostring(IsWounded(o) and true or false))
+	end
+	return not talking
+end
+
+local function start_help(now, tries)
+	local s = seq
+	local actor = db.actor
+	s.help = nil
+	local o = s.savior and level.object_by_id(s.savior)
+	if actor and not (o and IsStalker(o) and o:alive()) then  -- 0.6.47: dead before his run: someone else comes
+		local nxt = revival_system_fight.pick_savior(actor:position(), s.savior)
+		if nxt then
+			log("run: savior %s is dead or gone, %d runs instead", tostring(s.savior), nxt)
+			s.savior = nxt
+			o = level.object_by_id(nxt)
+		end
+	end
+	if not (actor and o and IsStalker(o) and o:alive()) then
+		s.help_done = true
+		log("run: no savior who could run to you")
+		return
+	end
+	local d = o:position():distance_to(actor:position())
+	local vid = actor:level_vertex_id()
+	local story = get_object_story_id(s.savior) and not o:has_info("npcx_is_companion")
+	local node = vid and vid < 4294967295
+	if d <= ARRIVE_DIST and (story or not node) then
+		aft.savior_arrived(now, s.savior)
+		log("run: savior %d is already next to you", s.savior)
+		return
+	end
+	if story then
+		s.help_done = true
+		log("run: savior %d is a story NPC, not sent", s.savior)
+		return
+	end
+	if not node then
+		s.help_done = true
+		log("run: you are not on an AI node, savior not sent")
+		return
+	end
+	if cfg.debug then  -- 0.6.53: what he does before the run
+		log("run: savior %d before the run: state %s, %s", s.savior, tostring(state_mgr.get_state(o)),
+			revival_system_help.lock_text(o))
+	end
+	revival_system_help.set_target(s.savior, vid)
+	revival_system_help.ignore_danger(true)  -- grenades excepted, until he is here or the run ends (0.6.47)
+	local limit = min(RUN_MAX, RUN_BASE + d / RUN_SPEED * 1000)
+	s.help = { id = s.savior, t_end = now + limit, best = d, t_best = now, gain = d, t_gain = now, tries = tries or 0 }
+	log("run: savior %d runs to you (%.0f m, time limit %.0f s)", s.savior, d, limit / 1000)
+end
+
+local function stop_help(fmt, ...)
+	revival_system_help.clear()
+	seq.help_done = true
+	seq.help = nil
+	log("run: " .. fmt, ...)
+end
+
+-- Every rescuer died after the fight (0.6.42, Expand: his only rescuer was killed on the way to him, he was carried to
+-- a base all the same): the rescue is lost. Someone only offline still counts as alive. Returns true when lost.
+function aft.rescuers_lost(now)
+	local s = seq
+	if FAILED[s.outcome] or #s.rescuers == 0 or revival_system_fight.rescuers_alive() > 0 then
+		return false
+	end
+	local sim = alife()
+	for i = 1, #s.rescuers do
+		local id = s.rescuers[i]
+		if not level.object_by_id(id) then  -- online and alive ones were counted above
+			local se = sim and sim:object(id)
+			if se and IsStalker(nil, se:clsid()) and se:alive() then
+				return false
+			end
+		end
+	end
+	revival_system_help.clear()
+	s.help, s.help_done, s.quick = nil, true, nil
+	s.outcome = "lost"
+	s.lost = math.max(s.lost or 0, #s.rescuers)
+	log("every rescuer died after the fight: the rescue is lost")
+	return true
+end
+
+-- Every rescuer left lies wounded (0.6.58, Expand: a wounded last rescuer counts as lost), for aft.wounded_max: the
+-- rescue is lost. Before the blackout only. Someone offline still counts as able to come. Returns true when lost.
+function aft.rescuers_wounded(now)
+	local s = seq
+	if FAILED[s.outcome] or #s.rescuers == 0 then
+		return false
+	end
+	local n, up = revival_system_fight.rescuers_alive()
+	if n == 0 or up > 0 then
+		s.t_wounded = nil
+		return false
+	end
+	local sim = alife()
+	for i = 1, #s.rescuers do
+		local id = s.rescuers[i]
+		if not level.object_by_id(id) then
+			local se = sim and sim:object(id)
+			if se and IsStalker(nil, se:clsid()) and se:alive() then
+				s.t_wounded = nil
+				return false
+			end
+		end
+	end
+	s.t_wounded = s.t_wounded or now
+	if now - s.t_wounded < aft.wounded_max then
+		return false
+	end
+	revival_system_help.clear()
+	s.help, s.help_done, s.quick = nil, true, nil
+	s.outcome = "wounded"
+	log("every rescuer left is wounded (%d): the rescue is lost", n)
+	return true
+end
+
+-- The savior can't come (wounded, stuck, too late, busy with a hostile rescuer): one free rescuer takes over, once per
+-- run (0.6.45). Returns true when he does.
+function aft.takeover(now, actor, why)
+	local s = seq
+	local h = s.help
+	if h.tries >= 1 then
+		return false
+	end
+	local nxt = revival_system_fight.pick_savior(actor:position(), h.id, true)
+	if not nxt then
+		return false
+	end
+	log("run: savior %d %s, %d takes over", h.id, why, nxt)
+	revival_system_help.clear()
+	s.savior = nxt
+	start_help(now, h.tries + 1)
+	return true
+end
+
+-- The savior fights another rescuer (0.6.45, Expand) or an enemy he met on his run (0.6.46) and nobody else is free: the
+-- fight is open again (once), so the real fight or the calculation settles it and the winner comes.
+function aft.reopen_fight(now, who, id)
+	local s = seq
+	log("run: savior %d fights %s %d: the fight is open again", s.help.id, who, id)
+	revival_system_help.clear()
+	s.reopened = true
+	s.help, s.help_done, s.early, s.outcome = nil, nil, nil, nil
+	s.t_fight = now
+	if cfg.fight_mode == "calc" then
+		s.fight = "calc"
+	else
+		s.fight = "real"
+		revival_system_fight.begin_real()
+	end
+end
+
+-- MCM "Debug": what keeps the savior, every 2 s of his run (0.6.45)
+function aft.log_run(now, h, o, d)
+	if not cfg.debug or now < (h.t_log or 0) then
+		return
+	end
+	h.t_log = now + 2000
+	local e = o:best_enemy()
+	local act = utils_obj and utils_obj.get_current_action_id and utils_obj.get_current_action_id(o)
+	local danger = xr_danger and xr_danger.has_danger and xr_danger.has_danger(o)
+	local bd = o:best_danger()  -- 0.6.47: what raised it (danger_object type and its object)
+	local bo = bd and bd:object()
+	log("run: savior %d %.0f m away, enemy %s, wounded %s, danger %s (type %s, from %s), action %s, state %s, health %.2f",
+		h.id, d, tostring(e and e:id() or nil), tostring(IsWounded(o) and true or false),
+		tostring(danger and true or false), tostring(bd and bd:type() or nil), tostring(bo and bo:id() or nil), tostring(act), tostring(state_mgr.get_state(o)), o.health)
+	log("run: savior %d node %s, sent to %s, path complete %s, movement %s / %s, path type %s", h.id,
+		tostring(o:level_vertex_id()), tostring(revival_system_help.sent_vertex()), tostring(o:path_completed()),
+		tostring(o:movement_type()), tostring(o:target_movement_type()), tostring(o:path_type()))  -- 0.6.50
+	log("run: savior %d state manager: %s", h.id, revival_system_help.lock_text(o))  -- 0.6.52
+end
+
+local function update_help(now)
+	local s = seq
+	local h = s.help
+	if not h then
+		start_help(now, 0)
+		return
+	end
+	local actor = db.actor
+	local o = level.object_by_id(h.id)
+	if not (actor and o and o:alive()) then
+		-- 0.6.46: someone free first, else anyone not wounded
+		local pos = actor and actor:position()
+		local nxt = pos and (revival_system_fight.pick_savior(pos, h.id, true)
+			or revival_system_fight.pick_savior(pos, h.id, "up"))
+		if nxt and h.tries < 1 then
+			log("run: savior %d is gone, %d takes over", h.id, nxt)
+			revival_system_help.clear()
+			s.savior = nxt
+			start_help(now, h.tries + 1)
+		else
+			stop_help("savior %d is gone, nobody else runs", h.id)
+		end
+		return
+	end
+	if revival_system_help.end_post_combat(h.id) then
+		log("run: savior %d was in the post-combat wait: ended", h.id)
+	end
+	if revival_system_help.end_maneuver(h.id) then
+		log("run: savior %d was in an AlifeTactics maneuver: ended", h.id)
+	end
+	local ended = revival_system_help.take_ended()
+	if ended then
+		log("run: savior %d was in an animation (%s): ended", h.id, ended)  -- 0.6.54
+	end
+	local d = o:position():distance_to(actor:position())
+	-- 0.6.59 (Expand): a savior who is still coming may finish his run (test 2026-11-25: 66 m with a detour, given up 5 m away)
+	if d < h.gain - 1 then  -- unlike t_best not renewed by a fight
+		h.gain, h.t_gain = d, now
+	end
+	local late = now >= h.t_end
+	if late and now - h.t_gain < aft.run_gain and now < h.t_end + aft.run_more then
+		late = false
+		if not h.over then
+			h.over = true
+			log("run: savior %d is still coming at his time limit (%.0f m away)", h.id, d)
+		end
+	end
+	-- 0.6.58 (Expand): he goes on to a spot in front of the camera (revival_system_help) and has arrived when he kneels
+	if d <= ARRIVE_DIST then
+		h.t_near = h.t_near or now
+	end
+	if h.t_near and d <= ARRIVE_DIST * 1.2
+		and (revival_system_help.kneels() or now - h.t_near >= aft.near_max or late) then
+		aft.savior_arrived(now, h.id)  -- the run target stays set: he kneels next to the player until the blackout
+		log("run: savior %d arrived %.1f s after you fell", h.id, (now - s.t_start) / 1000)
+		return
+	end
+	aft.log_run(now, h, o, d)
+	if IsWounded(o) and aft.takeover(now, actor, "is wounded") then
+		return
+	end
+	local rival = revival_system_fight.rival_of(h.id)
+	if rival then
+		if aft.takeover(now, actor, "fights another rescuer") then
+			return
+		end
+		if not s.reopened then
+			aft.reopen_fight(now, "rescuer", rival)
+			return
+		end
+	end
+	-- 0.6.46 (automatic test: the savior met an enemy on his run and fought him until the time was over)
+	local enemy, other
+	if not rival then
+		enemy, other = revival_system_fight.enemy_of(h.id)
+	end
+	if not (enemy or other) then
+		h.t_enemy = nil
+	else
+		h.t_enemy = h.t_enemy or now
+		if now - h.t_enemy >= 2000 then  -- not a short look
+			if aft.takeover(now, actor, "fights an enemy") then
+				return
+			end
+			if enemy and not s.reopened then
+				aft.reopen_fight(now, "enemy", enemy)
+				return
+			end
+		end
+	end
+	if d < h.best - 1 or o:best_enemy() then  -- closer, or busy fighting: not stuck
+		h.best = min(h.best, d)
+		h.t_best = now
+	elseif cfg.debug and now - h.t_best >= 2000 and now >= (h.t_stand or 0) and o:target_movement_type() == move.stand then
+		h.t_stand = now + 2000  -- 0.6.53: stands although he should run
+		log("run: savior %d stands for %.0f s (%s)", h.id, (now - h.t_best) / 1000, revival_system_help.lock_text(o))
+	end
+	if (now - h.t_best >= RUN_STUCK or late) and aft.takeover(now, actor, "did not get to you") then
+		return
+	end
+	if now - h.t_best >= RUN_STUCK then
+		stop_help("savior %d made no progress for %.0f s (%.0f m away): the rescue goes on without him", h.id,
+			RUN_STUCK / 1000, d)
+	elseif late then
+		stop_help("savior %d did not arrive in time (%.0f m away): the rescue goes on without him", h.id, d)
+	end
+end
+
+-- Real fight still open (0.6.34, Expand: a companion told to wait stood on his point until the no-hits time was over,
+-- because enemies far away keep the fight open): the savior runs at once when he has no enemy and is in contact with
+-- none. Combat, danger and wounds win as always (help scheme's evaluator). Once he is here and no rescuer is in
+-- contact with any enemy, there is no fight: it ends without the calculation. The rescue itself goes on only after
+-- the fight, as before (start_help). Called every tick of the real fight.
+function aft.early_run(now)
+	local s = seq
+	local actor = db.actor
+	if not actor or now < (s.see_at or 0) then
+		return
+	end
+	local apos = actor:position()
+	local id = revival_system_fight.pick_savior(apos)
+	local o = id and level.object_by_id(id)
+	local vid = actor:level_vertex_id()
+	local ok = o and IsStalker(o) and o:alive() and vid and vid < 4294967295
+		and not (get_object_story_id(id) and not o:has_info("npcx_is_companion"))
+		and not o:best_enemy() and not revival_system_fight.rescuer_in_contact(id)
+	if not ok then
+		if s.early then
+			log("early run: savior %d called off (enemy near, gone or another savior)", s.early)
+			revival_system_help.clear()
+			s.early = nil
+		end
+		return
+	end
+	local d = o:position():distance_to(apos)
+	if s.early ~= id then
+		s.early, s.early_d, s.early_t = id, d, now
+		revival_system_help.set_target(id, vid)
+		log("early run: savior %d is in no fight, runs to you now (%.0f m, %.1f s after you fell)", id, d,
+			(now - s.t_start) / 1000)
+	elseif s.early_d and s.early_d - d >= 1 then
+		log("early run: savior %d started moving after %.1f s", id, (now - s.early_t) / 1000)
+		s.early_d = nil
+	end
+	revival_system_help.end_post_combat(id)
+	revival_system_help.end_maneuver(id)
+	if d <= ARRIVE_DIST then
+		local n = revival_system_fight.contacts()
+		if n == 0 then
+			log("early run: savior %d is here and no enemy is in contact with a rescuer: no fight", id)
+			s.fight = "none"
+			end_fight(true)
+		end
+	end
+end
+
+-- Once, before the blackout of a successful rescue: medicine for the cause, and the quick revival roll
+-- (chance of the cause x (1 - arrival time / MCM quick window)). Needs medicine, the cause's MCM switch, no
+-- cooldown and a savior who reached the player.
+local function decide()
+	local s = seq
+	s.decided = true
+	s.meds = revival_system_meds.find(s.cause, s.savior, s.meds_state)
+	local why
+	if not s.meds then
+		why = "no medicine for " .. s.cause
+	elseif not cfg["quick_" .. s.cause] then
+		why = "off for this cause"
+	elseif cooldown_active() then
+		why = "cooldown"
+	elseif not s.t_arrive then
+		why = "the savior did not reach you"
+	end
+	if why then
+		log("quick revival: no (%s); medicine %s", why, s.meds and (s.meds.sec .. ", " .. s.meds.src) or "none")
+		return
+	end
+	local secs = (s.t_arrive - s.t_start) / 1000
+	local base = max(0, min(100, tonumber(cfg["survive_" .. s.cause]) or 100))
+	local low = min(base, max(0, tonumber(cfg.quick_min) or DEFAULTS.quick_min))
+	local limit = max(1, (s.t_limit or 30000) / 1000)
+	local chance = base - (base - low) * min(1, secs / limit)  -- straight line, then stays at the lowest
+	local roll = math.random(100)
+	s.quick = roll <= chance
+	log("quick revival: arrived after %.1f s of %.0f s, chance %.0f %% (%d .. %d %%), roll %d: %s (medicine %s, %s)",
+		secs, limit, chance, base, low, roll, s.quick and "yes" or "no", s.meds.sec, s.meds.src)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- Finishing (Expand 0.6.2 / 0.6.3): exposed by the disguise system with no rescuer left, or a lost fight with every
+-- rescuer dead (MCM), the nearest enemy finishes the player off:
+-- * a stalker with a gun walks up and shoots the player the way the game's kill-wounded does
+--   (revival_system_help.script, mode "finish"). Death at the shot (seen in the magazine), or FINISH.fire_max after
+--   the shot order.
+-- * a mutant (lost fight only, MCM) may see the player again (memory on, on_enemy_eval lets it through) and its own
+--   AI attacks him. Attack sound + black screen, then death, once on him within reach for FINISH.bite (hits on the downed player can't be
+--   seen: runtime god mode).
+-- Every way it can't be done (gone, stuck, too slow, no shot order) falls back to the plain death after the
+-- blackout. A debug test plays it all and then wakes up as every failed test does.
+------------------------------------------------------------------------------------------------------------------
+-- mutants that can't come and bite (fly / psy phantoms); built on first use (clsid is an engine table)
+function fin.can_attack(o)
+	if not fin.no_attack then
+		fin.no_attack = { [clsid.poltergeist_s] = true, [clsid.psy_dog_phantom_s] = true }
+		fin.big = { [clsid.gigant_s] = true, [clsid.chimera_s] = true }
+	end
+	return not fin.no_attack[o:clsid()]
+end
+
+function fin.reach(o)
+	return fin.big and fin.big[o:clsid()] and FINISH.reach_big or FINISH.reach
+end
+
+-- why: "exposed" (stalkers) or "lost" (MCM: stalkers "finish_lost", mutants "finish_mutants")
+-- The nearest enemy that can finish the player off: id, object, squared distance (nil = none). why: "lost"
+-- (every rescuer dead), "exposed" (disguise seen through, stalkers only), "alone" (nobody came to help, 0.6.12:
+-- only enemies not busy fighting someone else, and not one that already failed to, 0.6.13).
+function fin.pick(why, actor)
+	local s = seq
+	local stalkers = why == "exposed" or cfg.finish_lost
+	local mutants = why ~= "exposed" and cfg.finish_mutants
+	if not (stalkers or mutants) then
+		return nil
+	end
+	local vid = actor:level_vertex_id()
+	if stalkers and (not vid or vid >= 4294967295) then
+		stalkers = false  -- no AI node under the player: a stalker can't walk up
+		if not mutants then
+			return nil
+		end
+	end
+	local free = why == "alone"
+	local tried = free and s.fin_tried or nil
+	local apos = actor:position()
+	local best, best_o, best_d2
+	for i = 1, #s.enemies do
+		local id = s.enemies[i]
+		local o = level.object_by_id(id)
+		-- only someone hostile to the player now (0.6.45; the list holds only such NPCs, checked again to be safe)
+		if o and o:alive() and o:relation(actor) == game_object.enemy and not get_object_story_id(id)
+		and not (free and o:best_enemy()) and not (tried and tried[id]) then
+			local ok = false
+			if IsStalker(o) then
+				if stalkers and not o:wounded() and character_community(o) ~= "zombied" then
+					local w = o:best_weapon()
+					ok = w and IsWeapon(w) and not IsMelee(w) and true or false
+				end
+			elseif mutants and IsMonster(o) then
+				ok = fin.can_attack(o)
+			end
+			if ok then
+				local d2 = o:position():distance_to_sqr(apos)
+				if not best_d2 or d2 < best_d2 then
+					best, best_o, best_d2 = id, o, d2
+				end
+			end
+		end
+	end
+	return best, best_o, best_d2
+end
+
+function fin.start(now, why)
+	local s = seq
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	if not (why == "exposed" or cfg.finish_lost or (why ~= "exposed" and cfg.finish_mutants)) then
+		return
+	end
+	if now < (s.see_at or 0) then
+		s.fin_wait = why  -- the tick starts it once the player can see (0.6.5)
+		return
+	end
+	s.fin_wait = nil
+	local best, best_o, best_d2 = fin.pick(why, actor)
+	if not best then
+		log("finish: no enemy that can finish you (%s)", why)
+		return
+	end
+	local vid = actor:level_vertex_id()
+	local d = math.sqrt(best_d2)
+	local limit = min(RUN_MAX, RUN_BASE + d / RUN_SPEED * 1000)
+	local mutant = not IsStalker(best_o)
+	s.finish = { id = best, t_end = now + limit, best = d, t_best = now, t0 = now, mutant = mutant }
+	if mutant then
+		s.finish.aom = (ini_sys:r_float_ex(best_o:section(), "aom_enabled") or 0) > 0
+		if s.finish.aom then
+			limit = limit + FINISH.aom_more
+			s.finish.t_end = now + limit
+		end
+		s.blind[best] = nil
+		best_o:enable_memory_object(actor, true)
+		log("finish: mutant %d (%s) comes to attack you (%.0f m, time limit %.0f s%s)", best, best_o:section(), d,
+			limit / 1000, s.finish.aom and ", attacks on the move" or "")
+	else
+		revival_system_help.set_target(best, vid, "finish")
+		log("finish: %d comes to finish you off (%.0f m, time limit %.0f s)", best, d, limit / 1000)
+	end
+end
+
+-- lost fight with every rescuer dead: the winners come to finish the player off (MCM, 0.6.3)
+function fin.lost(now)
+	if seq.outcome == "lost" and not seq.finish and not seq.fin_wait and revival_system_fight.rescuers_alive() == 0 then
+		fin.start(now, "lost")
+	end
+end
+
+-- A mutant that hasn't picked the player: one hit of no strength from him tells it where he is (hit memory).
+-- 0.6.46: with a bone (CBaseMonster::HitSignal ignores a hit without one, so the touch never worked before).
+function fin.nudge(o, actor)
+	local p, ap = o:position(), actor:position()
+	local dir = vector():set(p.x - ap.x, 0, p.z - ap.z)
+	if dir:magnitude() < 0.01 then
+		dir = vector():set(0, 0, 1)
+	end
+	local h = hit()
+	h.type = hit.strike
+	h.power = 0.0001
+	h.impulse = 0
+	h.draftsman = actor
+	h.direction = dir:normalize()
+	h.bone = "bip01_spine"
+	o:hit(h)
+	log("finish: mutant %d is not after you: a touch shows it where you are", o:id())
+end
+
+-- he can't do it: the plain death after the blackout (tick)
+function fin.stop(fmt, ...)
+	local f = seq.finish
+	revival_system_help.clear()
+	aft.unhook_shot()
+	f.done = true
+	if f.mutant then
+		blind(f.id)  -- forgets the player again
+	end
+	log("finish: " .. fmt .. ": plain death instead", ...)
+end
+
+-- Help came before the shot (0.6.13): the finisher is called off (a mutant forgets the player again) and the
+-- fight starts as usual. Called from wait_scan, so only for an "alone" finish.
+function fin.cancel(why)
+	local f = seq.finish
+	if not f then
+		return
+	end
+	RemoveTimeEvent("revival_system_finish", "watch")
+	aft.unhook_shot()
+	revival_system_help.clear()
+	seq.finish = nil
+	seq.outcome = nil
+	if f.mutant then
+		blind(f.id)
+	end
+	log("finish: %s, %d is called off", why, f.id)
+end
+
+-- An "alone" finisher couldn't do it while help may still come (0.6.13): that enemy isn't picked again; the next
+-- free one may come, or the wait goes on.
+function fin.retry()
+	local f = seq.finish
+	seq.fin_tried = seq.fin_tried or {}
+	seq.fin_tried[f.id] = true
+	seq.finish = nil
+	seq.outcome = nil
+	log("finish: %d is not picked again, still waiting for help", f.id)
+end
+
+-- the shot: real death credited to him (a debug test wakes up instead). Returns the time event result.
+function fin.kill(fmt, ...)
+	local f = seq.finish
+	revival_system_help.clear()
+	aft.unhook_shot()
+	f.done = true
+	log("finish: " .. fmt, ...)
+	if seq.debug then
+		if f.mutant then
+			blind(f.id)
+		end
+		start_blackout()  -- a test never kills: the failed-test wake-up
+		return true       -- remove this event
+	end
+	seq.killer = f.id
+	die()                 -- cleanup() removed this event
+	return false
+end
+
+-- the shot is heard now: the screen goes black with it (0.2 s fade), the death follows FINISH.after_shot later
+-- (a mutant's attack sound: the same, the death after "wait" ms)
+function fin.shot(f, now, msg, wait)
+	aft.unhook_shot()
+	f.t_kill = now + (wait or FINISH.after_shot)
+	f.kill_msg = msg
+	f.black = true
+	f.t_black = now
+	level.remove_pp_effector(aft.shot_pp)
+	level.add_pp_effector(BLINK.death_pp, aft.shot_pp, false)
+	log("finish: %s, black screen", f.mutant and "attack sound" or "shot")
+end
+
+-- from his aim on (0.6.35: before that from the tick after the shot order, so a quick first shot was missed)
+function fin.watch()
+	local s = seq
+	local f = s and s.finish
+	if not (f and not f.done and s.stage == "knock") then
+		aft.unhook_shot()
+		return true
+	end
+	ResetTimeEvent("revival_system_finish", "watch", FINISH.watch)
+	local now = time_global()
+	-- the shot is out: the death waits FINISH.after_shot, because die() mutes every sound at once (0.6.18)
+	if f.t_kill then
+		if now >= f.t_kill then
+			return fin.kill("%s", f.kill_msg)
+		end
+		if f.t_black and now - f.t_black >= BLINK.death_text * 1000 then
+			show_black()  -- the fade is over: no tracers over the black until the death
+		end
+		return false
+	end
+	if f.shot then
+		fin.shot(f, now, string.format("shot by %d (bullet)", f.id))
+		return false
+	end
+	local o = level.object_by_id(f.id)
+	if not (o and o:alive()) then
+		fin.stop("%d is gone before the shot", f.id)
+		return true
+	end
+	local w = o:active_item()
+	local ammo = w and IsWeapon(w) and w:get_ammo_in_magazine() or nil
+	local firing = f.t_fire or revival_system_help.finish_phase() == "fire"
+	if ammo then
+		local wid = w:id()
+		if firing and f.ammo and f.ammo_wid == wid and ammo < f.ammo then
+			f.t_fire = f.t_fire or now
+			fin.shot(f, now, string.format("shot by %d (magazine)", f.id))
+			return false
+		end
+		f.ammo, f.ammo_wid = ammo, wid  -- first read, another gun, or more after a reload
+	end
+	if not firing then
+		return false
+	end
+	if not f.t_fire then
+		f.t_fire = now
+		log("finish: %d fires (aimed %.1f s)", f.id, f.t_aim and (now - f.t_aim) / 1000 or 0)
+	end
+	if now - f.t_fire >= FINISH.fire_max then
+		local snd = fin.shot_sound(o, w)
+		local msg = string.format("%d fired no seen shot in %.0f s (weapon %s, ammo %s, state %s): dead anyway, shot sound %s",
+			f.id, FINISH.fire_max / 1000, w and w:section() or "none", tostring(ammo),
+			tostring(state_mgr.get_state(o)), snd or "none")
+		if not snd then
+			return fin.kill("%s", msg)
+		end
+		fin.shot(f, now, msg)
+	end
+	return false
+end
+
+-- The engine didn't fire (0.6.18: a bandit's shot order gave no shot, so the death was silent). Its own
+-- kill-wounded hits "virtually" then; here the player at least hears the shot: the weapon's own shot sound
+-- (snd_shoot, or snd_silncer_shot with a silencer; a layered sound section plays its first layer) at the
+-- shooter's position. Returns the sound path played, nil if none.
+function fin.shot_sound(o, w)
+	if not (o and w and IsWeapon(w)) then
+		return nil
+	end
+	local ini = ini_sys
+	local sec = w:section()
+	local key = "snd_shoot"
+	if w.weapon_is_silencer and w:weapon_is_silencer() and ini:line_exist(sec, "snd_silncer_shot") then
+		key = "snd_silncer_shot"
+	end
+	local v = ini:r_string_ex(sec, key)
+	v = v and v:match("^%s*([^,%s]+)")
+	if v and ini:section_exist(v) then
+		v = ini:r_string_ex(v, "snd_1_layer")
+		v = v and v:match("^%s*([^,%s]+)")
+	end
+	if not (v and getFS():exist("$game_sounds$", v .. ".ogg")) then
+		err("finish: no shot sound for %s (%s)", sec, tostring(v))
+		return nil
+	end
+	local pos = o:position()
+	fin.snd = sound_object(v)  -- kept: a collected sound object stops
+	fin.snd:play_at_pos(o, vector():set(pos.x, pos.y + 1.4, pos.z), 0, sound_object.s3d)
+	return v
+end
+
+-- The mutant's attack sound (0.6.36): the death mutes the engine's own one, so it is played here from the mutant's
+-- section: sound_attack_hit, else sound_aggressive. Values are prefixes, the engine adds nothing or 0..31
+-- (CSoundPlayer). Once per finishing. Returns the ms until the death and the sound path, nil if it has none.
+function fin.bite_sound(o)
+	local fs, sec, list = getFS(), o:section(), {}
+	for _, key in ipairs({ "sound_attack_hit", "sound_aggressive" }) do
+		local v = ini_sys:r_string_ex(sec, key) or ""
+		for prefix in v:gmatch("[^,%s]+") do
+			for i = -1, 31 do
+				local path = i < 0 and prefix or prefix .. i
+				if fs:exist("$game_sounds$", path .. ".ogg") then
+					list[#list + 1] = path
+				end
+			end
+		end
+		if #list > 0 then
+			break
+		end
+	end
+	if #list == 0 then
+		err("finish: no attack sound for %s", sec)
+		return nil
+	end
+	local path = list[math.random(#list)]
+	local pos = o:position()
+	-- louder by what the knockdown has dimmed the world, as the thump
+	local vol = min(3.0, (seq.vol or 1) / max(level.get_snd_volume() or 1, 0.05))
+	fin.snd = sound_object(path)  -- kept: a collected sound object stops
+	fin.snd:play_no_feedback(o, sound_object.s3d, 0, vector():set(pos.x, pos.y + 0.6, pos.z), vol, 1.0)
+	return max(FINISH.bite_min, min(FINISH.bite_max, fin.snd:length() or 0)), path
+end
+
+-- mutant: every tick (500 ms) until it has been on the player within reach for FINISH.bite, or (0.6.46) strikes while
+-- running past him (aom), or was within reach and left again.
+-- best_enemy is the engine's choice of enemy; what it really attacks is get_enemy (its own attack memory).
+function fin.update_mutant(now, f, o, actor)
+	local d = o:position():distance_to(actor:position())
+	local e, ge = o:best_enemy(), o:get_enemy()
+	local knows = ge and ge:id() == AC_ID
+	local on_me = knows or (e and e:id() == AC_ID)
+	if cfg.debug and now >= (f.t_log or 0) then
+		f.t_log = now + 1000
+		log("finish: mutant %d %.1f m away, enemy %s, attacks %s, sees you %s, under script %s", f.id, d,
+			tostring(e and e:id() or nil), tostring(ge and ge:id() or nil), tostring(o:see(actor) and true or false),
+			tostring(o:get_script() and true or false))
+	end
+	local near = d <= fin.reach(o)
+	if on_me and (near or f.t_reach) then
+		f.t_reach = f.t_reach or now
+		if not near or (f.aom and knows) or now - f.t_reach >= FINISH.bite then
+			local wait, snd = fin.bite_sound(o)
+			if not wait then
+				fin.kill("attacked by mutant %d (no attack sound)", f.id)
+				return
+			end
+			f.t_fire = now  -- too late to be called off (wait_scan)
+			fin.shot(f, now, string.format("attacked by mutant %d (sound %s)", f.id, snd), wait)
+			CreateTimeEvent("revival_system_finish", "watch", 0, fin.watch)  -- the death, when f.t_kill is reached
+		end
+		return
+	end
+	f.t_reach = nil
+	if (not knows or d > FINISH.feel) and now - (f.t_nudge or f.t0) >= (f.t_nudge and FINISH.nudge_rep or FINISH.nudge) then
+		f.t_nudge = now
+		fin.nudge(o, actor)
+	end
+	if d < f.best - 1 or ((e or ge) and not on_me) then  -- closer, or busy with someone else: not stuck
+		f.best = min(f.best, d)
+		f.t_best = now
+	end
+	local stuck = f.aom and FINISH.aom_stuck or RUN_STUCK
+	if now - f.t_best >= stuck then
+		fin.stop("mutant %d made no progress for %.0f s (%.0f m away)", f.id, stuck / 1000, d)
+	elseif now >= f.t_end then
+		fin.stop("mutant %d did not reach you in time (%.0f m away)", f.id, d)
+	end
+end
+
+-- he is there and aims (at least 1 s, two ticks): the shot check starts, once per finisher
+function fin.watch_start(f)
+	if f.watched then
+		return
+	end
+	f.watched = true
+	aft.hooked = true
+	RegisterScriptCallback("bullet_on_init", aft.on_bullet)
+	CreateTimeEvent("revival_system_finish", "watch", 0, fin.watch)
+end
+
+-- stalker: every tick (500 ms); from his aim on fin.watch looks for the shot
+function fin.update(now)
+	local f = seq.finish
+	if f.t_kill or f.shot then
+		return  -- the shot is out: fin.watch ends it, nothing here may stop it under the black screen (0.6.35)
+	end
+	local actor = db.actor
+	local o = level.object_by_id(f.id)
+	if not (actor and o and o:alive()) then
+		fin.stop("%d is gone", f.id)
+		return
+	end
+	if o:relation(actor) ~= game_object.enemy then  -- 0.6.45
+		fin.stop("%d is not hostile to you any more", f.id)
+		return
+	end
+	if f.mutant then
+		fin.update_mutant(now, f, o, actor)
+		return
+	end
+	if revival_system_help.end_post_combat(f.id) then  -- 0.6.28: else he idles 20-25 s in the combat planner
+		log("finish: %d was in the post-combat wait: ended", f.id)
+	end
+	local phase = revival_system_help.finish_phase()
+	if phase == "fire" then
+		fin.watch_start(f)
+		return
+	end
+	if phase == "aim" then
+		fin.watch_start(f)
+		f.t_aim = f.t_aim or now
+		if now - f.t_aim >= FINISH.aim_max then
+			fin.stop("%d aimed for %.0f s without the shot order", f.id, FINISH.aim_max / 1000)
+		end
+		return
+	end
+	if phase ~= "approach" then
+		fin.stop("the finish target of %d was cleared", f.id)
+		return
+	end
+	f.t_aim = nil
+	local d = o:position():distance_to(actor:position())
+	if d < f.best - 1 or o:best_enemy() then  -- closer, or busy fighting: not stuck
+		f.best = min(f.best, d)
+		f.t_best = now
+	end
+	if now - f.t_best >= RUN_STUCK or now >= f.t_end then
+		-- which planner action holds him (0.6.18: a merc stood holstered; vanilla "meet" is the suspect)
+		local act = utils_obj and utils_obj.get_current_action_id and utils_obj.get_current_action_id(o)
+		local how = string.format("action %s, state %s", tostring(act), tostring(state_mgr.get_state(o)))
+		if now - f.t_best >= RUN_STUCK then
+			fin.stop("%d made no progress for %.0f s (%.0f m away, %s)", f.id, RUN_STUCK / 1000, d, how)
+		else
+			fin.stop("%d did not reach you in time (%.0f m away, %s)", f.id, d, how)
+		end
+	end
+end
+
+-- quick revival on the spot: medicine used, no stash, no carry; the usual wake-up
+local function quick_wake()
+	local s = seq
+	revival_system_help.clear()
+	if revival_system_meds.consume(s.meds) then
+		s.meds_used = s.meds.sec
+	end
+	cooldown_start()
+	s.quick_done = true
+	aft.keep_savior()
+	local sav = s.sav_sec and level.object_by_id(s.savior)
+	s.stay = sav and (get_object_story_id(s.savior) == nil or sav:has_info("npcx_is_companion")) or false
+	log("quick revival on the spot (%s)", tostring(s.meds_used))
+	start_wake()
+end
+
+tick = function()
+	local actor = db.actor
+	if not (seq and actor) then
+		return true
+	end
+	-- after cleanup() / finish() return false: they already removed this event, returning true would make the
+	-- event queue count the removal twice (_g.ProcessEventQueue)
+	if not actor:alive() then
+		cleanup()
+		return false
+	end
+	ResetTimeEvent("revival_system_tick", "tick", TICK)
+
+	local now = time_global()
+	local stage = seq.stage
+	if hide_extras() > 0 then
+		seq.t_hud = now  -- a HUD static came up (BHS builds its HUD anew after a level change)
+	end
+
+	if cfg.debug then  -- rescuers and companions that died (0.6.32)
+		local lines = revival_system_fight.watch(actor:position())
+		if lines then
+			for i = 1, #lines do log("%s", lines[i]) end
+		end
+	end
+
+	if stage == "knock" or stage == "black" or stage == "carried" or stage == "road" then
+		-- can't be hurt: health stays full behind the hidden HUD
+		if actor.health < 1 then
+			actor:set_health_ex(1)
+		end
+	end
+
+	if stage == "knock" then
+		-- the time on the ground runs out (0.6.7); the sound follows the blinks (aft.fx, the same values here)
+		aft.ending(now)
+		seq.vol_k = aft.knock_vol(now)
+		set_world_volume(seq.vol_k)
+		aft.reblind(actor)
+		local nw = revival_system_fight.drop_wounded()
+		if nw > 0 and (seq.wdrops or 0) < 10 then
+			seq.wdrops = (seq.wdrops or 0) + nw
+			log("%d rescuers forgot a wounded hostile rescuer", nw)
+		end
+		if now >= seq.next_scan then
+			seq.next_scan = now + ENEMY_SCAN
+			if seq.fight == "wait" then
+				wait_scan(now)
+			else
+				scan_enemies()
+				if not seq.cb and check_disguise() then
+					-- every rescuer saw through the disguise and nobody is left to fight for the player: the exposing
+					-- side finishes him off (real death after the minimum time on the ground, like a lost fight)
+					revival_system_help.clear()
+					end_fight(false)
+					seq.outcome = "exposed"
+					seq.help, seq.help_done, seq.t_arrive, seq.decided, seq.quick = nil, nil, nil, nil, nil
+					log("disguise: no rescuer left, the exposing side finishes you off")
+					fin.start(now, "exposed")
+				end
+			end
+		end
+		if not seq.snd_checked and now - seq.t_start >= SND_CHECK then
+			seq.snd_checked = true
+			if snd_heart and not snd_heart:playing() then
+				err("heartbeat sound stopped right after the start")
+			end
+		end
+		if seq.fight ~= "done" then
+			update_fight(now)
+			if seq.fight == "real" and not seq.cb then
+				aft.early_run(now)
+			end
+			if seq.fight == "done" and not seq.cb then
+				fin.lost(now)
+			end
+		end
+		if seq.cb and seq.fight == "done" then
+			if not aft.update_calc_black(now) then
+				fin.lost(now)  -- after the calculation: the winners come now that the player can see again
+			end
+		elseif seq.cb then
+			-- fading in, the calculation comes when it is fully black (update_fight)
+		elseif seq.fin_wait then
+			if now >= (seq.see_at or 0) then
+				fin.start(now, seq.fin_wait)
+			end
+		elseif seq.fight == "wait" and seq.finish then
+			-- nobody came, a free enemy comes to finish the player; wait_scan still looks for help (0.6.13)
+			if seq.finish.done then
+				fin.retry()
+			else
+				fin.update(now)
+			end
+		elseif seq.fight == "done" and seq.finish and not seq.finish.done then
+			fin.update(now)  -- the shot itself comes from fin.watch
+		elseif seq.fight == "done" and aft.rescuers_lost(now) then
+			fin.lost(now)  -- the enemies left may finish the player off (MCM), else the plain death (next ticks)
+		elseif seq.fight == "done" and aft.rescuers_wounded(now) then
+			-- plain death (next ticks)
+		elseif seq.fight == "done" then
+			local failed = FAILED[seq.outcome]
+			if not failed and not seq.help_done and now >= (seq.see_at or 0) then
+				update_help(now)  -- once the player can see him come (0.6.5)
+			end
+			if (failed or seq.help_done) and now - seq.t_start >= min(aft.min_down, seq.t_limit) and (failed or aft.kneel_over(now))
+				and (seq.quick or lid_at(now) <= aft.black_lid) then
+				if not failed and not seq.decided then
+					decide()
+				end
+				if seq.quick then
+					quick_wake()
+				else
+					start_blackout()
+				end
+			end
+		end
+	elseif stage == "black" then
+		local failed = FAILED[seq.outcome]
+		local k = min(1, (now - seq.t_stage) / BLACKOUT_TIME)
+		local from = seq.vol_k or 1
+		local to = (failed and not seq.debug) and 0 or BLACK_VOL  -- a real death fades to silence
+		set_world_volume(from + (to - from) * k)
+		if now - seq.t_stage >= BLACKOUT_TIME then
+			show_black()  -- also while the items are still moving
+			if failed and not seq.debug then
+				die()  -- removes this event
+				return false
+			end
+			if revival_system_items.busy() then
+				if now - seq.t_stage < ITEMS_MAX then
+					return false  -- still moving items into the stash
+				end
+				err("item move still running after %d s: waking up anyway", ITEMS_MAX / 1000)
+				revival_system_items.stop()
+			end
+			if not failed then  -- 0.6.45: the rescuers may have died under the black screen
+				if aft.rescuers_lost(now) then
+					if not seq.debug then
+						die()  -- removes this event
+						return false
+					end
+				else
+					local so = seq.savior and level.object_by_id(seq.savior)
+					if so and not so:alive() then
+						aft.keep_savior()
+					end
+				end
+			end
+			carry_or_wake()
+			if not seq then
+				return false  -- level change started (carry_to_level removed this event)
+			end
+		end
+	elseif stage == "road" then
+		set_world_volume(BLACK_VOL)
+		aft.road_tick(now)
+		if not seq then
+			return false  -- dead, or the level change started
+		end
+	elseif stage == "carried" then
+		set_world_volume(BLACK_VOL)
+		-- after a level change BHS builds its HUD bars one by one (one static every 0.2 s, each filling up from
+		-- empty): wait under the black window (drawn over custom statics) until it is done (Expand, 0.6.10)
+		show_black()  -- nothing if it is up; again if the HUD wasn't there yet when the carry resumed
+		aft.place_savior(now)
+		local t = now - seq.t_stage
+		-- a savior on his way online: up to 3 s more under the black screen
+		local ready = seq.placed or not seq.sent or t >= black_ms() + 3000
+		if ready and t >= black_ms() and (now - (seq.t_hud or 0) >= aft.bhs_quiet or t >= black_ms() + aft.bhs_max) then
+			start_wake()
+		end
+	elseif stage == "wake" then
+		-- sound comes back while the eyes open (2.2 s .. 6.5 s of the wake-up effect)
+		local k = min(1, max(0, (now - seq.t_stage - 2200) / 4300))
+		set_world_volume(BLACK_VOL + (1 - BLACK_VOL) * k)
+		if k >= 1 then
+			stop_sounds()
+			stop_pale()
+		end
+		if now - seq.t_stage >= WAKE_TIMEOUT then
+			log("wake-up animation callback missing, finishing")
+			finish()
+			return false
+		end
+	end
+	return false
+end
+
+local function start_sequence(cause, killer_id, sides, debug)
+	revival_system_dialog.abort("knocked down again")  -- before anything else takes the savior over
+	local actor = db.actor
+	local now = time_global()
+	seq = {
+		stage = "knock", t_start = now, t_stage = now,
+		cause = cause, killer = killer_id, debug = debug,
+		rescuers = sides.rescuers, enemies = sides.enemies, savior = sides.savior,
+		blind = {}, next_scan = now, snd_checked = false,
+		fight = nil, outcome = nil, kills = 0, lost = 0,
+		t_fight = now, rolled = sides.rolled or {}, wait_s = down_ms() / 1000, meds_state = {},
+		fall_k = max(FALL_K_MIN, min(FALL_K_MAX, (tonumber(cfg["fall_speed_" .. cause]) or 100) / 100)),
+		lag = 0,  -- ms: the knockdown screen starts this much later (slow fall, see start_fx)
+	}
+	seq.wait_end = now + seq.wait_s * 1000
+	-- MCM "Time on the ground" (0.6.7): the wait for rescuers, the real fight and the quick revival chance (falls from
+	-- the cause's chance at the fall to quick_min at its end); the screen and sound show it running out (aft.ending)
+	seq.t_limit = seq.wait_s * 1000
+	seq.tag = camera_tag()
+	seq.vol = level.get_snd_volume() or 1
+	restore_vol = seq.vol
+	-- no red hit marks while down (stray bullets at the rescuers still reach the player; god mode only zeroes the
+	-- damage after the engine drew the mark, Actor.cpp CActor::Hit), as vanilla's show_all_ui does (0.6.11)
+	if actor.disable_hit_marks and not aft.marks then
+		aft.marks = true
+		aft.marks_prev = actor:disable_hit_marks() and true or false
+		actor:disable_hit_marks(true)
+	end
+
+	-- UI and input
+	if actor:is_talking() then
+		actor:stop_talk()
+	end
+	hide_hud_all()
+	seq.slot = actor:active_slot()
+	if seq.slot ~= 0 then
+		actor:activate_slot(0)
+	end
+	level.show_weapon(false)
+	level.disable_input()
+	if DEV_DEBUG then
+		debug_menu_callbacks(true)
+	end
+	show_indicators(false)
+	hidden_statics = {}
+	hidden_news = false
+	hide_extras()
+
+	start_fall()
+	if seq.fall_k < 1 then
+		local impact = seq.tag:sub(1, 1) == "c" and IMPACT_C or IMPACT_S
+		seq.lag = floor(impact * (1 / seq.fall_k - 1) * 1000)
+	end
+	level.remove_pp_effector(PP_ID)
+	RemoveTimeEvent("revival_system_fx", "start")
+	RemoveTimeEvent("revival_system_fx", "thump")
+	local impact_s = (seq.tag:sub(1, 1) == "c" and IMPACT_C or IMPACT_S) / seq.fall_k
+	CreateTimeEvent("revival_system_fx", "thump", impact_s, aft.thump)
+	-- the savior / finisher start once the first dark moment is over, so the player sees them come
+	seq.see_at = now + seq.lag + aft.see_after
+	if seq.lag > 0 then
+		CreateTimeEvent("revival_system_fx", "start", seq.lag / 1000, start_fx)
+	else
+		start_fx()
+	end
+	start_pale()
+	start_sounds()
+	RemoveTimeEvent("revival_system_blink", "fx")
+	CreateTimeEvent("revival_system_blink", "fx", 0, aft.fx)
+
+	RegisterScriptCallback("on_enemy_eval", on_enemy_eval)
+
+	if cfg.debug then
+		revival_system_shots.start(seq)
+		local lines = revival_system_fight.watch_start(actor:position())
+		for i = 1, #lines do log("%s", lines[i]) end
+	end
+
+	-- the fight, or waiting for rescuers ("Always go down" with nobody near)
+	local fighting = 0
+	if #sides.rescuers > 0 then
+		fighting = begin_fight(sides, now)
+	else
+		seq.fight = "wait"
+		for i = 1, #sides.enemies do
+			blind(sides.enemies[i])
+		end
+	end
+
+	RemoveTimeEvent("revival_system_tick", "tick")
+	CreateTimeEvent("revival_system_tick", "tick", 0, tick)
+
+	log("knockdown: cause %s, killer %s, rescuers %d, enemies %d (%d fight), fight %s, savior %s, wake tag %s, fall speed %.2f, screen lag %d ms",
+		cause, tostring(killer_id), #sides.rescuers, #sides.enemies, fighting, tostring(seq.fight),
+		tostring(sides.savior), seq.tag, seq.fall_k, seq.lag)
+end
+
+-- the whole decision; returns true when a rescue started
+local function try_revive(who_id, debug)
+-- The test key (debug = true) skips the cause checks (the cause of a test is whatever hit you last) and never
+-- touches Ironman lives.
+-- Returns true when a rescue started, otherwise false + reason (for the test key message).
+	local actor = db.actor
+	if not (actor and cfg.enabled) then
+		return false, "disabled"
+	end
+	if wears_revive_artefact() then
+		log("revive artefact on the belt, not interfering")
+		return false, "artefact"
+	end
+	local cause, killer_id, detail = detect_cause(who_id)
+	if debug and cause == "event" then
+		cause = "other"
+	end
+	if cause == "event" then
+		log("death by emission / psi storm: no rescue")
+		return false, "event"
+	end
+	if not (debug or cfg["cause_" .. cause]) then
+		log("cause %s is disabled in MCM", cause)
+		return false, "cause", detail or cause
+	end
+	if not debug and is_last_life() then
+		log("last Ironman life: no rescue")
+		return false, "life"
+	end
+	local rolled = {}
+	local sides = revival_system_fight.pick_sides(actor:position(), cfg.radius, cfg.neutral_chance, killer_id, rolled,
+		cfg.always_down, rescue_opts(time_global() - NOTICE_BEFORE))
+	if not sides then
+		log("nobody to rescue (cause %s)", cause)
+		return false, "nobody"
+	end
+	sides.rolled = rolled
+	if sides.phantoms > 0 then
+		log("phantoms ignored at the fall: %d", sides.phantoms)
+	end
+	local limbs = aft.limbs_now()
+	actor:set_health_ex(1)
+	local why, why_name = aft.why(cause, killer_id, detail)
+	start_sequence(cause, killer_id, sides, debug)
+	seq.why, seq.why_name, seq.limbs = why, why_name, limbs
+	log("knocked down by: %s %s", why or cause, tostring(why_name))
+	return true
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- callbacks
+------------------------------------------------------------------------------------------------------------------
+local function actor_on_before_death(who_id, flags)
+	if allow_death then
+		return  -- our own kill after a failed rescue
+	end
+	if seq then
+		-- already down (emission wave, bleeding ...): stay alive
+		flags.ret_value = false
+		if db.actor then
+			db.actor:set_health_ex(1)
+		end
+		return
+	end
+	if flags.ret_value == false then
+		return  -- another mod already saved the player
+	end
+	if cfg.head_death and aft.head_gone() then
+		aft.head_death()
+		return
+	end
+	local ok, why, cause = try_revive(who_id, false)
+	if ok then
+		flags.ret_value = false
+	else
+		-- 0.6.20 (Expand): a cause switched off in MCM names the cause (st_revival_system_death_cause_<cause>)
+		if why == "cause" and cause then
+			why = "cause_" .. cause
+		end
+		-- another mod may still save the player after us: the screen only once he is dead.
+		-- 0.6.58 (Expand): every death gets the mod's black screen and silence, whatever the MCM settings.
+		-- 0.6.18: every death screen gets a line ("GAME OVER" may be hidden): rescues off / revive artefact = "other"
+		-- 0.6.58 (Expand): rescues off / revive artefact: the real cause too ("other" = unknown: "You died.")
+		if (why == "disabled" or why == "artefact") and db.actor then
+			local c, _, detail = detect_cause(who_id)
+			if c == "event" then
+				why = "event"
+			elseif c ~= "other" then
+				cause = detail or c
+				why = "cause_" .. cause
+			end
+		end
+		if not (why == "nobody" or why == "cause" or why == "event" or why == "life" or (cause and why == "cause_" .. cause)) then
+			why = "other"
+		elseif why == "event" then
+			-- 0.6.19 (Expand): own line for a psi storm; both running = the emission (its wave kills outright)
+			local surge, psi = event_running()
+			if psi and not surge then
+				why = "event_psi"
+			end
+		end
+		local t, vol, music = time_global(), level.get_snd_volume(), aft.music_volume()
+		RemoveTimeEvent("revival_system_death", "black")
+		CreateTimeEvent("revival_system_death", "black", 0, function()
+			local a = db.actor
+			if not a or seq then
+				return true
+			end
+			if a:alive() then
+				return time_global() - t >= aft.death_wait
+			end
+			log("death without a rescue (%s): black screen", why)
+			aft.black_death(why, vol, music, true)
+			return true
+		end)
+	end
+end
+
+local function actor_on_before_hit(shit, bone_id, flags)
+	if seq then
+		shit.power = 0
+		flags.ret_value = false
+		return
+	end
+	local who = shit.draftsman
+	local kind = who_kind(who)
+	if kind == "mutant" and revival_system_fight.is_phantom(who) then
+		return  -- 0.6.56: no damage (xcv_phantoms takes it away and the phantom vanishes): not the cause, not the killer
+	end
+	hit_t = time_global()
+	hit_type = shit.type
+	hit_kind = kind
+	hit_who = who and who:id() or nil
+end
+
+local function on_before_save_input(flags, typ, text)
+	if seq or revival_system_dialog.active() then  -- the savior's dialog too (0.7.0): a load would lose it
+		flags.ret = true
+		actor_menu.set_msg(1, game.translate_string(seq and "st_revival_system_no_save" or "st_revival_system_no_save_talk"), 4)
+		exec_console_cmd("main_menu off")
+	end
+end
+
+-- The vanilla timed autosave (game_autosave_new.script, "Autosave every X min", saves "<name> - tempsave" through the
+-- console) skips on_before_save_input. Its time event looks up the module function "autosave" when the actor's
+-- first update creates it, so a wrapper set here is the one it calls. While the player is down it only waits
+-- another minute; an overdue save then happens after the wake-up.
+local function patch_autosave()
+	local m = game_autosave_new
+	if type(m) ~= "table" or type(m.autosave) ~= "function" then
+		err("game_autosave_new.autosave not found: the timed autosave can save while the player is down")
+		return
+	end
+	if m.revival_system_orig_autosave then
+		return
+	end
+	local orig = m.autosave
+	m.revival_system_orig_autosave = orig
+	m.autosave = function(...)
+		if seq or revival_system_dialog.active() then
+			ResetTimeEvent("actor", "autosave_new", 60)
+			return false
+		end
+		return orig(...)
+	end
+end
+
+-- The modded exes' true_first_person_death.script (first-person death camera on) fades the sound out over a few
+-- seconds from full volume when the player dies, through its module function setSound (looked up on every call).
+-- After a failed rescue the player is already in silence, so while silent_death is set it is given 0.
+local function patch_death_sound()
+	local m = true_first_person_death
+	if type(m) ~= "table" or type(m.setSound) ~= "function" then
+		log("true_first_person_death.setSound not found, nothing to patch")
+		return
+	end
+	if m.revival_system_orig_setSound then
+		return
+	end
+	local orig = m.setSound
+	m.revival_system_orig_setSound = orig
+	m.setSound = function(v, ...)
+		if silent_death then
+			return orig(0, ...)
+		end
+		return orig(v, ...)
+	end
+end
+
+-- after a silent death: the main menu (death screen choices, quitting) gets its sound back
+local function main_menu_on_init()
+	if silent_death and not seq then
+		restore_volumes()
+	end
+end
+
+-- for the Sleep Place Editor addon: a rescue is running (or carrying the player to another level)
+function is_active()
+	return seq ~= nil or changing_level
+end
+
+local function on_key_press(dik)
+	if seq or not cfg.debug then
+		return
+	end
+	if not (cfg.debug_key and dik == cfg.debug_key) then
+		return
+	end
+	local actor = db.actor
+	if actor and actor:alive() then
+		local ok, why = try_revive(AC_ID, true)
+		if not ok then
+			actor_menu.set_msg(1, game.translate_string("st_revival_system_debug_fail_" .. tostring(why)), 4)
+		end
+	end
+end
+
+local function actor_on_first_update()
+	load_settings()
+	aft.patch_limbs()
+	restore_volumes()
+	-- a load in the middle of a sequence: the HUD statics and the status icon window are new ones, only the messages
+	-- window may still be hidden
+	hidden_statics = {}
+	if death_ui_hidden then
+		-- loaded after a real death of the mod: input (never reset by a load), HUD state, messages and HUD windows
+		restore_death_ui()
+	elseif hidden_news then
+		show_extras()
+	end
+	hidden_windows = {}
+	seq = nil
+	hit_t = 0
+	allow_death = false
+	RemoveTimeEvent("revival_system_fx", "start")
+	RemoveTimeEvent("revival_system_fx", "thump")
+	RemoveTimeEvent("revival_system_tick", "tick")
+	revival_system_fight.stop()
+	revival_system_items.stop()
+	changing_level = false
+	-- carried to another level (state from load_state): continue the rescue here
+	local p = pending
+	pending = nil
+	if p then
+		resume_carry(p)
+	end
+end
+
+local function actor_on_sleep()
+	cooldown_reset("slept")
+end
+
+local function actor_on_net_destroy()
+	hide_black()  -- the HUD goes away with the level: never leave our window in its list
+	revival_system_road.stop()
+	if changing_level then
+		return  -- our own carry to another level: input stays off and the HUD hidden until the new level resumes
+	end
+	if seq then
+		err("sequence interrupted by level change / exit")
+		cleanup()
+	end
+end
+
+-- The carry state goes only into the save the level change itself makes (and stays out of every other save).
+-- The quick revival cooldown goes into every save (plain numbers only).
+local function save_state(m_data)
+	m_data.revival_system_carry = pending
+	if cooldown then
+		m_data.revival_system_state = { v = STATE_VERSION, t = cooldown.t, h = cooldown.h }
+	else
+		m_data.revival_system_state = nil
+	end
+end
+
+local function load_state(m_data)
+	-- wake-up points of the earlier debug keys (replaced by the Sleep Place Editor addon): dropped
+	m_data.revival_system_points = nil
+	m_data.revival_system_tool = nil
+	cooldown = nil
+	local st = m_data.revival_system_state
+	if type(st) == "table" and st.v == STATE_VERSION and type(st.t) == "table" and tonumber(st.h) then
+		cooldown = { t = st.t, h = tonumber(st.h) }
+	elseif st ~= nil then
+		err("saved state of an unknown version ignored")
+	end
+	local p = m_data.revival_system_carry
+	m_data.revival_system_carry = nil
+	pending = nil
+	if type(p) == "table" and p.v == CARRY_VERSION then
+		pending = p
+	elseif p ~= nil then
+		err("saved carry state of an unknown version ignored")
+	end
+end
+
+-- Why a real death had no rescue (MCM "Show why you died", 0.6.11, Expand): our centered static
+-- (modxml_revival_system.script, DXML), shown until the HUD goes away (death screen, load); without DXML the
+-- game's message line. key: alone, lost, luck, exposed, finished, mutant, nobody, cause, cause_<cause>,
+-- event, event_psi, life, head, other.
+function aft.reason(key)
+	if not (cfg.death_reason and key) then
+		return
+	end
+	local text = game.translate_string("st_revival_system_death_" .. tostring(key))
+	-- black death screen (0.6.38): on the layer itself, it covers the custom statics
+	local rtc = black_wnd and black_wnd.reason and black_wnd.reason:TextControl()
+	if rtc then
+		rtc:SetText(text)
+		log("death reason shown: %s (black layer)", tostring(key))
+		return
+	end
+	local hud = get_hud()
+	if hud and modxml_revival_system and modxml_revival_system.ready() then
+		local cs = hud:AddCustomStatic(aft.reason_id, true)
+		local w = cs and cs:wnd()
+		local tc = w and w:TextControl()
+		if tc then
+			tc:SetText(text)
+			cs.m_endTime = -1
+			log("death reason shown: %s", tostring(key))
+			return
+		end
+	end
+	err("death reason static %s missing: using the game's message line", aft.reason_id)
+	actor_menu.set_msg(1, text, 10, GetARGB(255, 220, 60, 50))
+end
+
+-- the reason on the black death screen, BLINK.death_text s after it started (0.6.26, Expand), if he died by then
+function aft.reason_later(key)
+	RemoveTimeEvent("revival_system_reason", "show")
+	CreateTimeEvent("revival_system_reason", "show", BLINK.death_text, function()
+		local a = db.actor
+		if a and not a:alive() then
+			show_black()
+			aft.reason(key)
+		end
+		return true
+	end)
+end
+
+function aft.reason_off()
+	local hud = get_hud()
+	if hud and hud:GetCustomStatic(aft.reason_id) then
+		hud:RemoveCustomStatic(aft.reason_id)
+	end
+end
+
+-- PDA notification sounds stay silent while the news window is hidden (down, and MCM "Hide news after waking"),
+-- 0.6.11 (Expand: the news lines were hidden, their sounds still played). Every PDA sound comes from Lua (the
+-- engine plays none for news): xr_sound.set_sound_play(AC_ID, "pda_*") sound themes and utils_obj.play_sound of
+-- files under device\pda\. Both wrapped once: original kept and called with all arguments, all results returned,
+-- one comparison for every other sound. Other mods that play PDA sounds their own way can ask pda_muted().
+function pda_muted()
+	return hidden_news and true or false
+end
+
+function aft.install_pda_mute()
+	local xs = xr_sound
+	local ssp = xs and xs.set_sound_play
+	if type(ssp) == "function" and not xs.revival_system_muted then
+		xs.revival_system_muted = true
+		xs.set_sound_play = function(npc_id, sound, ...)
+			if hidden_news and npc_id == AC_ID and type(sound) == "string" and string.sub(sound, 1, 4) == "pda_" then
+				return nil
+			end
+			return ssp(npc_id, sound, ...)
+		end
+	end
+	local uo = utils_obj
+	local ps = uo and uo.play_sound
+	if type(ps) == "function" and not uo.revival_system_muted then
+		uo.revival_system_muted = true
+		uo.play_sound = function(path, ...)
+			if hidden_news and type(path) == "string" and string.lower(string.sub(path, 1, 11)) == "device\\pda\\" then
+				return nil
+			end
+			return ps(path, ...)
+		end
+	end
+end
+
+function on_game_start()
+	-- MCM values are read on the first update (ui_mcm.get must not run during script load)
+	for k, v in pairs(DEFAULTS) do
+		cfg[k] = v
+	end
+	cooldown = nil  -- a save brings its own (load_state)
+	-- the savior's run to the player: a generic NPC scheme, registered as modules.script registers vanilla's
+	-- (stype 0 = modules.stype_stalker; read without forcing modules.script to load this early)
+	local m = rawget(_G, "modules")
+	if type(LoadScheme) == "function" then
+		LoadScheme("revival_system_help", "revival_system_help", type(m) == "table" and m.stype_stalker or 0)
+	else
+		err("LoadScheme missing: saviors won't run to the player")
+	end
+	RegisterScriptCallback("actor_on_before_death", actor_on_before_death)
+	RegisterScriptCallback("actor_on_before_hit", actor_on_before_hit)
+	-- real fight boost: health before each hit, registered here (early file name) so it runs before G.A.M.M.A.'s
+	-- grok_bo, which applies stalker damage itself; returns at once when no fight runs
+	RegisterScriptCallback("npc_on_before_hit", revival_system_fight.npc_hit_pre)
+	RegisterScriptCallback("monster_on_before_hit", revival_system_fight.npc_hit_pre)
+	RegisterScriptCallback("on_before_save_input", on_before_save_input)
+	patch_autosave()
+	patch_death_sound()
+	aft.install_pda_mute()
+	RegisterScriptCallback("main_menu_on_init", main_menu_on_init)
+	RegisterScriptCallback("on_key_press", on_key_press)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+	RegisterScriptCallback("actor_on_sleep", actor_on_sleep)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("on_option_change", load_settings)
+end

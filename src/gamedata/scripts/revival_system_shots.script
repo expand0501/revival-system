@@ -1,0 +1,203 @@
+-- Revival System 1.0.0 by Expand
+-- Diagnostics only (MCM "Debug" on): who shoots while the player is down, at what, and why (Expand: enemies started
+-- to shoot at the place where he fell once they saw his companion). Changes nothing in the fight. Started at the fall,
+-- stopped at the wake-up / death / level change; nothing is registered otherwise.
+--   shots: per shooter hostile to the player, one line per SHOT_MS at most, with the bullets since the last line
+--   target: every selected enemy change the engine reports (npc_on_enemy_selected, newer modded exes only)
+--   enemy check: the final answer of xr_combat_ignore.is_enemy about the player (after every mod's on_enemy_eval)
+
+local SHOT_MS   = 500   -- ms between two shot lines of the same NPC
+local AT_COS    = math.cos(math.rad(6))  -- a bullet within this angle of the body counts as "at you"
+local MAX_LINES = 400   -- per knockdown
+local BODY_Y    = 1.0   -- m above the feet
+
+local sformat, sqrt, acos, deg, min, max = string.format, math.sqrt, math.acos, math.deg, math.min, math.max
+
+local S = nil        -- state of this knockdown (nil = off)
+local wrapped = false
+local hooked_sel = false
+
+local function out(fmt, ...)
+	if S and S.lines < MAX_LINES then
+		S.lines = S.lines + 1
+		revival_system_log.dbg(sformat(fmt, ...))
+	end
+end
+
+-- cosine of the angle between direction d and the way from p to a body at t
+local function cos_to(p, d, t)
+	local x, y, z = t.x - p.x, t.y + BODY_Y - p.y, t.z - p.z
+	local len = sqrt(x * x + y * y + z * z)
+	if len < 0.01 then
+		return 1
+	end
+	local dl = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+	if dl < 0.01 then
+		return -1
+	end
+	return max(-1, min(1, (x * d.x + y * d.y + z * d.z) / (len * dl)))
+end
+
+local function hostile(o)
+	local actor = db.actor
+	return actor and o and IsStalker(o) and o:alive() and o:relation(actor) == game_object.enemy
+end
+
+local function id_txt(o, seq)
+	if not o then
+		return "none"
+	end
+	local id = o:id()
+	if id == AC_ID then
+		return "YOU"
+	end
+	return id == seq.savior and sformat("%d (savior)", id) or tostring(id)
+end
+
+-- motivation planner action / combat planner action / script state / post-combat wait
+local function doing(o)
+	local act, cact = "-", "-"
+	local mgr = o:motivation_action_manager()
+	if mgr and mgr:initialized() then
+		act = mgr:current_action_id()
+		if act == stalker_ids.action_combat_planner then
+			local a = mgr:action(stalker_ids.action_combat_planner)
+			local pl = a and cast_planner(a)
+			if pl and pl:initialized() then
+				cact = pl:current_action_id()
+			end
+		end
+	end
+	local st = db.storage[o:id()]
+	local pcw = st and st.post_combat_wait
+	return sformat("action %s combat %s state %s post-combat %s danger %s", tostring(act), tostring(cact),
+		tostring(st and st.state_mgr and state_mgr.get_state(o)), tostring(pcw and pcw.timer),
+		tostring(st and st.danger_flag))
+end
+
+local function on_bullet(b)
+	local id = b and b.parent_id
+	if not S or not id or id == AC_ID then
+		return
+	end
+	local n = S.npc[id]
+	if n == false then
+		return  -- not hostile / not a stalker
+	end
+	local p, d, actor = b.position, b.direction, db.actor
+	if not (p and d and actor) then
+		return
+	end
+	local o
+	if not n then
+		o = level.object_by_id(id)
+		if not hostile(o) then
+			S.npc[id] = false
+			return
+		end
+		n = { t = 0, n = 0, at = 0, all = 0, all_at = 0 }
+		S.npc[id] = n
+	end
+	local c = cos_to(p, d, actor:position())
+	n.n, n.all = n.n + 1, n.all + 1
+	if c >= AT_COS then
+		n.at, n.all_at = n.at + 1, n.all_at + 1
+	end
+	local now = time_global()
+	if now - n.t < SHOT_MS or S.lines >= MAX_LINES then
+		return
+	end
+	n.t = now
+	o = o or level.object_by_id(id)
+	if not (o and IsStalker(o) and o:alive()) then
+		return
+	end
+	local seq = S.seq
+	local sav = seq.savior and level.object_by_id(seq.savior)
+	local sav_txt = "-"
+	if sav then
+		sav_txt = sformat("%.0f deg %.0f m sees %s", deg(acos(cos_to(p, d, sav:position()))),
+			o:position():distance_to(sav:position()), tostring(o:see(sav)))
+	end
+	out("shots: %d%s x%d, at you %d; enemy %s; you: %.0f deg %.0f m sees %s, noticed %.1f s after the fall; savior: %s; %s",
+		id, seq.blind[id] and "" or " NOT BLINDED", n.n, n.at, id_txt(o:best_enemy(), seq), deg(acos(c)),
+		o:position():distance_to(actor:position()), tostring(o:see(actor)),
+		((o:memory_time(actor) or 0) - S.t0) / 1000, sav_txt, doing(o))
+	n.n, n.at = 0, 0
+end
+
+local function on_selected(npc, new)
+	if S and hostile(npc) then
+		local id = npc:id()
+		out("target: %d -> %s%s", id, id_txt(new, S.seq), S.seq.blind[id] and "" or " (not blinded)")
+	end
+end
+
+-- counts the final answers; is_enemy with no_memory = true is the danger scheme asking, not the target choice
+local function note_check(obj, enemy, no_memory, r)
+	if no_memory == true or not (obj and enemy) or enemy:id() ~= AC_ID then
+		return
+	end
+	if not r then
+		S.no = S.no + 1
+		return
+	end
+	local id = obj:id()
+	local k = S.yes[id]
+	S.yes[id] = (k or 0) + 1
+	if not k then
+		out("enemy check: %d answered YES about you (critically wounded %s)", id,
+			tostring(IsStalker(obj) and obj:critically_wounded()))
+	end
+end
+
+-- installed at the first debug knockdown; only passes through while S is nil
+local function wrap()
+	if wrapped or not (xr_combat_ignore and xr_combat_ignore.is_enemy) then
+		return
+	end
+	wrapped = true
+	local orig = xr_combat_ignore.is_enemy
+	xr_combat_ignore.is_enemy = function(obj, enemy, no_memory, ...)
+		local r = orig(obj, enemy, no_memory, ...)
+		if S then
+			note_check(obj, enemy, no_memory, r)
+		end
+		return r
+	end
+end
+
+function stop()
+	if not S then
+		return
+	end
+	UnregisterScriptCallback("bullet_on_init", on_bullet)
+	if hooked_sel then
+		hooked_sel = false
+		UnregisterScriptCallback("npc_on_enemy_selected", on_selected)
+	end
+	S.lines = 0  -- the totals are always written
+	for id, n in pairs(S.npc) do
+		if n then
+			out("shots total: %d fired %d, at you %d", id, n.all, n.all_at)
+		end
+	end
+	for id, k in pairs(S.yes) do
+		out("enemy check total: %d YES x%d", id, k)
+	end
+	out("enemy check total: NO x%d", S.no)
+	S = nil
+end
+
+-- seq: the core's knockdown table (only read here)
+function start(seq)
+	stop()
+	S = { seq = seq, t0 = time_global(), lines = 0, npc = {}, yes = {}, no = 0 }
+	wrap()
+	RegisterScriptCallback("bullet_on_init", on_bullet)
+	hooked_sel = rawget(_G, "CAI_Stalker__OnEnemySelected") ~= nil
+	if hooked_sel then
+		RegisterScriptCallback("npc_on_enemy_selected", on_selected)
+	end
+	out("shot log on (target changes %s)", hooked_sel and "reported" or "not reported by this engine")
+end

@@ -1,0 +1,209 @@
+-- Revival System 1.0.0 by Expand
+-- The way on foot between two points of a level (0.9.2): A* on the 8 m grid of revival_system_grid.script (ground of the vanilla
+-- levels, The Long Road Ahead's roads moved onto it). Used by the carry script for the distance and, through it, by the map.
+-- Runs only for a carry, under the black screen; every result is kept for the session. A level without a grid (mod maps, labs)
+-- has no path: the caller uses the straight line.
+
+local floor, min, max, sqrt, abs = math.floor, math.min, math.max, math.sqrt, math.abs
+local byte = string.byte
+
+local SNAP  = 12    -- cells: a point off the grid uses the nearest ground this close
+local LOOK  = 60    -- cells: longest straight piece
+local KEEP  = 400   -- results kept
+local COST  = { 0.6, 1, 2 }   -- road, ground, little ground
+local DI    = { 1, -1, 0, 0, 1, 1, -1, -1 }
+local DJ    = { 0, 0, 1, -1, 1, -1, 1, -1 }
+local DL    = { 1, 1, 1, 1, sqrt(2), sqrt(2), sqrt(2), sqrt(2) }
+
+local grids = {}   -- level -> { x, z, n, m, flat array of 0..3 } or false
+local cache, cached = {}, 0
+
+local function grid(lname)
+	local g = grids[lname]
+	if g ~= nil then
+		return g
+	end
+	local s = revival_system_grid and revival_system_grid.levels and revival_system_grid.levels[lname]
+	if not s then
+		grids[lname] = false
+		return false
+	end
+	local n, m = s.n, #s
+	g = { x = s.x, z = s.z, n = n, m = m }
+	for j = 1, m do
+		local row = s[j]
+		for i = 1, n do
+			g[(j - 1) * n + i] = byte(row, i) - 48
+		end
+	end
+	grids[lname] = g
+	return g
+end
+
+-- nearest ground cell to x, z
+local function snap(g, x, z, cell)
+	local ci, cj = floor((x - g.x) / cell) + 1, floor((z - g.z) / cell) + 1
+	local n, m = g.n, g.m
+	for r = 0, SNAP do
+		local best, bd
+		for j = max(1, cj - r), min(m, cj + r) do
+			local full = abs(j - cj) == r
+			for i = ci - r, ci + r, (full or r == 0) and 1 or 2 * r do
+				if i >= 1 and i <= n and g[(j - 1) * n + i] > 0 then
+					local d = (i - ci) * (i - ci) + (j - cj) * (j - cj)
+					if not bd or d < bd then
+						best, bd = (j - 1) * n + i, d
+					end
+				end
+			end
+		end
+		if best then
+			return best
+		end
+	end
+	return nil
+end
+
+local function search(g, s, t)
+	local n, m = g.n, g.m
+	local ti, tj = (t - 1) % n, floor((t - 1) / n)
+	local cost, from, done = { [s] = 0 }, {}, {}
+	local hk, hv, hn = { 0 }, { s }, 1
+	while hn > 0 do
+		local u = hv[1]
+		-- pop
+		local k, v = hk[hn], hv[hn]
+		hk[hn], hv[hn] = nil, nil
+		hn = hn - 1
+		if hn > 0 then
+			local p = 1
+			while true do
+				local c = p * 2
+				if c > hn then
+					break
+				end
+				if c < hn and hk[c + 1] < hk[c] then
+					c = c + 1
+				end
+				if hk[c] >= k then
+					break
+				end
+				hk[p], hv[p] = hk[c], hv[c]
+				p = c
+			end
+			hk[p], hv[p] = k, v
+		end
+		if u == t then
+			local rev = {}
+			while u do
+				rev[#rev + 1] = u
+				u = from[u]
+			end
+			return rev  -- from t to s
+		end
+		if not done[u] then
+			done[u] = true
+			local ui, uj, cu = (u - 1) % n, floor((u - 1) / n), cost[u]
+			for a = 1, 8 do
+				local i, j = ui + DI[a], uj + DJ[a]
+				if i >= 0 and i < n and j >= 0 and j < m then
+					local w = j * n + i + 1
+					local c = COST[g[w]]
+					if c and not done[w] then
+						local nc = cu + DL[a] * c
+						if nc < (cost[w] or 1e9) then
+							cost[w], from[w] = nc, u
+							-- push
+							local key = nc + sqrt((i - ti) * (i - ti) + (j - tj) * (j - tj)) * 0.6
+							hn = hn + 1
+							local p = hn
+							while p > 1 do
+								local q = floor(p / 2)
+								if hk[q] <= key then
+									break
+								end
+								hk[p], hv[p] = hk[q], hv[q]
+								p = q
+							end
+							hk[p], hv[p] = key, w
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- straight from cell a to cell b over cells no worse than worst
+local function clear(g, a, b, worst)
+	local n = g.n
+	local ai, aj = (a - 1) % n, floor((a - 1) / n)
+	local di, dj = (b - 1) % n - ai, floor((b - 1) / n) - aj
+	local steps = max(abs(di), abs(dj)) * 2
+	for s = 1, steps do
+		local i, j = floor(ai + di * s / steps + 0.5), floor(aj + dj * s / steps + 0.5)
+		local c = COST[g[j * n + i + 1]]
+		if not c or c > worst then
+			return false
+		end
+	end
+	return true
+end
+
+-- Length in m and the points between (flat x, z, x, z ..., without the two ends), or nil: no path known.
+function find(lname, x1, z1, x2, z2)
+	local g = grid(lname)
+	if not g then
+		return nil
+	end
+	local cell = revival_system_grid.cell
+	local s, t = snap(g, x1, z1, cell), snap(g, x2, z2, cell)
+	if not (s and t) then
+		return nil
+	end
+	local key = lname .. ":" .. s .. ":" .. t
+	local pts = cache[key]
+	if pts == nil then
+		pts = false
+		local rev = search(g, s, t)
+		if rev then
+			pts = {}
+			local i = #rev
+			while i > 1 do
+				-- the farthest cell in sight on ground as good as the path's
+				local best, worst = i - 1, COST[g[rev[i]]]
+				for j = i - 1, max(1, i - LOOK), -1 do
+					worst = max(worst, COST[g[rev[j]]])
+					if j < i - 1 and worst <= 1 and COST[g[rev[j]]] ~= COST[g[rev[i]]] then
+						break  -- onto or off a road: its own point
+					end
+					if clear(g, rev[i], rev[j], worst) then
+						best = j
+					end
+				end
+				i = best
+				if i > 1 then
+					local w, n = rev[i], g.n
+					pts[#pts + 1] = g.x + ((w - 1) % n + 0.5) * cell
+					pts[#pts + 1] = g.z + (floor((w - 1) / n) + 0.5) * cell
+				end
+			end
+		end
+		if cached >= KEEP then
+			cache, cached = {}, 0
+		end
+		cache[key] = pts
+		cached = cached + 1
+	end
+	if not pts then
+		return nil
+	end
+	local len, x, z = 0, x1, z1
+	for i = 1, #pts, 2 do
+		local px, pz = pts[i], pts[i + 1]
+		len = len + sqrt((px - x) * (px - x) + (pz - z) * (pz - z))
+		x, z = px, pz
+	end
+	return len + sqrt((x2 - x) * (x2 - x) + (z2 - z) * (z2 - z)), pts
+end

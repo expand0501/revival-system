@@ -1,0 +1,59 @@
+; Revival System by Expand: the sleep places the rescuers carry the player to.
+;
+; [revival_system_places]: one line per place.  id = map | x, y, z | heading | owners | name | off
+;   id      : story id of a vanilla sleep zone (the PDA map's sleep spots): map and position come from that object
+;             when left empty. Any other id = a place added by a player: map and position required.
+;   map     : level name (l01_escape, ...). Places on maps the player's game doesn't have are skipped.
+;   x, y, z : exact wake-up point, heading in radians (as actor:set_actor_direction takes it). Empty: a base uses its
+;             nearest smart terrain, a safe spot the sleep zone itself.
+;   owners  : auto = the factions of the squads living within 60 m right now (nobody = a safe spot);
+;             none = a safe spot; or fixed factions, comma separated (dolg, stalker).
+;   name    : shown in the Sleep Place Editor and in the message after waking (empty: the smart terrain's name).
+;   off     : the place is not used.
+;   A place is used only if no owner and no squad living there is hostile to the player or to the rescuer, and no
+;   mutant squad lives there. Order: nearest first (the way to another level goes through the level transitions); a base
+;   less than 30 % farther than the nearest safe spot wins; nothing usable = the player wakes up where they fell.
+; [revival_system_map_names]: level = the name the Sleep Place Editor shows for that map.
+; [revival_system_scorcher_levels]: levels behind the Brain Scorcher. Places there are skipped while it is on
+;   (info bar_deactivate_radar_done missing), unless the player is already on that level.
+;
+; Sharing a list: the Sleep Place Editor addon exports the player's list as a small mod with the file
+; gamedata\configs\misc\mod_revival_system_bases_<name>.ltx (DLTX: ![revival_system_places]). The player's own
+; list (<appdata>\revival_system\places.ltx) wins over every installed list.
+
+[revival_system_places]
+mar_a3_sr_sleep_id             = k00_marsh | -136.546, 0.703, -317.922 | -1.6202 | auto |  |
+agr_sr_sleep_wagon_id          = l03_agroprom | -189.700, 5.333, 31.500 | -3.8761 | auto |  |
+agr_sr_sleep_tunnel_id         = l03_agroprom | 257.325, -0.151, 73.272 | -2.3218 | auto |  |
+agr_army_sleep_id              = l03_agroprom | -149.039, 4.998, -198.811 | -4.6935 | auto |  |
+esc_basement_sleep_area_id     = l01_escape | -210.386, -22.879, -125.429 | -1.5897 | auto |  |
+esc_secret_sleep_id            = l01_escape | 1.467, 0.988, 259.977 | -1.5262 | auto |  |
+ds_farmhouse_sleep_id          = k01_darkscape | 253.563, -0.520, -193.782 | -0.0207 | auto |  |
+val_abandoned_house_sleep_id   = l04_darkvalley | 93.800, 4.294, -11.199 | 0.0761 | auto |  |
+val_vagon_sleep_id             = l04_darkvalley | 133.000, 0.260, -194.600 | 1.0472 | auto |  | off
+gar_dolg_sleep_id              = l02_garbage | 45.674, 0.912, 244.232 | -2.4329 | auto |  |
+gar_angar_sleep_id             = l02_garbage | -74.055, -2.205, 18.294 | 1.0124 | auto |  |
+bar_actor_sleep_zone_id        = l05_bar | 111.853, 0.155, 67.007 | -1.3984 | auto |  |
+yan_bunker_sleep_restrictor_id = l08_yantar | 27.815, -11.702, -278.321 | 0.3259 | auto |  |
+ros_vagon_sleep_id             = l06_rostok | -249.900, 1.327, 15.400 | -2.3424 | auto |  |
+mil_freedom_sleep_id           = l07_military | 10.205, -7.306, 13.131 | -1.4628 | auto |  |
+mil_smart_terran_2_4_sleep_id  = l07_military | -191.297, -16.039, 372.411 | -3.1183 | auto |  |
+rad_sleep_room_id              = l10_radar | 303.100, -39.470, -19.600 | 1.5708 | auto | st_revival_system_place_rad_sleep_room | off
+cit_merc_sleep_id              = l09_deadcity | -52.430, 7.381, 33.434 | -1.8044 | auto |  |
+pri_monolith_sleep_id          = l11_pripyat | -4.891, -5.161, 199.123 | -1.7315 | auto |  |
+pri_room27_sleep_id            = | | | auto | | off
+zat_a2_sr_sleep_id             = zaton | 111.651, -3.935, 180.378 | -3.1147 | auto |  |
+jup_a6_sr_sleep_id             = jupiter | -50.771, -0.621, 201.050 | -2.4536 | auto |  |
+pri_a16_sr_sleep_id            = pripyat | 157.397, -0.097, -190.089 | -1.1163 | auto |  |
+pol_secret_sleep_id            = y04_pole | -197.749, -18.820, -49.592 | 1.4088 | auto |  |
+
+[revival_system_map_names]
+
+[revival_system_scorcher_levels]
+l10_radar
+l10u_bunker
+l11_pripyat
+l11_hospital
+l12_stancia
+l12_stancia_2
+l13_generators

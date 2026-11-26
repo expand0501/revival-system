@@ -1,0 +1,136 @@
+-- Revival System by Expand
+-- Medicine for the cause of a knockdown (configs\misc\revival_system_meds.ltx, one list per cause).
+--
+-- find()    : the player's inventory first, then the savior's: a companion's real inventory; any other rescuer has
+--             medicine by a VIRTUAL_CHANCE roll (made once per rescue), because the game creates an NPC's loot only
+--             when he dies (death_manager.create_release_item), so living NPCs almost never carry medkits.
+--             The cheapest matching item (ini "cost") is chosen, so a Rebirth is not spent where a bandage does.
+-- consume() : uses the item up (one use of a multi-use item, utils_item.discharge), after checking it is still the
+--             same item in the same inventory. Virtual medicine has no item.
+--
+-- Log tag: [RevivalSystem].
+
+local LTX = "misc\\revival_system_meds.ltx"
+local VIRTUAL_CHANCE = 50   -- % (Expand: fixed, no MCM option)
+local CAUSES = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
+
+local lists = nil  -- cause -> { {sec, cost}, ... } sorted by cost (sections that exist in this game only)
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+local function load_lists()
+	if lists then
+		return
+	end
+	lists = {}
+	local ini = ini_file(LTX)
+	for i = 1, #CAUSES do
+		local cause = CAUSES[i]
+		local sec = "revival_system_meds_" .. cause
+		local l = {}
+		if ini and ini:section_exist(sec) then
+			local n = ini:line_count(sec)
+			for k = 0, n - 1 do
+				local _, id = ini:r_line_ex(sec, k, "", "")
+				if id and id ~= "" and ini_sys:section_exist(id) then
+					l[#l + 1] = { sec = id, cost = ini_sys:r_float_ex(id, "cost") or 0 }
+				end
+			end
+		else
+			err("medicine list %s missing in %s", sec, LTX)
+		end
+		table.sort(l, function(a, b) return a.cost < b.cost end)
+		lists[cause] = l
+	end
+end
+
+local function set_of(cause)
+	load_lists()
+	local l = lists[cause] or {}
+	local s = {}
+	for i = 1, #l do
+		s[l[i].sec] = l[i].cost
+	end
+	return s, l
+end
+
+-- the cheapest item of set in owner's inventory, or nil
+local function cheapest(owner, set)
+	local best, best_c
+	owner:iterate_inventory(function(_, item)
+		if item then
+			local c = set[item:section()]
+			if c and (not best_c or c < best_c) then
+				best, best_c = item, c
+			end
+		end
+	end, owner)
+	return best
+end
+
+-- display name of an item section
+function item_name(sec)
+	local n = sec and ini_sys:r_string_ex(sec, "inv_name")
+	return n and game.translate_string(n) or tostring(sec)
+end
+
+-- Returns the medicine for cause, or nil:
+-- { sec, src = "player" / "savior" / "virtual", id (item id, not for virtual), owner (owner id) }
+-- state: a table kept for the whole rescue (the virtual roll is made once).
+function find(cause, savior_id, state)
+	local actor = db.actor
+	if not actor then
+		return nil
+	end
+	local set, l = set_of(cause)
+	if #l == 0 then
+		return nil
+	end
+	local item = cheapest(actor, set)
+	if item then
+		return { sec = item:section(), src = "player", id = item:id(), owner = actor:id() }
+	end
+	local npc = savior_id and level.object_by_id(savior_id)
+	if not (npc and IsStalker(npc) and npc:alive()) then
+		return nil
+	end
+	if npc:has_info("npcx_is_companion") then
+		item = cheapest(npc, set)
+		if item then
+			return { sec = item:section(), src = "savior", id = item:id(), owner = savior_id }
+		end
+		return nil
+	end
+	state = state or {}
+	if state.virtual == nil then
+		state.virtual = math.random(100) <= VIRTUAL_CHANCE
+	end
+	if state.virtual then
+		return { sec = l[1].sec, src = "virtual", owner = savior_id }
+	end
+	return nil
+end
+
+-- Uses the medicine up. Returns true when it was used (virtual medicine counts as used).
+function consume(m)
+	if not m then
+		return false
+	end
+	if m.src == "virtual" then
+		return true
+	end
+	local item = m.id and level.object_by_id(m.id)
+	local parent = item and item:parent()
+	if not (item and parent and parent:id() == m.owner and item:section() == m.sec) then
+		err("medicine %s is gone from its owner, not used", tostring(m.sec))
+		return false
+	end
+	if utils_item and utils_item.discharge then
+		utils_item.discharge(item, 1)
+	else
+		alife_release(item)
+	end
+	return true
+end

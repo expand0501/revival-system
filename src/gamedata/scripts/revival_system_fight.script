@@ -1,0 +1,1073 @@
+-- Revival System 1.0.0 by Expand
+-- Rescuers and enemies around the knocked-down player, and the fight between them.
+--
+-- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
+-- A friendly or neutral stalker only helps when at least one enemy is hostile to him too, or when there is no
+-- enemy at all (death by bleeding, hunger ...). Companions always help.
+-- Not used as rescuers: wounded stalkers, traders, zombified, story NPCs (except companions).
+-- MCM "Only if seen or heard" (opts.since): a friendly or neutral stalker counts only when he noticed the player:
+-- within FOUND_R, or the engine's memory of the player (npc:memory_time = the latest time he saw him, heard him or
+-- was hit by him, memory_manager.cpp) is not older than opts.since. A glimpse between two scans is still in that
+-- memory, so a 1 s scan misses nobody. Rescuers are then looked for up to opts.rescue_radius.
+-- Disguise (G.A.M.M.A. disguise system): relations follow the community the player wears, and that system exposes
+-- the player by itself (gameplay_disguise.expose_actor); drop_hostile() moves rescuers who turned hostile since.
+--
+-- Phantoms (is_phantom, 0.6.56) are no enemies: not in any list, they never fight, finish the player off or kill him.
+--
+-- Fight (step 2 of the build plan):
+-- * Fighters: the rescuers, and every enemy that is alive, online, not a story NPC, not invulnerable. A rescuer and an
+--   enemy fight each other when one of them is hostile to the other, or when the rescuer is a companion.
+-- * Real fight: the game's own AI fights. While it runs the rescuers deal more damage and take less (MCM "Rescuers
+--   boost", default +100 %: twice the damage, half the damage taken = twice the health). G.A.M.M.A.'s ballistics (grok_bo) applies bullet damage to stalkers itself through health and leaves
+--   the hit almost powerless, so the boost works on both: the hit power, and the health a hit took (measured by
+--   npc_hit_pre, which the core script registers at game start so it runs before grok_bo, and npc_hit_post, which
+--   is registered when the fight starts so it runs after it). Deaths are recorded from the death callbacks.
+-- * Calculated fight (resolve): rounds in which every fighter hits a random opponent, power = stalker rank or mutant
+--   class (as the game's offline combat, sim_offline_combat.script), scaled by health; rescuers get the boost on health
+--   and damage.
+--   Only pairs in contact fight (0.6.32, CONTACT_* below): an enemy far away that never met the rescuer is left out.
+--   Rescuers hostile to each other (0.6.45, Expand): they fight for real and the calculation settles them too (all stay
+--   rescuers, never enemies of the player); whoever is left rescues the player.
+--   Losers are really killed (kill(killer)), so corpses, loot and relations stay normal; survivors keep the damage.
+
+local random, max, min = math.random, math.max, math.min
+
+local SKIP_COMMUNITY = { trader = true, zombied = true }
+local FOUND_R = 15          -- m: a stalker this close always finds the player (Expand; default of MCM found_radius)
+
+-- game_object relation values (engine ALife::ERelationType)
+local REL_FRIEND  = game_object.friend
+local REL_NEUTRAL = game_object.neutral
+local REL_ENEMY   = game_object.enemy
+
+-- calculated fight
+-- rescuers' secret boost: x health and x damage, from MCM "Rescuers boost" (start(sides, boost)); 2 = +100 %
+local HIT_BASE    = 0.4     -- damage per round = power * (HIT_BASE + random * HIT_FACTOR) * HIT_SCALE (as offline combat)
+local HIT_FACTOR  = 0.2
+local HIT_SCALE   = 0.5
+local MAX_ROUNDS  = 200
+local MIN_POWER   = 1500    -- stalker power floor (novice ranks start near 0)
+local MIN_HEALTH  = 0.1     -- survivors of a calculated fight keep at least this much health
+-- 0.6.49 (Expand): rescuers keep this much (or what they had, if less): stalkers lie wounded below 30 % (Modular Tweaks;
+-- vanilla 20 %), and a wounded only survivor could not come (automatic test 2026-11-24: 15 %, 2 of 3)
+local MIN_HEALTH_R = 0.35
+local M_RANK_MAX  = 27000   -- mutant power = class * M_RANK_MAX (sim_offline_combat.script)
+local M_CLASS_DEF = 0.3
+-- 0.6.32: a rescuer and an enemy fight in the calculation only when they are this close, or exchanged hits in this
+-- fight (any distance), or one of them noticed the other since it began (within CONTACT_SEEN)
+local CONTACT_NEAR = 30     -- m
+local CONTACT_SEEN = 60     -- m
+local m_class = nil         -- built on first use (clsid values)
+
+------------------------------------------------------------------------------------------------------------------
+-- selection
+------------------------------------------------------------------------------------------------------------------
+local function is_companion(obj)
+	return obj:has_info("npcx_is_companion")
+end
+
+local function can_rescue(obj)
+	if obj:wounded() or obj:critically_wounded() then
+		return false
+	end
+	local comm = obj:character_community()
+	if SKIP_COMMUNITY[comm] then
+		return false
+	end
+	return true
+end
+
+-- "Realistic phantoms" of low psy health (base GAMMA "56- Phantoms at low psy health - xcvb", also spawned by Psy Stress
+-- Remake): real mutants of ordinary sections that vanish when touched or hit and do no damage. Only their squad tells
+-- them apart: its section ends in "_phantom_x" (squad_descr_xcvb_phantoms.ltx), so neither mod is needed here. The
+-- classic ghosts (phantom_manager, clsid.phantom) are no mutants for IsMonster and never get here.
+-- obj: a mutant (IsMonster). The answer per squad section is kept, never per id (ids are reused).
+local phantom_sec = {}
+function is_phantom(obj)
+	local sim = alife()
+	local se = sim and obj and sim:object(obj:id())
+	local gid = se and se.group_id
+	local sq = gid and gid ~= 65535 and sim:object(gid)
+	local sec = sq and sq:section_name()
+	if not sec then
+		return false
+	end
+	local v = phantom_sec[sec]
+	if v == nil then
+		v = sec:sub(-10) == "_phantom_x"
+		phantom_sec[sec] = v
+	end
+	return v
+end
+
+local function hostile_to_any(obj, enemies, objs)
+	for i = 1, #enemies do
+		local e = objs[enemies[i]]
+		if e and obj:relation(e) == REL_ENEMY then
+			return true
+		end
+	end
+	return false
+end
+
+-- Scans once around pos. Returns nil when nobody can rescue, otherwise
+-- { rescuers = {id, ...}, enemies = {id, ...}, savior = id, companions = n, comp = {[id] = true} }
+-- killer_id: who downed the player (may be nil); counted as an enemy when alive, online and hostile.
+-- rolled (optional table, id -> bool): neutral chance results kept between scans, so waiting for rescuers doesn't
+-- roll the same neutral again every scan. allow_empty: return the sides (enemies only) even without a rescuer.
+-- opts (optional): since = time_global() value: only stalkers who noticed the player since then (see the header);
+-- rescue_radius = how far rescuers are looked for (default: radius; enemies always within radius).
+function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty, opts)
+	local actor = db.actor
+	if not (actor and pos) then
+		return nil
+	end
+	local since = opts and opts.since
+	local r_res = max(radius, opts and opts.rescue_radius or radius)
+	local found = opts and tonumber(opts.found_r) or FOUND_R  -- MCM "Notice radius" (0.6.5)
+	local r2_en, r2_res, r2_found = radius * radius, r_res * r_res, found * found
+
+	local objs = {}        -- id -> game_object, only for this call
+	local companions, friends, neutrals, enemies = {}, {}, {}, {}
+	local phantoms = 0     -- ignored, for the debug log
+
+	level.iterate_nearest(pos, r_res, function(obj)
+		-- class check first: alive() logs an error on items and other non-living objects
+		local id = obj and obj:id()
+		if not id or id == AC_ID then
+			return false
+		end
+		local stalker = IsStalker(obj)
+		if not (stalker or IsMonster(obj)) or not obj:alive() then
+			return false
+		end
+		local d2 = obj:position():distance_to_sqr(pos)
+		if stalker then
+			if is_companion(obj) then
+				objs[id] = obj
+				if can_rescue(obj) then companions[#companions + 1] = id end
+			else
+				local rel = obj:relation(actor)
+				if rel == REL_ENEMY then
+					if d2 <= r2_en then
+						objs[id] = obj
+						enemies[#enemies + 1] = id
+					end
+				elseif d2 <= r2_res and can_rescue(obj) and get_object_story_id(id) == nil
+				and (since and (d2 <= r2_found or (obj:memory_time(actor) or 0) >= since) or (not since and d2 <= r2_en)) then
+					objs[id] = obj
+					if rel == REL_FRIEND then
+						friends[#friends + 1] = id
+					elseif rel == REL_NEUTRAL then
+						neutrals[#neutrals + 1] = id
+					end
+				end
+			end
+		elseif d2 <= r2_en and obj:relation(actor) == REL_ENEMY then  -- mutant
+			if is_phantom(obj) then
+				phantoms = phantoms + 1
+			else
+				objs[id] = obj
+				enemies[#enemies + 1] = id
+			end
+		end
+		return false
+	end)
+
+	-- the killer may stand outside the radius (sniper)
+	if killer_id and killer_id ~= AC_ID and not objs[killer_id] then
+		local k = level.object_by_id(killer_id)
+		if k and (IsStalker(k) or (IsMonster(k) and not is_phantom(k))) and k:alive()
+		and k:relation(actor) == REL_ENEMY then
+			objs[killer_id] = k
+			enemies[#enemies + 1] = killer_id
+		end
+	end
+
+	local rescuers, comp = {}, {}
+	for i = 1, #companions do
+		rescuers[#rescuers + 1] = companions[i]
+		comp[companions[i]] = true
+	end
+	local no_enemy = (#enemies == 0)
+	for i = 1, #friends do
+		local id = friends[i]
+		if no_enemy or hostile_to_any(objs[id], enemies, objs) then
+			rescuers[#rescuers + 1] = id
+		end
+	end
+	for i = 1, #neutrals do
+		local id = neutrals[i]
+		local helps = rolled and rolled[id]
+		if helps == nil then
+			helps = random(100) <= neutral_chance
+			if rolled then
+				rolled[id] = helps
+			end
+		end
+		if helps and (no_enemy or hostile_to_any(objs[id], enemies, objs)) then
+			rescuers[#rescuers + 1] = id
+		end
+	end
+
+	if #rescuers == 0 and not allow_empty then
+		return nil
+	end
+
+	-- savior: the nearest companion, else the highest rank rescuer
+	local savior, best = nil, -1
+	if #companions > 0 then
+		local best_d
+		for i = 1, #companions do
+			local o = objs[companions[i]]
+			local d = o and o:position():distance_to_sqr(pos)
+			if d and (not best_d or d < best_d) then
+				best_d, savior = d, companions[i]
+			end
+		end
+	else
+		for i = 1, #rescuers do
+			local o = objs[rescuers[i]]
+			local r = o and o:rank() or 0
+			if r > best then
+				best, savior = r, rescuers[i]
+			end
+		end
+	end
+
+	return { rescuers = rescuers, enemies = enemies, savior = savior or rescuers[1], companions = #companions,
+		comp = comp, phantoms = phantoms }
+end
+
+-- Stalkers and mutants hostile to the player around pos (used to keep enemies blind to the player).
+function enemies_near(pos, radius, out)
+	local actor = db.actor
+	if not (actor and pos) then
+		return out
+	end
+	level.iterate_nearest(pos, radius, function(obj)
+		local id = obj and obj:id()
+		local stalker = id and id ~= AC_ID and IsStalker(obj)
+		if id and id ~= AC_ID and (stalker or IsMonster(obj)) and obj:alive()
+		and obj:relation(actor) == REL_ENEMY and (stalker or not is_phantom(obj)) then
+			out[id] = true
+		end
+		return false
+	end)
+	return out
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- fight state (one at a time)
+------------------------------------------------------------------------------------------------------------------
+-- F = { side = {[id] = "r" | "e"}, comp = {[id] = true}, mutual = {[key] = bool}, pre = {[id] = health},
+--       kills = {[id] = {name, stalker, killer}}, nkills, lost = {[id] = true}, nlost, real = bool }
+local F = nil
+local W = nil       -- debug log: { npc = {[id] = state}, hit = {[id] = last hit} } (0.6.33)
+local WATCH_R = 150  -- m: dead companions around the player are listed this far
+
+local function alive_obj(id)
+	local o = level.object_by_id(id)
+	if o and (IsStalker(o) or IsMonster(o)) and o:alive() then
+		return o
+	end
+	return nil
+end
+
+local function can_fight_in(obj)
+	if obj.invulnerable and obj:invulnerable() then
+		return false
+	end
+	return get_object_story_id(obj:id()) == nil
+end
+
+-- a rescuer and an enemy fight each other (cached; relations rarely change during a knockdown)
+local function mutual(r, e, ro, eo)
+	local key = r * 65536 + e
+	local v = F.mutual[key]
+	if v == nil then
+		v = (F.comp[r] or ro:relation(eo) == REL_ENEMY or eo:relation(ro) == REL_ENEMY) and true or false
+		F.mutual[key] = v
+	end
+	return v
+end
+
+local power_of  -- forward
+
+local function record_kill(victim, killer_id)
+	local id = victim:id()
+	local side = F.side[id]
+	if side == "e" and not F.kills[id] then
+		local stalker = IsStalker(victim) and true or false
+		F.kills[id] = { name = stalker and victim:character_name() or victim:section(), stalker = stalker, killer = killer_id,
+			power = power_of(victim) }
+		F.nkills = F.nkills + 1
+	elseif side == "r" and not F.lost[id] then
+		F.lost[id] = true
+		F.nlost = F.nlost + 1
+	end
+end
+
+-- A rescuer and an enemy that really met: nobody dies in the calculation from an enemy he never saw (0.6.32)
+local function in_contact(r, e, ro, eo)
+	if not mutual(r, e, ro, eo) then
+		return false
+	end
+	if F.met[r * 65536 + e] then
+		return true
+	end
+	local d2 = ro:position():distance_to_sqr(eo:position())
+	if d2 <= CONTACT_NEAR * CONTACT_NEAR then
+		return true
+	end
+	if d2 > CONTACT_SEEN * CONTACT_SEEN then
+		return false
+	end
+	return max(ro:memory_time(eo) or 0, eo:memory_time(ro) or 0) >= F.t0
+end
+
+-- Two rescuers hostile to each other (0.6.45). Only a true answer is cached: a fight can make them hostile.
+local function rivals(a, b, ao, bo)
+	local key = min(a, b) * 65536 + max(a, b)
+	if F.rival[key] then
+		return true
+	end
+	if ao:relation(bo) == REL_ENEMY or bo:relation(ao) == REL_ENEMY then
+		F.rival[key] = true
+		return true
+	end
+	return false
+end
+
+-- Two rescuers who really fight each other. Stricter than in_contact (being near is not enough: nobody friendly dies
+-- in the calculation without a fight): they exchanged hits, one has the other as his enemy, or one noticed the other
+-- since the fight began. A wounded one has lost already: no fight left.
+local function rival_contact(a, b, ao, bo)
+	if not rivals(a, b, ao, bo) or IsWounded(ao) or IsWounded(bo) then
+		return false
+	end
+	if F.met[min(a, b) * 65536 + max(a, b)] then
+		return true
+	end
+	local ea, eb = ao:best_enemy(), bo:best_enemy()
+	if (ea and ea:id() == b) or (eb and eb:id() == a) then
+		return true
+	end
+	if ao:position():distance_to_sqr(bo:position()) > CONTACT_SEEN * CONTACT_SEEN then
+		return false
+	end
+	return max(ao:memory_time(bo) or 0, bo:memory_time(ao) or 0) >= F.t0
+end
+
+-- 0.6.46 (automatic test: the winner kept the wounded loser as his enemy for 24 s and never came): a rescuer ignores
+-- a hostile rescuer who is wounded. Asked by the core's on_enemy_eval (cheap answer first: both must be rescuers).
+function ignore_wounded(id, eid)
+	if not F or F.side[id] ~= "r" or F.side[eid] ~= "r" or id == eid then
+		return false
+	end
+	local o, eo = alive_obj(id), alive_obj(eid)
+	return o and eo and IsWounded(eo) and rivals(id, eid, o, eo) or false
+end
+
+-- ... and forgets the one he already has as his enemy (an enemy in sight stays selected, CEnemyManager::need_update).
+-- Every tick (500 ms) while the player is down; returns how many rescuers had one.
+function drop_wounded()
+	local n = 0
+	if F then
+		for id, side in pairs(F.side) do
+			local o = side == "r" and alive_obj(id)
+			local e = o and o:best_enemy()
+			if e and ignore_wounded(id, e:id()) and o.memory_remove_links then
+				o:memory_remove_links(e)
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+
+-- number of rescuer pairs fighting each other; txt (optional table) gets a text per hostile pair
+local function rival_pairs(txt)
+	local ids, objs, n = {}, {}, 0
+	for id, side in pairs(F.side) do
+		local o = side == "r" and alive_obj(id)
+		if o then
+			ids[#ids + 1], objs[#objs + 1] = id, o
+		end
+	end
+	for i = 1, #ids - 1 do
+		for j = i + 1, #ids do
+			local a, b, ao, bo = ids[i], ids[j], objs[i], objs[j]
+			if rivals(a, b, ao, bo) then
+				local c = rival_contact(a, b, ao, bo)
+				if c then n = n + 1 end
+				if txt then
+					txt[#txt + 1] = string.format("rescuers %d-%d %.0f m%s", a, b, ao:position():distance_to(bo:position()),
+						c and " fight each other" or "")
+				end
+			end
+		end
+	end
+	return n
+end
+
+-- rescuer id is in contact with an enemy or fights another rescuer (0.6.34: a savior who isn't may run to the player
+-- while others fight)
+function rescuer_in_contact(id)
+	local ro = F and F.side[id] == "r" and alive_obj(id)
+	if not ro then
+		return false
+	end
+	for e, es in pairs(F.side) do
+		local eo = es == "e" and alive_obj(e)
+		if eo and in_contact(id, e, ro, eo) then
+			return true
+		end
+		eo = es == "r" and e ~= id and alive_obj(e)
+		if eo and rival_contact(id, e, ro, eo) then
+			return true
+		end
+	end
+	return false
+end
+
+-- number of rescuer / enemy pairs in contact, a text with every hostile pair's distance (for the debug log), and the
+-- number of rescuer pairs fighting each other
+function contacts()
+	if not F then
+		return 0, "", 0
+	end
+	local n, txt = 0, {}
+	for r, rs in pairs(F.side) do
+		local ro = rs == "r" and alive_obj(r)
+		if ro then
+			for e, es in pairs(F.side) do
+				local eo = es == "e" and alive_obj(e)
+				if eo and mutual(r, e, ro, eo) then
+					local c = in_contact(r, e, ro, eo)
+					if c then n = n + 1 end
+					txt[#txt + 1] = string.format("%d-%d %.0f m%s", r, e, ro:position():distance_to(eo:position()),
+						c and " contact" or "")
+				end
+			end
+		end
+	end
+	local nr = rival_pairs(txt)
+	return n, table.concat(txt, ", "), nr
+end
+
+-- an enemy that came close during the knockdown joins the fight; returns true when it fights
+function add_enemy(id)
+	if not F or F.side[id] then
+		return false
+	end
+	local o = alive_obj(id)
+	if not (o and can_fight_in(o)) or (IsMonster(o) and is_phantom(o)) then
+		return false
+	end
+	F.side[id] = "e"
+	return true
+end
+
+-- Sets up the fight. sides: result of pick_sides; boost: rescuers' health and damage multiplier (1 = none).
+-- Returns the number of enemies that fight.
+function start(sides, boost)
+	F = { side = {}, comp = sides.comp or {}, mutual = {}, pre = {}, kills = {}, nkills = 0, lost = {}, nlost = 0,
+		met = {}, rival = {}, t0 = time_global(), calc = {}, real = false, boost = max(1, tonumber(boost) or 1) }
+	for i = 1, #sides.rescuers do
+		F.side[sides.rescuers[i]] = "r"
+	end
+	local n = 0
+	for i = 1, #sides.enemies do
+		if add_enemy(sides.enemies[i]) then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- real fight: boost and death records
+------------------------------------------------------------------------------------------------------------------
+-- registered by the core script at game start (before G.A.M.M.A.'s grok_bo): health before the hit
+function npc_hit_pre(npc, shit, bone_id, flags)
+	if not (F or W) then
+		return
+	end
+	local id = npc:id()
+	if W and W.npc[id] then  -- the last hit on a rescuer or companion, for his death line in the debug log
+		local who = shit.draftsman
+		W.hit[id] = { t = time_global(), who = who and who:id(), sec = who and who:section(), type = shit.type,
+			power = shit.power }
+	end
+	if F and F.real and F.side[id] then
+		F.pre[id] = npc.health
+	end
+end
+
+-- registered while the real fight runs (after everything else): x2 damage to enemies, half damage to rescuers
+local function npc_hit_post(npc, shit, bone_id, flags)
+	if not (F and F.real) then
+		return
+	end
+	local id = npc:id()
+	local side = F.side[id]
+	local pre = F.pre[id]
+	F.pre[id] = nil
+	if not side then
+		return
+	end
+	local who = shit.draftsman
+	local wside = who and F.side[who:id()]
+	if wside and wside ~= side then
+		local wid = who:id()
+		F.met[side == "r" and (id * 65536 + wid) or (wid * 65536 + id)] = true
+		F.last_hit = time_global()  -- MCM "Settle a fight with no hits"
+	elseif wside == "r" and who:id() ~= id and rivals(id, who:id(), npc, who) then  -- rescuer hits a hostile rescuer
+		local wid = who:id()
+		F.met[min(id, wid) * 65536 + max(id, wid)] = true
+		F.last_hit = time_global()
+	end
+	local k
+	if F.boost == 1 then
+		return
+	elseif side == "e" and wside == "r" then
+		k = F.boost
+	elseif side == "r" and wside ~= "r" then
+		k = 1 / F.boost
+	else
+		return
+	end
+	shit.power = shit.power * k
+	if pre then
+		local now = npc.health
+		local lost = pre - now
+		if lost > 0 and now > 0 then
+			npc:set_health_ex(max(0, min(1, now - lost * (k - 1))))
+		end
+	end
+end
+
+local function on_death(victim, who)
+	if F and victim then
+		record_kill(victim, who and who:id() or nil)
+	end
+end
+
+function begin_real()
+	if not F or F.real then
+		return
+	end
+	F.real = true
+	RegisterScriptCallback("npc_on_before_hit", npc_hit_post)
+	RegisterScriptCallback("monster_on_before_hit", npc_hit_post)
+	RegisterScriptCallback("npc_on_death_callback", on_death)
+	RegisterScriptCallback("monster_on_death_callback", on_death)
+end
+
+local function end_real()
+	UnregisterScriptCallback("npc_on_before_hit", npc_hit_post)
+	UnregisterScriptCallback("monster_on_before_hit", npc_hit_post)
+	UnregisterScriptCallback("npc_on_death_callback", on_death)
+	UnregisterScriptCallback("monster_on_death_callback", on_death)
+	if F then
+		F.real = false
+		F.pre = {}
+	end
+end
+
+-- Returns the number of rescuers alive (and online), the number of enemies still fighting one of them, and the number
+-- of rescuer pairs fighting each other (counted only when no enemy is left).
+-- Called every 500 ms while the real fight runs.
+function status()
+	if not F then
+		return 0, 0, 0
+	end
+	local rs, es = {}, {}
+	for id, side in pairs(F.side) do
+		local o = alive_obj(id)
+		if o then
+			if side == "r" then rs[#rs + 1] = { id, o } else es[#es + 1] = { id, o } end
+		end
+	end
+	local fighting = 0
+	for i = 1, #es do
+		local e = es[i]
+		for j = 1, #rs do
+			local r = rs[j]
+			if mutual(r[1], e[1], r[2], e[2]) then
+				fighting = fighting + 1
+				break
+			end
+		end
+	end
+	return #rs, fighting, fighting == 0 and rival_pairs() or 0
+end
+
+-- time_global() of the last hit between a rescuer and an enemy (or a hostile rescuer) in the real fight (nil = none yet)
+function last_hit()
+	return F and F.last_hit or nil
+end
+
+-- Disguise: rescuers (not companions) whose relation to the player is hostile now become enemies. Returns the list
+-- of their ids (empty when nothing changed). Called on every scan while the player is down.
+function drop_hostile()
+	local out = {}
+	local actor = db.actor
+	if not (F and actor) then
+		return out
+	end
+	for id, side in pairs(F.side) do
+		if side == "r" and not F.comp[id] then
+			local o = alive_obj(id)
+			if o and o:relation(actor) == REL_ENEMY then
+				out[#out + 1] = id
+			end
+		end
+	end
+	for i = 1, #out do
+		F.side[out[i]] = "e"
+	end
+	if #out > 0 then
+		F.mutual = {}  -- sides changed: recompute who fights whom
+	end
+	return out
+end
+
+-- number of rescuers still alive (and online), and how many of them are not wounded (0.6.58)
+function rescuers_alive()
+	if not F then
+		return 0, 0
+	end
+	local n, up = 0, 0
+	for id, side in pairs(F.side) do
+		local o = side == "r" and alive_obj(id)
+		if o then
+			n = n + 1
+			if not IsWounded(o) then
+				up = up + 1
+			end
+		end
+	end
+	return n, up
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- calculated fight
+------------------------------------------------------------------------------------------------------------------
+local function mutant_class(obj)
+	if not m_class then
+		m_class = {
+			[clsid.rat_s] = 0.01, [clsid.tushkano_s] = 0.05,
+			[clsid.zombie_s] = 0.1, [clsid.cat_s] = 0.2, [clsid.dog_s] = 0.1, [clsid.flesh_s] = 0.1, [clsid.boar_s] = 0.25,
+			[clsid.fracture_s] = 0.4, [clsid.snork_s] = 0.4, [clsid.pseudodog_s] = 0.35,
+			[clsid.bloodsucker_s] = 0.5, [clsid.poltergeist_s] = 0.6,
+			[clsid.psy_dog_phantom_s] = 0.5, [clsid.psy_dog_s] = 0.5, [clsid.burer_s] = 0.65, [clsid.controller_s] = 0.7,
+			[clsid.chimera_s] = 1.3, [clsid.gigant_s] = 1.5,
+		}
+	end
+	return m_class[obj:clsid()] or M_CLASS_DEF
+end
+
+power_of = function(obj)
+	if IsStalker(obj) then
+		return max(MIN_POWER, obj:rank() or 0)
+	end
+	return max(MIN_POWER * 0.2, mutant_class(obj) * M_RANK_MAX)
+end
+
+-- a random alive opponent of fighter a, or nil
+local function pick_target(a)
+	local cand, nc = nil, 0
+	for i = 1, #a.opp do
+		local b = a.opp[i]
+		if b.hp > 0 then
+			nc = nc + 1
+			if random(nc) == 1 then cand = b end  -- reservoir pick
+		end
+	end
+	return cand
+end
+
+local function add_opp(a, b)
+	a.opp[#a.opp + 1] = b
+	b.opp[#b.opp + 1] = a
+end
+
+local function any_fighting(list)
+	for i = 1, #list do
+		if list[i].hp > 0 and pick_target(list[i]) then
+			return true
+		end
+	end
+	return false
+end
+
+local function damage_of(a)
+	return a.power * (HIT_BASE + random() * HIT_FACTOR) * HIT_SCALE
+end
+
+-- the same numbers for the fights on the way (revival_system_road.script, 0.9.0): se = server object
+function power_se(se)
+	if IsStalker(nil, se:clsid()) then
+		return max(MIN_POWER, se:rank() or 0)
+	end
+	return max(MIN_POWER * 0.2, mutant_class(se) * M_RANK_MAX)
+end
+
+function hit_of(power)
+	return power * (HIT_BASE + random() * HIT_FACTOR) * HIT_SCALE
+end
+
+local function apply_result(list)
+	for i = 1, #list do
+		local f = list[i]
+		local o = f.obj
+		if o:alive() then
+			if f.hp <= 0 then
+				local k = f.killer and alive_obj(f.killer)
+				record_kill(o, f.killer)
+				F.calc[f.id] = true
+				o:kill(k or o)
+			elseif f.hp < f.hp0 then
+				local h = o.health
+				local low = f.r and max(MIN_HEALTH, min(h, MIN_HEALTH_R)) or MIN_HEALTH
+				o:set_health_ex(max(low, h * f.hp / f.hp0))
+			end
+		end
+	end
+end
+
+-- Settles whatever is still alive by calculation and applies the result (kills, health). Rescuers hostile to each other
+-- are settled too (0.6.45, Expand): they hit one after another, so two rivals never kill each other at once.
+-- Returns true when the rescuers won (at least one alive, no enemy left that fights them).
+function resolve()
+	if not F then
+		return false
+	end
+	local R, E = {}, {}
+	for id, side in pairs(F.side) do
+		local o = alive_obj(id)
+		if o then
+			local p = power_of(o)
+			local is_r = side == "r"
+			local boost = is_r and F.boost or 1
+			local hp = p * max(0.1, o.health) * boost
+			local f = { id = id, obj = o, power = p * boost, hp = hp, hp0 = hp, r = is_r, opp = {}, dmg = 0 }
+			if is_r then R[#R + 1] = f else E[#E + 1] = f end
+		end
+	end
+	-- who fights whom, read once: nobody moves during the calculation
+	for i = 1, #R do
+		local r = R[i]
+		for j = 1, #E do
+			if in_contact(r.id, E[j].id, r.obj, E[j].obj) then
+				add_opp(r, E[j])
+			end
+		end
+		for j = i + 1, #R do
+			if rival_contact(r.id, R[j].id, r.obj, R[j].obj) then
+				add_opp(r, R[j])
+			end
+		end
+	end
+	local nr = #R
+	for _ = 1, MAX_ROUNDS do
+		if nr <= 0 or not (any_fighting(E) or any_fighting(R)) then
+			break
+		end
+		-- rescuers and enemies hit at the same time; a rescuer who picked a rival hits him afterwards
+		for i = 1, #R do
+			local a = R[i]
+			local t = a.hp > 0 and pick_target(a) or nil
+			a.rival = t and t.r and t or nil
+			if t and not t.r then
+				t.dmg = t.dmg + damage_of(a)
+				t.killer = a.id
+			end
+		end
+		for i = 1, #E do
+			local a = E[i]
+			local t = a.hp > 0 and pick_target(a)
+			if t then
+				t.dmg = t.dmg + damage_of(a)
+				t.killer = a.id
+			end
+		end
+		for i = 1, #E do
+			local f = E[i]
+			f.hp, f.dmg = f.hp - f.dmg, 0
+		end
+		for i = 1, #R do
+			local f = R[i]
+			if f.hp > 0 and f.dmg > 0 then
+				f.hp = f.hp - f.dmg
+				if f.hp <= 0 then nr = nr - 1 end
+			end
+			f.dmg = 0
+		end
+		-- rivals, in a random order each round
+		for i = #R, 2, -1 do
+			local x = random(i)
+			R[i], R[x] = R[x], R[i]
+		end
+		for i = 1, #R do
+			local a = R[i]
+			local t = a.rival
+			if t and a.hp > 0 and t.hp > 0 then
+				t.hp = t.hp - damage_of(a)
+				t.killer = a.id
+				if t.hp <= 0 then nr = nr - 1 end
+			end
+		end
+	end
+
+	-- the dead are really killed by whoever hit them last, the survivors keep their wounds
+	apply_result(E)
+	apply_result(R)
+
+	return nr > 0 and not any_fighting(E)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- results
+------------------------------------------------------------------------------------------------------------------
+-- Ends the real fight boost (if any) and returns enemies killed, rescuers lost, kills table.
+function finish()
+	end_real()
+	if not F then
+		return 0, 0, {}
+	end
+	return F.nkills, F.nlost, F.kills
+end
+
+-- not wounded and not fighting another rescuer (0.6.45)
+local function free_obj(id)
+	local o = alive_obj(id)
+	if not o or IsWounded(o) then
+		return nil
+	end
+	for r, rs in pairs(F.side) do
+		local ro = rs == "r" and r ~= id and not F.lost[r] and alive_obj(r)
+		if ro and rival_contact(id, r, o, ro) then
+			return nil
+		end
+	end
+	return o
+end
+
+-- The rescuer who talks to you later: the nearest alive companion, else the highest rank alive rescuer; first among
+-- those who are not wounded and not fighting another rescuer (0.6.45), else among all.
+-- Takeover (0.6.45): skip = this one is out; free_only = only someone free and without an enemy ("up" = 0.6.46, only
+-- someone not wounded).
+function pick_savior(pos, skip, free_only)
+	if not (F and pos) then
+		return nil
+	end
+	local best, best_free, best_comp, best_v
+	for id, side in pairs(F.side) do
+		-- 0.6.47: not one the calculation has just killed: alive() is still true until the kill is processed
+		local o = side == "r" and id ~= skip and not F.lost[id] and alive_obj(id)
+		if o then
+			local free = free_obj(id) ~= nil
+			local ok = true
+			if free_only == "up" then
+				ok = not IsWounded(o)
+			elseif free_only then
+				ok = free and not o:best_enemy()
+			end
+			if ok then
+				local comp = F.comp[id] and true or false
+				local v = comp and -o:position():distance_to_sqr(pos) or (o:rank() or 0)  -- higher is better
+				local better
+				if not best then
+					better = true
+				elseif free ~= best_free then
+					better = free
+				elseif comp ~= best_comp then
+					better = comp
+				else
+					better = v > best_v
+				end
+				if better then
+					best, best_free, best_comp, best_v = id, free, comp, v
+				end
+			end
+		end
+	end
+	return best
+end
+
+-- some rescuer is free to come (0.6.45)
+function free_rescuer()
+	if F then
+		for id, side in pairs(F.side) do
+			if side == "r" and free_obj(id) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- rescuer id has another rescuer, hostile to him, as his enemy now (0.6.45); returns that rescuer's id
+function rival_of(id)
+	local o = F and F.side[id] == "r" and alive_obj(id)
+	local e = o and o:best_enemy()
+	local eid = e and e:id()
+	if eid and eid ~= id and F.side[eid] == "r" then
+		local eo = alive_obj(eid)
+		if eo and rival_contact(id, eid, o, eo) then
+			return eid
+		end
+	end
+	return nil
+end
+
+-- rescuer id has a real enemy now (0.6.46: met on his run after the fight was over): someone on the enemy side, or
+-- hostile to the player too (he joins that side). Returns that enemy's id. Second value: an enemy of the rescuer only,
+-- who must never be part of the fight (the calculation would kill him).
+function enemy_of(id)
+	local o = F and F.side[id] == "r" and alive_obj(id)
+	local e = o and o:best_enemy()
+	local eid = e and e:id()
+	if not eid or eid == AC_ID or F.side[eid] == "r" then
+		return nil
+	end
+	local eo, actor = alive_obj(eid), db.actor
+	if not (eo and actor) or (IsMonster(eo) and is_phantom(eo)) then
+		return nil
+	end
+	if F.side[eid] ~= "e" and not (eo:relation(actor) == REL_ENEMY and add_enemy(eid)) then
+		return nil, eid
+	end
+	F.mutual[id * 65536 + eid] = nil  -- asked again: they may have become hostile since
+	if mutual(id, eid, o, eo) then
+		return eid
+	end
+	return nil, eid
+end
+
+-- Debug log (0.6.32, 0.6.33): who of the rescuers and of the player's companions (also wounded, far away or not
+-- chosen as rescuers) dies while the player is down. MCM "Debug" only: the core calls watch_start at the fall and
+-- watch on its 500 ms tick. Polled, because npc_on_death_callback is only sent when the killer is a stalker or mutant
+-- (xr_motivator death_callback), so it misses the unexplained deaths.
+local function watch_text(id, o)
+	local be = o:best_enemy()
+	return string.format("%d %s, health %.2f, wounded %s, state %s, enemy %s", id, tostring(o:character_name()), o.health,
+		tostring(IsWounded(o) and true or false), tostring(state_mgr and state_mgr.get_state(o) or nil),
+		tostring(be and be:id() or nil))
+end
+
+local function server_state(id)
+	local se = alife_object(id)
+	if not se then
+		return "released"
+	end
+	return (se.alive and se:alive()) and "alive" or "dead"
+end
+
+-- at the fall: returns one line per companion, the dead ones lying near included
+function watch_start(pos)
+	W = { npc = {}, hit = {} }
+	local out, seen = {}, {}
+	local function add(id, o)
+		if seen[id] then
+			return
+		end
+		seen[id] = true
+		if not o then
+			out[#out + 1] = string.format("companion at the fall: %d offline, %s", id, server_state(id))
+		elseif not o:alive() then
+			out[#out + 1] = string.format("companion at the fall: %d %s already DEAD, %.0f m from you", id,
+				tostring(o:character_name()), o:position():distance_to(pos))
+			return
+		else
+			out[#out + 1] = string.format("companion at the fall: %s, %.0f m from you", watch_text(id, o),
+				o:position():distance_to(pos))
+		end
+		W.npc[id] = { kind = "companion" }
+	end
+	local list = axr_companions and axr_companions.list_actor_squad_by_id and axr_companions.list_actor_squad_by_id() or {}
+	for i = 1, #list do
+		local o = level.object_by_id(list[i])
+		if not o or IsStalker(o) then
+			add(list[i], o)
+		end
+	end
+	level.iterate_nearest(pos, WATCH_R, function(o)
+		if o and o:id() ~= AC_ID and IsStalker(o) and is_companion(o) then
+			add(o:id(), o)
+		end
+		return false
+	end)
+	if #out == 0 then
+		out[1] = "companion at the fall: none"
+	end
+	return out
+end
+
+-- returns a line for everyone watched who died or went offline since the last call, else nil
+function watch(pos)
+	if not (W and pos) then
+		return nil
+	end
+	if F then
+		for id, side in pairs(F.side) do
+			if side == "r" and not W.npc[id] then
+				W.npc[id] = { kind = "rescuer" }
+			end
+		end
+	end
+	local out
+	local now = time_global()
+	for id, w in pairs(W.npc) do
+		if not w.over then
+			local o = level.object_by_id(id)
+			local st = nil  -- what to report
+			if o and IsStalker(o) and o:alive() then
+				w.gone = nil
+				w.text = watch_text(id, o)
+				w.d = o:position():distance_to(pos)
+			elseif o then
+				st, w.over = "DIED", true
+			else
+				-- offline: said once while alive, watched on (he may come back or die there)
+				local s = server_state(id)
+				if s ~= "alive" then
+					st, w.over = "is offline, " .. s, true
+				elseif not w.gone then
+					st, w.gone = "is offline, alive", true
+				end
+			end
+			if st then
+				local near = {}
+				if o and F then
+					local p = o:position()
+					for eid, es in pairs(F.side) do
+						local eo = es == "e" and alive_obj(eid)
+						if eo then
+							near[#near + 1] = string.format("%d %s %.0f m", eid, eo:section(), eo:position():distance_to(p))
+						end
+					end
+				end
+				local h = W.hit[id]
+				local ht = h and string.format("%.1f s ago by %s %s, type %s, power %.4f", (now - h.t) / 1000,
+					tostring(h.who), tostring(h.sec), tostring(h.type), h.power or 0) or "none"
+				out = out or {}
+				out[#out + 1] = string.format("%s%s %s%s; before that: %s, %.0f m from you; last hit: %s; fight enemies: %s",
+					w.kind, (F and F.side[id] == "r" and w.kind ~= "rescuer") and " (rescuer)" or "", st,
+					(F and F.calc[id]) and " (killed by the calculated fight)" or "", w.text or tostring(id), w.d or -1, ht,
+					#near > 0 and table.concat(near, ", ") or "none")
+			end
+		end
+	end
+	return out
+end
+
+-- Forgets everything (sequence over, load, level change).
+function stop()
+	end_real()
+	F = nil
+	W = nil
+end

@@ -1,0 +1,26 @@
+Revival System
+Copyright (c) 2026 Expand (https://github.com/expand0501)
+
+This mod is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International License (CC BY-NC-SA 4.0). This applies to every version published in this
+repository, including earlier tags and releases.
+
+Full license text: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+Summary:           https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+In short, you may copy, share and change this mod (for example include it in a modpack or
+publish a fixed or changed version) if you:
+- give credit to Expand and link to https://github.com/expand0501/revival-system,
+- do not use it commercially (no selling, no paywall or paid early access),
+- release your changed version under the same license (CC BY-NC-SA 4.0).
+The summary is for convenience only; the full license text is what applies.
+
+Third-party parts:
+- The carry map is adapted from The Long Road Ahead by Damage_Zedd, used with the author's
+  permission under the MIT License (src/LICENSE_The_Long_Road_Ahead.txt, also inside the zip).
+  Those parts remain under the MIT License.
+- The camera animations were made with the method and the wake-up curve of Sleep Animation by
+  Fenix (denis_62587), with credit.
+
+Not covered: S.T.A.L.K.E.R. Anomaly, G.A.M.M.A. and other mods this mod works with or
+refers to. They belong to their authors.

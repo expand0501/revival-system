@@ -1,0 +1,167 @@
+-- MCM menu for Revival System by Expand
+-- Defaults must match DEFAULTS in aaa_revival_system.script (used when MCM is not installed).
+-- Tabs: Main / Causes / Rescue / Screen (0.8.1) / Items (Expand) / Payment (0.7.0). Option paths are revival_system/<tab>/<option>.
+-- "Search preset" and "Payment preset" are MCM's "preset" widget: picking one fills the sliders on the same page.
+
+local CAUSES = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
+
+local HDR = { 255, 200, 200, 200 }
+
+-- Expand's values (0.6.5); must match DEFAULTS in aaa_revival_system.script
+local FALL_SPEED = { stalker = 120, mutant = 140, explosion = 160, anomaly = 180, fall = 140, radiation = 80, psy = 80,
+	bleeding = 80, hunger = 60, other = 100 }
+local CAUSE_ON = { anomaly = false }
+
+-- radius (m); "custom" changes nothing (the wait times went into "Time on the ground", 0.6.7)
+local PRESETS = {
+	close  = { radius = 40 },
+	normal = { radius = 60 },
+	wide   = { radius = 100 },
+	max    = { radius = 150 },  -- 0.6.11 (Expand)
+	custom = {},
+}
+
+local PAY_PRESETS = {
+	mild   = { pay_price = 50, pay_goodwill = 50, pay_hours = 168, pay_interest = 25 },   -- pay_interest since 0.9.12 (Expand)
+	normal = { pay_price = 100, pay_goodwill = 100, pay_hours = 72, pay_interest = 50 },
+	harsh  = { pay_price = 200, pay_goodwill = 200, pay_hours = 24, pay_interest = 100 },
+	custom = {},
+}
+
+local function title(id)
+	return { id = id, type = "title", text = "ui_mcm_revival_system_" .. id, align = "l", clr = HDR }
+end
+
+local function causes_page()
+	local gr = {
+		{ id = "desc_causes", type = "desc", text = "ui_mcm_revival_system_desc_causes" },
+		title("hdr_head"),
+		{ id = "head_death", type = "check", val = 1, def = true },  -- 0.6.16 (Expand)
+	}
+	for i = 1, #CAUSES do
+		local c = CAUSES[i]
+		gr[#gr + 1] = title("hdr_cause_" .. c)
+		gr[#gr + 1] = { id = "cause_" .. c, type = "check", val = 1, def = CAUSE_ON[c] ~= false }
+		gr[#gr + 1] = { id = "fall_speed_" .. c, type = "track", val = 2, min = 50, max = 200, step = 10, def = FALL_SPEED[c] or 100 }
+		gr[#gr + 1] = { id = "survive_" .. c, type = "track", val = 2, min = 0, max = 100, step = 5, def = 100 }
+		gr[#gr + 1] = { id = "quick_" .. c, type = "check", val = 1, def = true }
+	end
+	return { id = "causes", sh = true, text = "ui_mcm_revival_system_tab_causes", gr = gr }
+end
+
+function on_mcm_load()
+	return {
+		id = "revival_system", gr = {
+			{ id = "main", sh = true, text = "ui_mcm_revival_system_tab_main", gr = {
+				{ id = "title", type = "slide", link = "ui_options_slider_player", text = "ui_mcm_revival_system_title", size = {512, 50}, spacing = 20 },
+				{ id = "credits", type = "desc", text = "ui_mcm_revival_system_credits" },
+				{ id = "enabled", type = "check", val = 1, def = true },
+				{ id = "carry", type = "check", val = 1, def = true },
+				{ id = "ironman_life", type = "check", val = 1, def = true },
+				title("hdr_debug"),
+				{ id = "debug", type = "check", val = 1, def = false },
+				{ id = "debug_key", type = "key_bind", val = 2, def = -1 },
+			} },
+
+			causes_page(),
+
+			{ id = "rescue", sh = true, text = "ui_mcm_revival_system_tab_rescue", gr = {
+				title("hdr_search"),
+				{ id = "search_preset", type = "preset", val = 0, def = "normal",
+					content = { {"close", "close"}, {"normal", "normal"}, {"wide", "wide"}, {"max", "max"}, {"custom", "custom"} },
+					presets = PRESETS },
+				{ id = "radius", type = "track", val = 2, min = 20, max = 150, step = 5, def = 60 },
+				{ id = "down_time", type = "track", val = 2, min = 10, max = 180, step = 5, def = 30 },
+				{ id = "always_down", type = "check", val = 1, def = true },
+				{ id = "neutral_chance", type = "track", val = 2, min = 0, max = 100, step = 5, def = 50 },
+				{ id = "seen_heard", type = "check", val = 1, def = true },
+				{ id = "found_radius", type = "track", val = 2, min = 0, max = 60, step = 5, def = 15 },
+
+				title("hdr_fight"),
+				{ id = "fight_mode", type = "list", val = 0, def = "real", content = { {"real", "real"}, {"calc", "calc"} } },
+				{ id = "stall_calc", type = "check", val = 1, def = true },
+				{ id = "stall_time", type = "track", val = 2, min = 3, max = 60, step = 1, def = 8 },
+				{ id = "calc_black", type = "track", val = 2, min = 0, max = 15, step = 1, def = 4 },
+				{ id = "rescuers_boost", type = "check", val = 1, def = true },
+				{ id = "finish_lost", type = "check", val = 1, def = true },
+				{ id = "finish_mutants", type = "check", val = 1, def = true },
+
+				title("hdr_quick"),
+				{ id = "desc_quick", type = "desc", text = "ui_mcm_revival_system_desc_quick" },
+				{ id = "quick_min", type = "track", val = 2, min = 0, max = 100, step = 5, def = 10 },
+				{ id = "meds_bonus", type = "track", val = 2, min = 0, max = 50, step = 5, def = 15 },
+				{ id = "wait_loss", type = "track", val = 2, min = 0, max = 100, step = 5, def = 30 },
+				{ id = "quick_cooldown", type = "track", val = 2, min = 0, max = 168, step = 1, def = 24 },
+
+				title("hdr_carry"),
+				{ id = "desc_carry", type = "desc", text = "ui_mcm_revival_system_desc_carry" },
+				{ id = "base_more", type = "track", val = 2, min = 0, max = 100, step = 5, def = 30 },
+				{ id = "carry_speed", type = "track", val = 2, min = 1, max = 10, step = 1, def = 3 },
+				{ id = "falloff_half", type = "track", val = 2, min = 30, max = 600, step = 30, def = 120 },
+				{ id = "falloff_floor", type = "track", val = 2, min = 0, max = 100, step = 5, def = 30 },
+
+				title("hdr_road"),
+				{ id = "desc_road", type = "desc", text = "ui_mcm_revival_system_desc_road" },
+				{ id = "desc_road_author", type = "desc", text = "ui_mcm_revival_system_desc_road_author" },
+				{ id = "road", type = "check", val = 1, def = true },
+				{ id = "road_roll", type = "check", val = 1, def = true },
+				{ id = "road_rate", type = "track", val = 2, min = 5, max = 120, step = 5, def = 60 },
+				{ id = "road_max", type = "track", val = 2, min = 10, max = 180, step = 5, def = 120 },
+				{ id = "road_volume", type = "track", val = 2, min = 0, max = 100, step = 5, def = 60 },
+				{ id = "road_ambush", type = "check", val = 1, def = true },
+				{ id = "road_range", type = "track", val = 2, min = 25, max = 150, step = 5, def = 75 },
+				{ id = "road_fights", type = "track", val = 2, min = 1, max = 5, step = 1, def = 2 },
+				{ id = "road_delay", type = "track", val = 2, min = 0, max = 60, step = 5, def = 10 },
+				{ id = "road_sneak", type = "track", val = 2, min = 0, max = 100, step = 5, def = 40 },
+				{ id = "road_sneak_max", type = "track", val = 2, min = 0, max = 100, step = 5, def = 85 },
+
+				title("hdr_savior"),
+				{ id = "kneel_dist", type = "track", val = 2, min = 1, max = 1.8, step = 0.01, prec = 2, def = 1.12 },
+				{ id = "wake_dist", type = "track", val = 2, min = 1.2, max = 2.5, step = 0.05, prec = 2, def = 1.8 },
+
+				title("hdr_wake"),
+				{ id = "wake_health", type = "track", val = 2, min = 5, max = 100, step = 5, def = 20 },
+				{ id = "limb_health", type = "track", val = 2, min = 5, max = 100, step = 5, def = 50 },
+				{ id = "limb_bone", type = "check", val = 1, def = true },
+				{ id = "limb_other", type = "track", val = 2, min = 5, max = 100, step = 5, def = 100 },
+			} },
+
+			{ id = "screen", sh = true, text = "ui_mcm_revival_system_tab_screen", gr = {
+				{ id = "dark", type = "track", val = 2, min = 0, max = 100, step = 5, def = 50 },
+				{ id = "pale", type = "track", val = 2, min = 0, max = 100, step = 5, def = 50 },
+				{ id = "black_time", type = "track", val = 2, min = 1, max = 20, step = 1, def = 3 },
+				{ id = "msg_time", type = "track", val = 2, min = 3, max = 60, step = 1, def = 10 },
+				{ id = "news_hide", type = "track", val = 2, min = 0, max = 60, step = 1, def = 10 },
+				{ id = "death_reason", type = "check", val = 1, def = true },
+				{ id = "hide_game_over", type = "check", val = 1, def = true },  -- 0.6.18 (Expand)
+				{ id = "hide_continue", type = "check", val = 1, def = true },  -- 0.6.16 (Expand)
+			} },
+
+			{ id = "items", sh = true, text = "ui_mcm_revival_system_tab_items", gr = {
+				{ id = "desc_items", type = "desc", text = "ui_mcm_revival_system_desc_items" },
+				{ id = "items", type = "check", val = 1, def = true },
+				{ id = "keep_list", type = "check", val = 1, def = true },
+				{ id = "keep_meds", type = "check", val = 1, def = true },
+				{ id = "keep_food", type = "check", val = 1, def = true },
+				{ id = "keep_ammo", type = "check", val = 1, def = true },
+				{ id = "keep_belt", type = "check", val = 1, def = true },
+				{ id = "keep_mags", type = "check", val = 1, def = true },
+			} },
+
+			{ id = "payment", sh = true, text = "ui_mcm_revival_system_tab_payment", gr = {
+				{ id = "desc_payment", type = "desc", text = "ui_mcm_revival_system_desc_payment" },
+				{ id = "pay_dialog", type = "check", val = 1, def = true },
+				{ id = "talk_look", type = "check", val = 1, def = true },  -- 0.9.15 (Expand)
+				{ id = "pay_preset", type = "preset", val = 0, def = "normal",
+					content = { {"mild", "mild"}, {"normal", "normal"}, {"harsh", "harsh"}, {"custom", "custom"} },
+					presets = PAY_PRESETS },
+				{ id = "pay_price", type = "track", val = 2, min = 10, max = 500, step = 10, def = 100 },
+				{ id = "pay_goodwill", type = "track", val = 2, min = 0, max = 300, step = 10, def = 100 },
+				{ id = "pay_hours", type = "track", val = 2, min = 6, max = 168, step = 6, def = 72 },
+				{ id = "pay_interest", type = "track", val = 2, min = 0, max = 100, step = 5, def = 50 },  -- 0.9.11 (Expand)
+				title("hdr_uninstall"),
+				{ id = "pay_cancel", type = "check", val = 1, def = false },
+			} },
+		}
+	}
+end

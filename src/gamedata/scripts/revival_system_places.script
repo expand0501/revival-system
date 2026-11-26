@@ -1,0 +1,559 @@
+-- Revival System 1.0.0 by Expand: the list of sleep places (where the rescuers carry the player).
+--
+-- Sources, later ones win per place id:
+--   1. [revival_system_places] of configs\misc\revival_system_bases.ltx (the 24 vanilla sleep zones), plus lists other
+--      players share as small mods (DLTX: mod_revival_system_bases_<name>.ltx with ![revival_system_places]);
+--   2. the player's own list, <appdata>\revival_system\places.ltx (written by the Sleep Place Editor addon, the same
+--      for every playthrough).
+-- One line per place:  id = map | x, y, z | heading | owners | name | off
+--   id      : the story id of a sleep zone (a built-in place: map and position come from that object when empty),
+--             or any other id (a place added by a player: map and position required).
+--   map     : level name (l01_escape ...); places on maps that are not in the player's game are skipped.
+--   x, y, z : the exact wake-up point; heading in radians as actor:set_actor_direction takes it.
+--   owners  : "auto" (the factions of the squads living at the smart terrains within 60 m, checked at the time of the
+--             rescue), "none" (a safe spot) or a fixed list "dolg, stalker".
+--   name    : text shown in the editor and in the message after waking (empty: the nearest smart terrain's name).
+--   off     : the place is not used.
+-- [revival_system_map_names]: level = the name the editor shows for that map.
+--
+-- The game vertex of a place given by map + position is found at run time (game_graph():nearest_vertex of the
+-- modded exes, else a one-time index of the game graph), so lists work on any map set, new maps included.
+--
+-- Log tag: [RevivalSystem].
+
+local sfind, sformat, sgsub, smatch, sgmatch, ssub = string.find, string.format, string.gsub, string.match,
+	string.gmatch, string.sub
+
+API = 1  -- the editor addon checks this
+
+local TAG      = "[RevivalSystem]"
+local LTX      = "misc\\revival_system_bases.ltx"
+local SEC      = "revival_system_places"
+local SEC_MAPS = "revival_system_map_names"
+local DIR      = "revival_system"
+local FILE     = "places.ltx"
+local NAME_MAX = 60
+local MAX_GV   = 65535
+
+local base       = nil  -- {lines = {id = value}, order = {ids}, maps = {level = name}} from the ltx
+local user       = nil  -- the same from the player's file
+local recs       = nil  -- merged, parsed records in list order (cache, dropped on every change)
+local nv_ok      = nil  -- game_graph():nearest_vertex works (nil = not tried yet)
+local vindex     = nil  -- fallback: level name -> {game vertex ids}
+
+local function err(fmt, ...)
+	revival_system_log.err(sformat(fmt, ...))
+end
+
+local function trim(s)
+	s = sgsub(s or "", "^%s+", "")
+	s = sgsub(s, "%s+$", "")
+	return s
+end
+
+-- text a player typed, made safe for one ltx line
+function clean_text(s)
+	s = trim(sgsub(tostring(s or ""), "[|;=%[%]\r\n\t]", " "))
+	if #s > NAME_MAX then
+		s = ssub(s, 1, NAME_MAX)
+	end
+	return s
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- reading
+------------------------------------------------------------------------------------------------------------------
+local function read_ltx()
+	base = { lines = {}, order = {}, maps = {} }
+	local ini = ini_file(LTX)
+	if not (ini and ini:section_exist(SEC)) then
+		err("%s has no [%s]: no built-in sleep places", LTX, SEC)
+		return
+	end
+	local n = ini:line_count(SEC)
+	for i = 0, n - 1 do
+		local _, id, v = ini:r_line(SEC, i, "", "")
+		if id and id ~= "" then
+			if base.lines[id] == nil then
+				base.order[#base.order + 1] = id
+			end
+			base.lines[id] = v or ""
+		end
+	end
+	if ini:section_exist(SEC_MAPS) then
+		n = ini:line_count(SEC_MAPS)
+		for i = 0, n - 1 do
+			local _, l, v = ini:r_line(SEC_MAPS, i, "", "")
+			if l and l ~= "" and v and v ~= "" then
+				base.maps[l] = v
+			end
+		end
+	end
+end
+
+function user_dir()
+	local root = getFS():update_path("$app_data_root$", "")
+	return root .. DIR .. "\\"
+end
+
+function user_file()
+	return user_dir() .. FILE
+end
+
+-- the player's file (or another file of the same format): {lines, order, maps}
+local function read_file(path)
+	local t = { lines = {}, order = {}, maps = {} }
+	local f = io.open(path, "rb")
+	if not f then
+		return t
+	end
+	local data = f:read("*a") or ""
+	f:close()
+	local sec
+	for line in sgmatch(data .. "\n", "([^\r\n]*)\r?\n") do
+		local c = sfind(line, ";", 1, true)
+		if c then
+			line = ssub(line, 1, c - 1)
+		end
+		local s = smatch(line, "^%s*%[([^%]]+)%]")
+		if s then
+			sec = trim(s)
+		else
+			local k, v = smatch(line, "^%s*([^=%s]+)%s*=(.*)$")
+			if k then
+				v = trim(v)
+				if sec == SEC then
+					if t.lines[k] == nil then
+						t.order[#t.order + 1] = k
+					end
+					t.lines[k] = v
+				elseif sec == SEC_MAPS and v ~= "" then
+					t.maps[k] = v
+				end
+			end
+		end
+	end
+	return t
+end
+
+local function load_all()
+	if not base then
+		read_ltx()
+	end
+	if not user then
+		user = read_file(user_file())
+	end
+end
+
+-- reread everything (the editor after a change made outside the game)
+function reload()
+	base, user, recs = nil, nil, nil
+	load_all()
+end
+
+local function parse(id, v)
+	local f = {}
+	for part in sgmatch((v or "") .. "|", "([^|]*)|") do
+		f[#f + 1] = trim(part)
+	end
+	local r = { id = id }
+	r.level = (f[1] or "") ~= "" and f[1] or nil
+	local x, y, z = smatch(f[2] or "", "^([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)$")
+	x, y, z = tonumber(x), tonumber(y), tonumber(z)
+	if x and y and z then
+		r.x, r.y, r.z = x, y, z
+		r.h = tonumber(f[3])
+	elseif (f[2] or "") ~= "" then
+		err("sleep place %s: bad position '%s'", id, f[2])
+	end
+	local o = f[4] or ""
+	if o == "" or o == "auto" then
+		r.owners = "auto"
+	else
+		local list = {}
+		for w in sgmatch(o, "[%w_]+") do
+			if w ~= "none" then
+				list[#list + 1] = w
+			end
+		end
+		r.owners = list
+	end
+	r.name = (f[5] or "") ~= "" and f[5] or nil
+	r.off = (f[6] == "off")
+	return r
+end
+
+-- a record as a list line (the same text for the same place)
+local function line_of(r)
+	local pos, h = "", ""
+	if r.x then
+		pos = sformat("%.3f, %.3f, %.3f", r.x, r.y, r.z)
+		h = sformat("%.4f", r.h or 0)
+	end
+	return sformat("%s | %s | %s | %s | %s |%s", r.level or "", pos, h, owners_text(r.owners), r.name or "",
+		r.off and " off" or "")
+end
+
+-- all places, in list order: built-in ones first (ltx order), then the player's own. Each record:
+-- {id, level, x, y, z, h, owners ("auto" or a list), name, off, builtin (in the ltx), changed (in the player's file)}
+function records()
+	load_all()
+	if recs then
+		return recs
+	end
+	recs = {}
+	for _, id in ipairs(base.order) do
+		local uv = user.lines[id]
+		local b = parse(id, base.lines[id])
+		local r = b
+		if uv then
+			r = parse(id, uv)
+			-- a player's line without a name keeps the built-in name; a line equal to the built-in one is no change
+			r.name = r.name or b.name
+			r.changed = line_of(r) ~= line_of(b)
+		end
+		r.builtin = true
+		recs[#recs + 1] = r
+	end
+	for _, id in ipairs(user.order) do
+		if base.lines[id] == nil then
+			local r = parse(id, user.lines[id])
+			r.changed = true
+			if r.level and r.x then
+				recs[#recs + 1] = r
+			else
+				err("sleep place %s in %s has no map or position: skipped", id, user_file())
+			end
+		end
+	end
+	return recs
+end
+
+function record(id)
+	for _, r in ipairs(records()) do
+		if r.id == id then
+			return r
+		end
+	end
+	return nil
+end
+
+function owners_text(owners)
+	if owners == "auto" then
+		return "auto"
+	end
+	if type(owners) ~= "table" or #owners == 0 then
+		return "none"
+	end
+	return table.concat(owners, ", ")
+end
+
+-- the name the editor shows for a map: the player's, a shared list's, else the game's
+function map_name(lname)
+	load_all()
+	if not lname then
+		return "?"
+	end
+	return user.maps[lname] or base.maps[lname] or game.translate_string(lname)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- where a place is in this game
+------------------------------------------------------------------------------------------------------------------
+local function build_vindex(gg, sim)
+	vindex = {}
+	local names = {}
+	local i = 0
+	while i <= MAX_GV and gg:valid_vertex_id(i) do
+		local lid = gg:vertex(i):level_id()
+		local ln = names[lid]
+		if not ln then
+			ln = sim:level_name(lid) or ""
+			names[lid] = ln
+		end
+		local l = vindex[ln]
+		if not l then
+			l = {}
+			vindex[ln] = l
+		end
+		l[#l + 1] = i
+		i = i + 1
+	end
+end
+
+-- game vertex id of lname's vertex nearest to pos; nil when lname is not in this game
+function nearest_gvid(lname, pos)
+	local gg, sim = game_graph(), alife()
+	if not (gg and sim and lname and pos) then
+		return nil
+	end
+	if nv_ok ~= false then
+		local ok, gv = pcall(function()
+			return gg:nearest_vertex(lname, pos)
+		end)
+		if ok then
+			nv_ok = true
+			return gv
+		end
+		nv_ok = false
+		err("game_graph():nearest_vertex not available (%s): using a one-time game graph index", tostring(gv))
+	end
+	if not vindex then
+		build_vindex(gg, sim)
+	end
+	local best, best_d
+	for _, id in ipairs(vindex[lname] or {}) do
+		local d = gg:vertex(id):level_point():distance_to_sqr(pos)
+		if not best_d or d < best_d then
+			best, best_d = id, d
+		end
+	end
+	return best
+end
+
+local ZERO = nil
+-- is this map in the player's game
+function map_known(lname)
+	ZERO = ZERO or vector():set(0, 0, 0)
+	return nearest_gvid(lname, ZERO) ~= nil
+end
+
+-- r -> {level, lid, pos, exact, h, gvid, lvid (only for a sleep zone position), zone (server object position)}
+-- or nil when the place is not in this game (needs a loaded game)
+function locate(r)
+	local sim, gg = alife(), game_graph()
+	if not (r and sim and gg) then
+		return nil
+	end
+	local id = get_story_object_id(r.id)
+	local se = id and sim:object(id)
+	local gv, lvid, pos, lname
+	if se and se.m_game_vertex_id and gg:valid_vertex_id(se.m_game_vertex_id) then
+		gv, lvid, pos = se.m_game_vertex_id, se.m_level_vertex_id, se.position
+		lname = sim:level_name(gg:vertex(gv):level_id())
+	end
+	if r.x then
+		local p = vector():set(r.x, r.y, r.z)
+		local l = r.level or lname
+		if not l then
+			return nil
+		end
+		if l ~= lname or not gv then
+			gv = nearest_gvid(l, p)
+			if not gv then
+				return nil
+			end
+			lname = l
+		end
+		return { level = lname, lid = gg:vertex(gv):level_id(), pos = p, exact = true, h = r.h, gvid = gv,
+			zone = se and se.position or nil }
+	end
+	if not gv then
+		return nil
+	end
+	return { level = lname, lid = gg:vertex(gv):level_id(), pos = pos, gvid = gv, lvid = lvid, zone = pos }
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- changing the player's list (the editor addon)
+------------------------------------------------------------------------------------------------------------------
+local function put(r)
+	load_all()
+	if user.lines[r.id] == nil then
+		user.order[#user.order + 1] = r.id
+	end
+	user.lines[r.id] = line_of(r)
+	recs = nil
+end
+
+local function drop(id)
+	load_all()
+	user.lines[id] = nil
+	for i = #user.order, 1, -1 do
+		if user.order[i] == id then
+			table.remove(user.order, i)
+		end
+	end
+	recs = nil
+end
+
+-- The whole text is built first (only strings go in: a bad key or value is skipped and logged) and only then is the
+-- file opened and written in one call, so an error never leaves a half-written or empty list behind.
+local function list_text(title, override)
+	local out = {
+		"; Revival System by Expand: " .. title,
+		"; id = map | x, y, z | heading | owners (auto / none / factions) | name | off",
+		"",
+		(override and "![" or "[") .. SEC .. "]",
+	}
+	for _, id in ipairs(user.order) do
+		local v = user.lines[id]
+		if type(id) == "string" and type(v) == "string" then
+			out[#out + 1] = id .. " = " .. v
+		elseif v ~= nil then
+			err("sleep place with a bad id or line skipped: %s", tostring(id))
+		end
+	end
+	local maps = {}
+	for l, v in pairs(user.maps) do
+		if type(l) == "string" and type(v) == "string" then
+			maps[#maps + 1] = l
+		else
+			err("map name with a bad map or name skipped: %s", tostring(l))
+		end
+	end
+	if #maps > 0 or not override then
+		table.sort(maps)
+		out[#out + 1] = ""
+		out[#out + 1] = (override and "![" or "[") .. SEC_MAPS .. "]"
+		for _, l in ipairs(maps) do
+			out[#out + 1] = l .. " = " .. user.maps[l]
+		end
+	end
+	out[#out + 1] = ""
+	return table.concat(out, "\r\n")
+end
+
+-- (os.rename / os.remove are removed by the engine, disable_os_funcs in script_storage.cpp: no temp file swap)
+local function write_list(path, title, override)
+	local text = list_text(title, override)
+	local f = io.open(path, "wb")
+	if not f then
+		return false
+	end
+	local ok = f:write(text)
+	f:close()
+	return ok and true or false
+end
+
+-- writes the player's file; returns true or false
+function save()
+	load_all()
+	lfs.mkdir(user_dir())
+	local ok = write_list(user_file(), "your sleep places (Sleep Place Editor)", false)
+	if not ok then
+		err("can't write %s", user_file())
+	end
+	return ok
+end
+
+-- the wake-up point of place id = pos / heading on map lname (built-in places keep owners and name)
+function set_point(id, lname, pos, h)
+	if type(id) ~= "string" or type(lname) ~= "string" or not pos then
+		err("set_point: bad arguments (%s, %s)", tostring(id), tostring(lname))
+		return false
+	end
+	local r = record(id)
+	if not r then
+		return false
+	end
+	local n = { id = id, level = lname, x = pos.x, y = pos.y, z = pos.z, h = h, owners = r.owners, name = r.name,
+		off = r.off }
+	put(n)
+	printf("%s", sformat("%s sleep place %s: wake-up point %s %.3f, %.3f, %.3f, %.4f", TAG, id, lname, pos.x, pos.y, pos.z, h or 0))
+	return save()
+end
+
+-- a new place at pos on map lname; owners = "auto", "none" or a faction. Returns its id or nil.
+function add(name, owners, lname, pos, h)
+	if type(lname) ~= "string" or lname == "" or not pos then
+		err("add: bad map %s", tostring(lname))
+		return nil
+	end
+	if type(owners) ~= "string" or owners == "" then
+		owners = "auto"
+	end
+	records()
+	local i, id = 1, nil
+	repeat
+		id = sformat("p_%s_%d", lname, i)
+		i = i + 1
+	until base.lines[id] == nil and user.lines[id] == nil
+	local o = owners == "auto" and "auto" or (owners == "none" and {} or { owners })
+	put({ id = id, level = lname, x = pos.x, y = pos.y, z = pos.z, h = h, owners = o, name = clean_text(name) })
+	printf("%s", sformat("%s sleep place %s added: %s %.3f, %.3f, %.3f", TAG, id, lname, pos.x, pos.y, pos.z))
+	if save() then
+		return id
+	end
+	return nil
+end
+
+-- a place of the player: deleted; a built-in place: switched off / on
+function remove_or_toggle(id)
+	if type(id) ~= "string" then
+		return false
+	end
+	local r = record(id)
+	if not r then
+		return false
+	end
+	if not r.builtin then
+		drop(id)
+	else
+		r.off = not r.off
+		put(r)
+	end
+	return save()
+end
+
+-- a built-in place back to the ltx line
+function reset(id)
+	if type(id) ~= "string" then
+		return false
+	end
+	drop(id)
+	return save()
+end
+
+-- empty name = back to the default
+function set_map_name(lname, name)
+	if type(lname) ~= "string" or lname == "" then
+		err("set_map_name: bad map %s", tostring(lname))
+		return false
+	end
+	load_all()
+	name = clean_text(name)
+	user.maps[lname] = name ~= "" and name or nil
+	return save()
+end
+
+-- writes the player's list as a small mod; returns the folder to zip, or nil
+function export(name)
+	load_all()
+	name = sgsub(clean_text(name), "[^%w_]", "_")
+	if name == "" then
+		name = "my_list"
+	end
+	local root = user_dir() .. "export\\" .. name .. "\\"
+	local dir = root .. "gamedata\\configs\\misc\\"
+	lfs.mkdir(user_dir())
+	lfs.mkdir(user_dir() .. "export\\")
+	lfs.mkdir(root)
+	lfs.mkdir(root .. "gamedata\\")
+	lfs.mkdir(root .. "gamedata\\configs\\")
+	lfs.mkdir(dir)
+	local ok = write_list(dir .. "mod_revival_system_bases_" .. name .. ".ltx",
+		"sleep places shared by a player (install this folder as a mod)", true)
+	if not ok then
+		err("can't write the export to %s", dir)
+		return nil
+	end
+	printf("%s sleep places exported to %s", TAG, root)
+	return root
+end
+
+-- "<map>, <place>" for the message after waking: the place's name, else the smart terrain's when the game has one
+function label(lname, name, smart)
+	local txt = map_name(lname)
+	if name and name ~= "" then
+		return txt .. ", " .. game.translate_string(name)
+	end
+	if smart and smart ~= "" then
+		local s = game.translate_string(smart)
+		if s ~= smart then
+			txt = txt .. ", " .. s
+		end
+	end
+	return txt
+end
+

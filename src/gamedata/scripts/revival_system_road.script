@@ -1,0 +1,868 @@
+-- Revival System 1.0.0 by Expand
+-- The carry as a journey (0.9.0, Expand): the Zone map with the way the rescuers take, and calculated ambushes on it.
+-- Adapted from The Long Road Ahead by Damage_Zedd (MIT License, see LICENSE_The_Long_Road_Ahead.txt; used with the author's
+-- permission): the idea, the pawn and the bootprints, the level bounds, the ambush range and the sneaking chance.
+--
+-- Started by the core after the survival roll, under the black screen, before travel() (so always on the level where the
+-- player fell; nothing of it is saved, saving is blocked). The core's 500 ms tick calls update(); the window only draws.
+-- Way: the carry script's c.way: player, level transitions, place, and between them on a level the way on foot
+-- (revival_system_paths.script, 0.9.2: on the ground, along The Long Road Ahead's roads). Between two maps, and on maps without a
+-- grid, straight. Out of a lab it starts at the lab's exit. Its length is the carry's distance (base choice, game time).
+-- Time shown: MCM seconds per game hour of the carry (so distance / carry speed), at most MCM road_max.
+-- Map: the game's global map (game_maps_single.ltx) as one big static; the camera follows the pawn (0.9.5): per frame the pawn and
+-- one container move.
+-- Ambush: squads of SIMBOARD, read once per journey, hostile to the savior (a companion also fights those hostile to the
+-- player), within range of a leg, not within SAFE m of either end. Passing unseen: MCM chance + savior's rank, night, weather.
+-- Fight: the same numbers as the calculated fight. Losers are really killed: online through kill(), offline as the game's
+-- offline combat does it (server object on_death).
+--
+-- Log tag: [RevivalSystem].
+
+local floor, min, max, sqrt, sin, random, pi = math.floor, math.min, math.max, math.sqrt, math.sin, math.random, math.pi
+local atan2, exp, ln = math.atan2, math.exp, math.log
+
+local SAFE      = 100    -- m around the start and the place: no ambush
+local ZOOM      = 4.5    -- screen units per map unit
+local ENEMIES   = -1000  -- relation at or below = hostile (game_relations.ENEMIES)
+local ROUNDS    = 200
+local KEEP      = 0.35   -- a surviving rescuer keeps this much health (MIN_HEALTH_R of the fight script)
+local STEP      = 18     -- screen units between bootprints
+local STEPS_MAX = 60
+local DRAW_MS   = 15     -- the pawn and the map move at most this often (two window positions)
+local STEP_MS   = 520
+local TALK_MS   = 2500   -- an ambush is announced this long before it is settled
+local DIE_MS    = 3500   -- the failed survival roll stays this long
+local HOLD_MS   = 2500   -- its result stays this long
+local FADE_MS   = 1000   -- the map fades to black at the end of the way and for a death on it (0.9.7, Expand)
+local BAR_W     = 260
+local PAWN, BOOT = 80, 16
+local MAP_W, MAP_H = 1024, 2634
+local NOTES     = 8      -- st_revival_system_road_note_1 .. 8
+
+-- x1, z1, x2, z2 in m (The Long Road Ahead's table, from the levels' level.ltx)
+local BOUNDS = {
+	jupiter = { -600, -600, 600, 600 }, zaton = { -600, -615, 600, 585 }, pripyat = { -550, -550, 550, 550 },
+	k00_marsh = { -445, -445, 755, 755 }, k01_darkscape = { -702, -704.09, 708.5, 716.778 },
+	k02_trucks_cemetery = { -543.948, -472.689, 387.099, 467.012 },
+	l01_escape = { -335, -630, 415, 870 }, l02_garbage = { -370, -422, 370, 327.867 }, l03_agroprom = { -275, -370, 335, 240 },
+	l04_darkvalley = { -215, -665, 235, 235 }, l05_bar = { 0, -512.03, 512, 512.001 }, l06_rostok = { -512, -512.03, 0, 512.001 },
+	l07_military = { -420, -105, 180, 495 }, l08_yantar = { -270, -405, 270, 135 },
+	l09_deadcity = { -481.497, -412.284, 379.976, 474.479 }, l10_limansk = { -210, -415, 210, 425 },
+	l10_radar = { -320.405, -658.741, 890.625, 557.681 }, l10_red_forest = { -285, -485, 375, 175 },
+	l11_hospital = { -180, 537, 10, 917 }, l11_pripyat = { -628.133, -520.743, 671.867, 779.257 },
+	l12_stancia = { -600.105, -747.782, 1729.65, 850.523 }, l12_stancia_2 = { -603.302, -930.571, 1729.65, 966.97 },
+	l13_generators = { -525.205, -853.156, 540.927, 209.524 }, y04_pole = { -544.541, -615.296, 555.461, 484.704 },
+}
+
+local J = nil    -- the running journey
+local wnd = nil  -- its window, referenced as long as it is in the HUD's render list
+
+local function log(fmt, ...)
+	if J and J.debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function tr(id)
+	return game.translate_string("st_revival_system_road_" .. id)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- map
+------------------------------------------------------------------------------------------------------------------
+local function line_of(ini, sec, key)
+	return ini:section_exist(sec) and ini:line_exist(sec, key) and ini:r_string(sec, key) or nil
+end
+
+-- point {level, x, z} in map units, or nil (level not on the global map)
+local function project(ini, p)
+	local raw = p.level and line_of(ini, p.level, "global_rect")
+	if not raw then
+		return nil
+	end
+	local r = {}
+	for v in string.gmatch(raw, "-?[%d%.]+") do
+		r[#r + 1] = tonumber(v)
+	end
+	if #r < 4 then
+		return nil
+	end
+	local b = BOUNDS[p.level]
+	if not b then  -- labs and other maps without known bounds: their middle
+		return (r[1] + r[3]) * 0.5, (r[2] + r[4]) * 0.5
+	end
+	local kx = min(1, max(0, (p.x - b[1]) / (b[3] - b[1])))
+	local kz = min(1, max(0, (b[4] - p.z) / (b[4] - b[2])))
+	return r[1] + kx * (r[3] - r[1]), r[2] + kz * (r[4] - r[2])
+end
+
+-- the carry's way; levels that are not on the global map (labs) are left out
+local function full_way(ini, way)
+	local w = {}
+	for i = 1, #way do
+		if way[i].level and line_of(ini, way[i].level, "global_rect") then
+			w[#w + 1] = way[i]
+		end
+	end
+	return w
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- sounds (0.9.1): 2D, against the world volume of the blackout
+------------------------------------------------------------------------------------------------------------------
+local SND = {
+	step = { [[material\human\step\n_earth_1]], [[material\human\step\n_earth_2]], [[material\human\step\n_earth_3]], [[material\human\step\n_earth_4]] },
+	alarm = { [[detectors\contact_1]] },
+	shot = { [[weapons\ak74\ak74_shot]], [[weapons\ak74\ak74_shoot]], [[weapons\pm\-pm_shot]] },
+	mutant = { [[monsters\dog\bdog_attack_0]], [[monsters\dog\bdog_attack_1]], [[monsters\boar\boar_attack_0]], [[monsters\boar\boar_attack_1]],
+		[[monsters\pseudodog\pdog_attack_0]] },
+	sneak = { [[material\human\step\bushes2]] },
+	heart = { [[grok_adb\heartbeat]] },
+}
+local snd_ok = {}
+
+local function sound(key, k)
+	local actor = db.actor
+	if not (J and actor) or J.volume <= 0 then
+		return
+	end
+	local l = snd_ok[key]
+	if not l then
+		l = {}
+		local fs = getFS()
+		for i = 1, #SND[key] do
+			if fs:exist("$game_sounds$", SND[key][i] .. ".ogg") then
+				l[#l + 1] = SND[key][i]
+			end
+		end
+		snd_ok[key] = l
+		if #l == 0 then
+			revival_system_log.err("road: no sound for " .. key)
+		end
+	end
+	if #l > 0 then
+		local v = min(20, k * J.volume / max(level.get_snd_volume() or 1, 0.05))
+		sound_object(l[random(#l)]):play_no_feedback(actor, sound_object.s2d, 0, J.zero, v, 1.0)
+	end
+end
+
+-- the map fades to black, then update() returns r
+local function fade_out(j, r, now)
+	j.state, j.t_state, j.res, j.said = "fade", now, r, nil
+end
+
+class "RevivalSystemRoad" (CUIScriptWnd)
+function RevivalSystemRoad:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("revival_system_road.xml")
+	self.xml = xml
+	self.back = xml:InitStatic("back", self)
+	self.world = xml:InitStatic("world", self)  -- everything on the map; the camera moves only this
+	self.map = xml:InitStatic("map", self.world)
+	self.start = xml:InitStatic("start", self.world)
+	self.dest = xml:InitStatic("dest", self.world)
+end
+
+function RevivalSystemRoad:Build(j)
+	local xml, k = self.xml, j.k
+	self.map:InitTexture(j.texture)
+	self.map:SetStretchTexture(true)
+	self.map:SetWndSize(vector2():set(MAP_W * j.zx, MAP_H * j.zy))
+	self.map:SetWndPos(vector2():set(0, 0))
+	local path = j.path
+	local n = #path
+	local a, b = path[1], path[n]
+	self.start:SetWndSize(vector2():set(24 * k, 24))
+	self.start:SetWndPos(vector2():set(a.x - 12 * k, a.y - 12))
+	self.dest:SetWndSize(vector2():set(28 * k, 28))
+	self.dest:SetWndPos(vector2():set(b.x - 14 * k, b.y - 14))
+	local boots = {}
+	local every = max(STEP, j.len / STEPS_MAX)
+	local i, d, left = 1, every, true
+	while d < j.len - 4 do
+		while i < n - 1 and path[i + 1].d < d do
+			i = i + 1
+		end
+		local p, q = path[i], path[i + 1]
+		local seg = max(0.001, q.d - p.d)
+		local t = (d - p.d) / seg
+		local tx, ty = (q.x - p.x) / k / seg, (q.y - p.y) / seg  -- forward, square units
+		local side = left and 3.5 or -3.5
+		local st = xml:InitStatic(left and "boot_l" or "boot_r", self.world)
+		st:EnableHeading(true)
+		st:SetConstHeading(true)
+		st:SetHeading(atan2(-tx, -ty))
+		st:SetWndSize(vector2():set(BOOT * k, BOOT))
+		st:SetWndPos(vector2():set(p.x + (q.x - p.x) * t + (ty * side - BOOT * 0.5) * k,
+			p.y + (q.y - p.y) * t - tx * side - BOOT * 0.5))
+		st:Show(false)
+		boots[#boots + 1] = { st = st, d = d }
+		left = not left
+		d = d + every
+	end
+	self.boots, self.shown = boots, 0
+	self.pawn = xml:InitStatic("pawn", self.world)
+	self.pawn:SetWndSize(vector2():set(PAWN * k, PAWN))
+	self.top = xml:InitStatic("top", self)
+	self.title = xml:InitTextWnd("top:title", self.top)
+	self.clock = xml:InitTextWnd("top:clock", self.top)
+	self.parts = {}
+	local function row(name, text)
+		local p = self.parts
+		local icon = xml:InitStatic("top:" .. name .. "_icon", self.top)
+		icon:SetWndSize(vector2():set(18 * k, 18))
+		local label = xml:InitTextWnd("top:" .. name .. "_label", self.top)
+		label:SetText(tr(text))
+		p[#p + 1] = icon
+		p[#p + 1] = label
+		p[#p + 1] = xml:InitStatic("top:" .. name .. "_back", self.top)
+		return xml:InitStatic("top:" .. name, self.top), xml:InitTextWnd("top:" .. name .. "_value", self.top)
+	end
+	self.bar, self.bar_value = row("bar", "bar_way")
+	if j.chance then
+		self.cond, self.cond_value = row("cond", "bar_life")
+	end
+	self.bottom = xml:InitStatic("bottom", self)
+	self.lines, self.texts = {}, { "", "", "" }
+	for l = 1, 3 do
+		self.lines[l] = xml:InitTextWnd("bottom:line_" .. l, self.bottom)
+	end
+	self.title:SetText(j.title)
+	self.fade = xml:InitStatic("fade", self)  -- last: over everything
+	self.fade:SetTextureColor(GetARGB(0, 255, 255, 255))
+	self.fade:Show(false)
+	self.v2 = vector2()
+	self.seg = 1
+	self:Place(j, 0)
+end
+
+-- the pawn at distance d of the path (d only grows)
+function RevivalSystemRoad:Place(j, d)
+	local path = j.path
+	local i = self.seg
+	while i < #path - 1 and path[i + 1].d < d do
+		i = i + 1
+	end
+	self.seg = i
+	local p, q = path[i], path[i + 1]
+	local t = min(1, max(0, (d - p.d) / max(0.001, q.d - p.d)))
+	-- the pedestal's middle lies 72 % down the sprite
+	local x, y = p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t
+	self.pawn:SetWndPos(self.v2:set(x - PAWN * 0.5 * j.k, y - PAWN * 0.72))
+	-- the camera keeps the pawn in the middle, but never shows more than the map
+	self.world:SetWndPos(self.v2:set(min(0, max(1024 - MAP_W * j.zx, 512 - x)), min(0, max(768 - MAP_H * j.zy, 390 - y))))
+	local boots, s = self.boots, self.shown
+	while boots[s + 1] and boots[s + 1].d <= d - 10 do
+		s = s + 1
+		boots[s].st:Show(true)
+	end
+	self.shown = s
+	local w = floor(d / j.len * BAR_W)
+	if w ~= self.w then
+		self.w = w
+		self.bar:SetWndSize(self.v2:set(max(1, w), 8))
+	end
+	local c = floor(d / j.len * 100)
+	if c ~= self.c then
+		self.c = c
+		self.bar_value:SetText(c .. " %")
+	end
+	local m = floor(j.min0 + j.minutes * d / j.len)
+	if m ~= self.m then
+		self.m = m
+		self.clock:SetText(string.format("%02d:%02d", floor(m / 60) % 24, m % 60))
+	end
+	if j.chance then
+		w = math.ceil(j.B * BAR_W)
+		if w ~= self.lw then
+			self.lw = w
+			self.cond:SetWndSize(self.v2:set(w, 8))
+			self.cond:Show(w > 0)
+		end
+		c = math.ceil(j.B * 100)
+		if c ~= self.lc then
+			self.lc = c
+			self.cond_value:SetText(c .. " %")
+		end
+	end
+end
+
+function RevivalSystemRoad:Say(text)
+	local t, l = self.texts, self.lines
+	t[1], t[2], t[3] = t[2], t[3], text
+	for i = 1, 3 do
+		l[i]:SetText(t[i])
+	end
+end
+
+-- The survival roll on the way (0.9.6, Expand): the chance to be alive falls as F ^ part of the way; dead when it drops below the
+-- number drawn at the start. The same odds as one roll at F. j.rate = -ln F, higher after a delay.
+-- The red bar (0.9.7, Expand) always falls and is empty exactly at that death. j.B / (what may still be lost) times the rate
+-- is how fast; who survives loses at least LIFE_MIN + LIFE_ADD * (1 - F) of the start value over the whole way, without emptying it.
+-- 0.9.10 (Expand): the bar starts at the survival chance (j.B0 = F: cause x waiting + medicine).
+local LIFE_MIN, LIFE_ADD = 0.2, 0.6
+
+local function condition(w, j, dp, now)
+	local S = j.S * exp(-j.rate * dp)
+	local L = -ln(j.u)
+	local left = max(1e-6, L + ln(j.S))  -- before this step
+	j.S = S
+	local B = j.B
+	local fall = B * min(1, j.rate * dp / left)
+	if L + ln(S) > j.rate * (1 - j.d / j.len) then  -- no death ahead at this rate
+		fall = max(fall, j.B0 * (LIFE_MIN + LIFE_ADD * (1 - j.F)) * dp)
+	end
+	B = max(0.01, B - fall)
+	j.B = B
+	if S < j.u and j.state ~= "event" then
+		j.B = 0
+		j.state, j.t_state = "dying", now
+		w:Say(tr("cond_dead"))
+		log("survival roll: dead at %.0f %% of the way (%.2f below %.2f)", j.d / j.len * 100, S, j.u)
+		return
+	end
+	local n = (B < 0.3 and 3) or (B < 0.5 and 2) or (B < 0.75 and 1) or 0
+	if n > j.cond_n then
+		j.cond_n = n
+		w:Say(tr("cond_" .. n))
+	elseif not j.faded and B < 0.15 then
+		j.faded = true  -- may still be survived
+		w:Say(tr("cond_fade"))
+	end
+end
+
+-- a won fight takes time: the chance at the end drops to that of the longer carry, over the rest of the way
+local function delay(j)
+	if j.delay <= 0 then
+		return
+	end
+	local old = j.extra
+	j.extra = old + j.delay
+	j.min0 = j.min0 + j.delay
+	if j.chance then
+		local a, b = j.chance(old), j.chance(j.extra)
+		if a and b and b < a then
+			j.F = b
+			j.rate = j.rate + ln(a / max(0.001, b)) / max(0.02, 1 - j.d / j.len)
+		end
+		log("road: %d min lost in the fight, survival chance %.0f %% -> %.0f %%", j.delay, (a or 0) * 100, (b or 0) * 100)
+	end
+end
+
+function RevivalSystemRoad:Update()
+	CUIScriptWnd.Update(self)
+	local j = J
+	if not j then
+		return
+	end
+	local now = time_global()
+	if j.state == "fade" then
+		local a = min(255, floor((now - j.t_state) * 255 / FADE_MS))
+		if a ~= self.fade_a then
+			self.fade_a = a
+			self.fade:Show(true)
+			self.fade:SetTextureColor(GetARGB(a, 255, 255, 255))
+		end
+		return
+	end
+	if j.state ~= "walk" then
+		if j.said and now >= j.t_snd then  -- the fight
+			local e = j.events[j.next]
+			if e and e.mutant then
+				j.t_snd = now + random(350, 700)
+				sound("mutant", 0.8)
+			else
+				j.t_snd = now + random(110, 420)
+			end
+			sound("shot", 0.45)
+		end
+		return
+	end
+	if now >= j.t_snd then
+		j.t_snd = now + STEP_MS
+		sound("step", 0.7)
+	end
+	if j.chance and j.B < 0.9 and now >= j.t_heart then  -- slower the weaker you are
+		j.t_heart = now + 850 + (1 - j.B) * 900
+		sound("heart", 1.0)
+	end
+	local dt = now - j.t
+	if dt < DRAW_MS then
+		return
+	end
+	j.t = now
+	local d = min(j.len, j.d + j.len * min(dt, 200) / j.ms)
+	local e = j.events[j.next]
+	if e and d >= e.d then
+		d = e.d
+		j.state, j.t_state = "event", now
+	elseif d >= j.len then
+		fade_out(j, "done", now)
+	end
+	local dp = (d - j.d) / j.len
+	j.d = d
+	if j.chance then
+		condition(self, j, dp, now)
+	end
+	self:Place(j, d)
+	local note = j.notes[j.note]
+	if note and d >= note.d then
+		j.note = j.note + 1
+		self:Say(tr("note_" .. note.n))
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- ambushes
+------------------------------------------------------------------------------------------------------------------
+local function valid(f)
+	return f and game_relations and game_relations.is_valid and game_relations.is_valid(f) or false
+end
+
+local function hostile(f, sav, actor_comm, companion)
+	if sav and sav ~= f and valid(sav) and (relation_registry.community_relation(f, sav) or 0) <= ENEMIES then
+		return true
+	end
+	return companion and (relation_registry.community_relation(f, actor_comm) or 0)
+		+ (relation_registry.community_goodwill(f, 0) or 0) <= ENEMIES
+end
+
+-- nearest point of the way to x, z on level lid: distance (m), leg, part of the leg
+local function near_way(way, lid, x, z)
+	local best, leg, part
+	for i = 1, #way - 1 do
+		local a, b = way[i], way[i + 1]
+		if a.lid == lid and b.lid == lid then
+			local dx, dz = b.x - a.x, b.z - a.z
+			local l2 = dx * dx + dz * dz
+			local t = l2 > 0 and min(1, max(0, ((x - a.x) * dx + (z - a.z) * dz) / l2)) or 0
+			local ex, ez = a.x + dx * t - x, a.z + dz * t - z
+			local d = ex * ex + ez * ez
+			if not best or d < best then
+				best, leg, part = d, i, t
+			end
+		end
+	end
+	return best and sqrt(best), leg, part
+end
+
+local function close_to(p, lid, x, z)
+	return p.lid == lid and (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z) < SAFE * SAFE
+end
+
+-- living members (server objects) of a squad, nil when it or one of them has a story id
+local function members(sim, sq)
+	if get_object_story_id(sq.id) then
+		return nil
+	end
+	local ids = {}
+	for m in sq:squad_members() do  -- ids first: a kill changes the member list
+		ids[#ids + 1] = m.id
+	end
+	local t = {}
+	for i = 1, #ids do
+		local id = ids[i]
+		local se = sim:object(id)
+		if se then
+			if get_object_story_id(id) then
+				return nil
+			end
+			local cls = se:clsid()
+			if (IsStalker(nil, cls) or IsMonster(nil, cls)) and se:alive() then
+				t[#t + 1] = se
+			end
+		end
+	end
+	return t
+end
+
+local function sneak_chance(o, sav, minute)
+	local c = o.sneak + min(1, max(0, (sav:rank() or 0) / 15000)) * 25
+	local h = floor(minute / 60) % 24
+	if h >= 21 or h < 5 then
+		c = c + 25
+	elseif h == 20 or h == 5 then
+		c = c + 12
+	end
+	local w = string.lower(tostring(level.get_weather() or ""))
+	local wb = string.find(w, "fog", 1, true) and 20 or (string.find(w, "cloudy", 1, true) and 10 or 0)
+	wb = max(wb, (level.rain_factor() or 0) * 25)
+	return min(o.sneak_max, c + wb)
+end
+
+-- fills J.events: {d (screen distance), id (squad), sneak}, in order
+local function find_ambushes(o, sav, way, leg_d)
+	local sim, gg, board, actor = alife(), game_graph(), SIMBOARD, db.actor
+	if not (sim and gg and actor and board and board.squads) then
+		return
+	end
+	local comp = axr_companions and axr_companions.companion_squads or {}
+	local sq0 = get_object_squad(sav)
+	local own = sq0 and sq0.id
+	local comm, acomm = sav:character_community(), actor:character_community()
+	local companion = sav:has_info("npcx_is_companion")
+	local first, last = way[1], way[#way]
+	local lids = {}
+	for i = 1, #way do
+		lids[way[i].lid] = true
+	end
+	local list = {}
+	for id in pairs(board.squads) do
+		local sq = id ~= own and not comp[id] and sim:object(id)
+		local f = sq and sq.player_id
+		local gv = f and sq.m_game_vertex_id
+		if gv and gg:valid_vertex_id(gv) then
+			local lid = gg:vertex(gv):level_id()
+			local p = lids[lid] and sq.position
+			if p then
+				local x, z = p.x, p.z
+				local d, leg, t = near_way(way, lid, x, z)
+				if d and d <= o.range and not close_to(first, lid, x, z) and not close_to(last, lid, x, z) then
+					local mutant = is_squad_monster and is_squad_monster[f] or false
+					local sec = sq:section_name() or ""
+					if sec:sub(-10) ~= "_phantom_x" and (mutant or (valid(f) and hostile(f, comm, acomm, companion))) then
+						local a, b = leg_d[leg], leg_d[leg + 1]
+						list[#list + 1] = { d = a + (b - a) * t, id = id, f = f, mutant = mutant, m = d }
+					end
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		if a.d ~= b.d then
+			return a.d < b.d
+		end
+		return a.id < b.id
+	end)
+	local fights = 0
+	for i = 1, #list do
+		local e = list[i]
+		local sq = sim:object(e.id)
+		local mem = sq and members(sim, sq)
+		if mem and #mem > 0 then
+			local c = sneak_chance(o, sav, J.min0 + J.minutes * e.d / J.len)
+			e.sneak = random(100) <= c
+			log("road: squad %d (%s, %d) %.0f m from the way at %.0f %%, unseen %.0f %%: %s", e.id, tostring(e.f), #mem, e.m,
+				e.d / J.len * 100, c, e.sneak and "passed" or "ambush")
+			J.events[#J.events + 1] = e
+			if not e.sneak then
+				fights = fights + 1
+				if fights >= o.fights then
+					break  -- MCM: the rest of the way is quiet
+				end
+			end
+		end
+	end
+end
+
+-- who fights for the player: the savior (first), his squad, the companions near him
+local function carriers(sav_id)
+	local t, seen = {}, {}
+	local sav = sav_id and level.object_by_id(sav_id)
+	if not sav then
+		return t
+	end
+	local function add(id)
+		local ob = not seen[id] and not J.dead[id] and level.object_by_id(id)
+		if ob and IsStalker(ob) and ob:alive() and (id == sav_id or (not get_object_story_id(id) and not IsWounded(ob))) then
+			seen[id] = true
+			t[#t + 1] = ob
+		end
+	end
+	add(sav_id)
+	if #t == 0 then
+		return t
+	end
+	local sq = get_object_squad(sav)
+	if sq then
+		for m in sq:squad_members() do
+			add(m.id)
+		end
+	end
+	local pos = sav:position()
+	for id in pairs(axr_companions and axr_companions.companion_squads or {}) do
+		local cs = alife_object(id)
+		if cs and cs.squad_members then
+			for m in cs:squad_members() do
+				local ob = level.object_by_id(m.id)
+				if ob and ob:position():distance_to_sqr(pos) < 22500 then  -- 150 m
+					add(m.id)
+				end
+			end
+		end
+	end
+	return t
+end
+
+local function any_alive(list)
+	local c, n = nil, 0
+	for i = 1, #list do
+		if list[i].hp > 0 then
+			n = n + 1
+			if random(n) == 1 then
+				c = list[i]
+			end
+		end
+	end
+	return c
+end
+
+local function volley(from, to)
+	for i = 1, #from do
+		local t = from[i].hp > 0 and any_alive(to)
+		if t then
+			t.dmg = t.dmg + revival_system_fight.hit_of(from[i].power)
+			t.killer = from[i]
+		end
+	end
+end
+
+local function take(list)
+	for i = 1, #list do
+		local f = list[i]
+		f.hp, f.dmg = f.hp - f.dmg, 0
+	end
+end
+
+local function kill_online(ob, killer)
+	local k = killer and level.object_by_id(killer.id)
+	ob:kill(k and k:alive() and k or ob)
+end
+
+-- settles event e: true / false = won / lost, nil when the attackers are gone
+local function fight(e)
+	local sim = alife()
+	local ours = carriers(J.savior)
+	if not sim or #ours == 0 then
+		log("road: no rescuer left to fight")
+		return false
+	end
+	local sq = sim:object(e.id)
+	local mem = sq and sq.squad_members and members(sim, sq)
+	if not mem or #mem == 0 then
+		return nil
+	end
+	local R, E = {}, {}
+	for i = 1, #ours do
+		local ob = ours[i]
+		local id = ob:id()
+		local se = sim:object(id)
+		if se then
+			local p = revival_system_fight.power_se(se) * J.boost
+			local hp = p * max(0.1, ob.health)
+			if ob.invulnerable and ob:invulnerable() then
+				hp = 1e9
+			end
+			R[#R + 1] = { id = id, obj = ob, se = se, power = p, hp = hp, hp0 = hp, dmg = 0 }
+		end
+	end
+	for i = 1, #mem do
+		local se = mem[i]
+		local ob = level.object_by_id(se.id)
+		if not (ob and ob.invulnerable and ob:invulnerable()) then
+			local p = revival_system_fight.power_se(se)
+			E[#E + 1] = { id = se.id, se = se, power = p, hp = p * max(0.1, ob and ob.health or 1), dmg = 0 }
+		end
+	end
+	for _ = 1, ROUNDS do
+		if not any_alive(R) or not any_alive(E) then
+			break
+		end
+		volley(R, E)
+		volley(E, R)
+		take(R)
+		take(E)
+	end
+	local killed, fell, best = 0, 0, nil
+	for i = 1, #E do
+		local f = E[i]
+		if f.hp <= 0 then
+			local se = f.se
+			local st = IsStalker(nil, se:clsid()) and true or false
+			J.kills[#J.kills + 1] = { stalker = st, power = f.power, name = st and se:character_name() or nil }
+			killed = killed + 1
+			local ob = level.object_by_id(f.id)
+			if ob then
+				if ob:alive() then
+					kill_online(ob, f.killer)
+				end
+			elseif se:alive() then
+				se:on_death(f.killer and f.killer.se or se)
+			end
+		end
+	end
+	for i = 1, #R do
+		local f = R[i]
+		if f.hp <= 0 then
+			fell = fell + 1
+			J.dead[f.id] = true
+			kill_online(f.obj, f.killer)
+		else
+			if f.hp < f.hp0 then
+				local h = f.obj.health
+				f.obj:set_health_ex(max(min(h, KEEP), h * f.hp / f.hp0))
+			end
+			best = best or f.id
+		end
+	end
+	J.lost = J.lost + fell
+	log("road: ambush by squad %d, %d of %d enemies killed, %d of %d rescuers lost", e.id, killed, #E, fell, #R)
+	if not best then
+		return false
+	end
+	J.savior = best
+	return true
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- control (core script)
+------------------------------------------------------------------------------------------------------------------
+function stop()
+	J = nil
+	if wnd then
+		local hud = get_hud()
+		if hud then
+			hud:RemoveDialogToRender(wnd)
+		end
+		wnd = nil
+	end
+end
+
+-- c = destination of the carry script; o = {savior, minutes, secs, ambush, range, sneak, sneak_max, fights, boost, debug,
+-- title}. Returns true when the journey is shown (then: update() every tick until it returns an outcome).
+function begin(c, o)
+	stop()
+	local function no(why)
+		if o.debug then
+			revival_system_log.dbg("road: no map (" .. why .. "), black screen only")
+		end
+		return false
+	end
+	local hud = get_hud()
+	local ini = game_ini and game_ini()
+	local way = c.way and ini and full_way(ini, c.way)
+	if not (way and #way >= 2 and hud) then
+		return no("no way")
+	end
+	local g = {}
+	for i = 1, #way do
+		local x, y = project(ini, way[i])
+		if not x then
+			return no(tostring(way[i].level) .. " is not on the global map")
+		end
+		g[i] = { x = x, y = y }
+	end
+	local dev = device()
+	local k = dev.height * 1024 / (dev.width * 768)  -- width of a square, in screen units
+	local zy = ZOOM
+	local zx = zy * k
+	local path, leg_d, len = { { x = g[1].x * zx, y = g[1].y * zy, d = 0 } }, { 0 }, 0
+	for i = 1, #g - 1 do
+		local a, b = g[i], g[i + 1]
+		local dx, dy = (b.x - a.x) * zy, (b.y - a.y) * zy  -- square units
+		local l = sqrt(dx * dx + dy * dy)
+		if l > 1 then
+			local n = max(1, floor(l / 12))
+			local amp = way[i + 1].walk and 0 or min(7, l * 0.05)  -- straight legs: a path, not a ruler line
+			local waves = max(1, floor(l / 90 + 0.5))
+			for s = 1, n do
+				local t = s / n
+				local off = sin(t * pi * waves) * amp
+				local px = a.x * zx + (dx * t - dy / l * off) * k
+				local py = a.y * zy + dy * t + dx / l * off
+				local q = path[#path]
+				local ex, ey = (px - q.x) / k, py - q.y
+				len = len + sqrt(ex * ex + ey * ey)
+				path[#path + 1] = { x = px, y = py, d = len }
+			end
+		end
+		leg_d[i + 1] = len
+	end
+	if len < 8 or #path < 2 then
+		return no("too short")
+	end
+	J = {
+		debug = o.debug, savior = o.savior, boost = o.boost, minutes = o.minutes,
+		min0 = level.get_time_hours() * 60 + level.get_time_minutes(), title = o.title,
+		texture = line_of(ini, "global_map", "texture") or "ui\\ui_global_map",
+		path = path, len = len, k = k, zx = zx, zy = zy, ms = max(3, o.secs) * 1000,
+		volume = (o.volume or 0) * 0.01 * (o.world or 1), zero = vector():set(0, 0, 0), t_snd = 0,
+		d = 0, t = time_global(), S = 1, u = 1 - random(), rate = 0, chance = o.chance, B = 1, B0 = 1, F = 1, cond_n = 0, t_heart = 0,
+		delay = o.delay or 0, extra = 0, state = "walk", events = {}, next = 1, notes = {}, note = 1, kills = {}, lost = 0, dead = {},
+	}
+	local F = o.chance and max(0.001, min(1, o.chance(0)))
+	if F then
+		J.rate, J.F, J.B, J.B0 = -ln(F), F, max(0.01, F), max(0.01, F)
+		log("survival roll: on the way, chance %.0f %%, drawn %.2f", F * 100, J.u)
+	end
+	local sav = o.savior and level.object_by_id(o.savior)
+	if o.ambush and sav and IsStalker(sav) and sav:alive() then
+		find_ambushes(o, sav, way, leg_d)
+	end
+	local n0 = random(NOTES)
+	for i = 1, 3 do
+		J.notes[i] = { d = len * 0.22 * i, n = (n0 + i * 3) % NOTES + 1 }
+	end
+	wnd = RevivalSystemRoad()
+	wnd:Build(J)
+	wnd:Say(tr("start"))
+	hud:AddDialogToRender(wnd)
+	log("road: journey of %d points, %d squads on the way", #way, #J.events)
+	return true
+end
+
+-- every core tick. Returns nil while it runs, then "done", "lost" (ambush) or "died" (survival roll) and the results
+-- {savior, kills, lost, dead, extra (min), S}.
+function update(now)
+	local j = J
+	if not (j and wnd) then
+		return "done"
+	end
+	j.t_begin = j.t_begin or now
+	if now - j.t_begin > j.ms + 18000 + #j.events * 8000 then
+		revival_system_log.err("road: the map did not finish, arriving")
+		return j.res or j.state == "lost" and "lost" or (j.state == "dying" or j.chance and j.S < j.u) and "died" or "done", j
+	end
+	local st = j.state
+	if st == "event" then
+		local e = j.events[j.next]
+		if e.sneak then
+			wnd:Say(tr(e.mutant and "sneak_mutants" or "sneak"))
+			sound("sneak", 0.8)
+			j.next = j.next + 1
+			j.state, j.t = "walk", now
+		elseif not j.said then
+			j.said, j.t_state, j.t_snd = true, now, now + 700
+			sound("alarm", 0.8)
+			wnd:Say(tr(e.mutant and "ambush_mutants" or "ambush"))
+		elseif now - j.t_state >= TALK_MS then
+			j.said = nil
+			j.next = j.next + 1
+			local lost0 = j.lost
+			local won = fight(e)
+			if won then
+				delay(j)
+			end
+			j.state, j.t_state = won == false and "lost" or "hold", now
+			wnd:Say(tr((won == nil and "gone") or (not won and "lost") or (j.lost > lost0 and "won_loss") or "won"))
+		end
+	elseif st == "hold" then
+		if now - j.t_state >= HOLD_MS then
+			j.state, j.t = "walk", now
+		end
+	elseif st == "lost" then
+		if now - j.t_state >= HOLD_MS then
+			fade_out(j, "lost", now)
+		end
+	elseif st == "dying" then
+		if now - j.t_state >= DIE_MS then
+			fade_out(j, "died", now)
+		end
+	elseif st == "fade" then
+		if now - j.t_state >= FADE_MS + 100 then
+			return j.res, j
+		end
+	end
+	return nil
+end

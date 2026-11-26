@@ -1,0 +1,72 @@
+-- Revival System by Expand 1.0.0: optional "Full limb fix" (FOMOD option).
+-- Body Health System (zzz_player_injuries.script, actor_on_hit_callback) moves 8 % of the hits on an arm to the torso and
+-- 25 % of the hits on a leg to the torso or an arm, at random. With this file every hit on a known arm, leg, torso or
+-- head bone hurts that body part. Falls (bone 0), radiation / toxic hits (65535) and bones BHS doesn't know keep
+-- BHS's own handling. Idea from the DOGMA limb allocation fix; this is an own, smaller version.
+-- BHS keeps the chosen limb in a file local (last_damaged_hitbox): it is set through the debug library, found by name.
+-- If anything is missing (BHS, its function, that local, the debug library), BHS is left as it is and one log line says why.
+-- Cost: one table lookup per hit on the player.
+
+local LOG = "[RevivalSystem] full limb fix: "
+local LIMB = {
+	[14] = "head", [15] = "head", [16] = "head", [17] = "head", [18] = "head", [19] = "head",
+	[2] = "torso", [11] = "torso", [12] = "torso", [13] = "torso",
+	[20] = "leftarm", [21] = "leftarm", [22] = "leftarm", [23] = "leftarm", [24] = "leftarm", [25] = "leftarm", [26] = "leftarm",
+	[27] = "leftarm", [28] = "leftarm", [29] = "leftarm", [30] = "leftarm", [31] = "leftarm", [32] = "leftarm",
+	[33] = "rightarm", [34] = "rightarm", [35] = "rightarm", [36] = "rightarm",
+	[3] = "leftleg", [4] = "leftleg", [5] = "leftleg", [6] = "leftleg",
+	[7] = "rightleg", [8] = "rightleg", [9] = "rightleg", [10] = "rightleg",
+}
+
+local function upvalue_index(fn, name)
+	local i = 1
+	while true do
+		local n = debug.getupvalue(fn, i)
+		if not n then
+			return nil
+		end
+		if n == name then
+			return i
+		end
+		i = i + 1
+	end
+end
+
+local function patch()
+	local bhs = rawget(_G, "zzz_player_injuries") or zzz_player_injuries
+	if type(bhs) ~= "table" or type(bhs.actor_on_hit_callback) ~= "function" or type(bhs.health) ~= "table" then
+		printf(LOG .. "Body Health System not found, nothing changed")
+		return
+	end
+	if bhs.__revival_system_limb_fix then
+		return
+	end
+	if bhs.__dogma_damage_location_fix then
+		printf(LOG .. "the DOGMA limb fix is installed, it does the same: ours stays off")
+		return
+	end
+	if not (debug and debug.getupvalue and debug.setupvalue) then
+		printf(LOG .. "no debug library, nothing changed")
+		return
+	end
+	local orig = bhs.actor_on_hit_callback
+	local idx = upvalue_index(orig, "last_damaged_hitbox")
+	if not idx then
+		printf(LOG .. "this Body Health System has no last_damaged_hitbox, nothing changed")
+		return
+	end
+	bhs.actor_on_hit_callback = function(bone_id, ...)
+		local limb = LIMB[bone_id]
+		if limb and bhs.health[limb] ~= nil then
+			debug.setupvalue(orig, idx, limb)  -- read and cleared by recieved_damage right after this call
+			return
+		end
+		return orig(bone_id, ...)
+	end
+	bhs.__revival_system_limb_fix = true
+	printf(LOG .. "on")
+end
+
+function on_game_start()
+	patch()
+end

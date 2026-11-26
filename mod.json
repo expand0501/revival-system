@@ -1,0 +1,30 @@
+{
+  "name": "Revival System",
+  "version": "1.0.0",
+  "zip": "Revival_System_by_Expand_{version}",
+  "versionFiles": [
+    "src/README_EN.txt",
+    "src/README_RU.txt",
+    "src/gamedata/scripts/aaa_revival_system.script",
+    "src/gamedata/scripts/revival_system_fight.script",
+    "src/gamedata/configs/text/eng/ui_st_revival_system_mcm.xml",
+    "src/gamedata/configs/text/rus/ui_st_revival_system_mcm.xml",
+    "src/gamedata/configs/text/eng/st_revival_system.xml",
+    "src/gamedata/configs/text/rus/st_revival_system.xml",
+    "tools/strings.py",
+    "src/gamedata/scripts/revival_system_items.script",
+    "src/gamedata/scripts/revival_system_carry.script",
+    "src/gamedata/scripts/revival_system_road.script",
+    "src/gamedata/scripts/revival_system_paths.script",
+    "src/gamedata/scripts/revival_system_grid.script",
+    "tools/build_revival_paths.py",
+    "src/gamedata/scripts/revival_system_dialog.script",
+    "src/gamedata/scripts/revival_system_places.script",
+    "src/gamedata/scripts/revival_system_log.script",
+    "src/gamedata/scripts/revival_system_shots.script",
+    "src/gamedata/scripts/modxml_revival_system.script",
+    "src/01 Full limb fix/gamedata/scripts/revival_system_limb_fix.script",
+    "src/fomod/info.xml",
+    "src/fomod/ModuleConfig.xml"
+  ]
+}

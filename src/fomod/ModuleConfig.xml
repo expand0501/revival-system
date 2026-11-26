@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>Revival System by Expand 1.0.0</moduleName>
+  <requiredInstallFiles>
+    <folder source="gamedata" destination="gamedata" priority="0" />
+    <file source="README_EN.txt" destination="README_EN.txt" priority="0" />
+    <file source="README_RU.txt" destination="README_RU.txt" priority="0" />
+    <file source="LICENSE_The_Long_Road_Ahead.txt" destination="LICENSE_The_Long_Road_Ahead.txt" priority="0" />
+  </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Revival System">
+      <optionalFileGroups order="Explicit">
+        <group name="Main files" type="SelectAll">
+          <plugins order="Explicit">
+            <plugin name="Revival System">
+              <description>Always installed. When you would die, nearby companions, friendly and sometimes neutral stalkers can fight for you, carry you to a safe place and revive you. Settings in MCM.
+
+Устанавливается всегда. Когда вы должны умереть, спутники, дружественные и иногда нейтральные сталкеры рядом могут сразиться за вас, отнести в безопасное место и спасти. Настройки в MCM.</description>
+              <typeDescriptor>
+                <type name="Required" />
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Options" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Full limb fix for Body Health System">
+              <description>Optional. Body Health System sometimes moves a hit on an arm or leg to the torso or another limb at random. With this option every hit on an arm, leg, torso or head hurts that body part, in the whole game (not only when you are knocked down). Falls and radiation keep BHS's own handling. Changes game balance a little. Without it, Revival System only fixes the hit that knocks you down (MCM). Skipped by itself if the DOGMA limb fix is installed.
+
+Необязательно. Body Health System иногда случайно переносит попадание в руку или ногу на торс или другую часть тела. С этой опцией каждое попадание в руку, ногу, торс или голову ранит именно эту часть тела, во всей игре (не только в нокауте). Падения и радиация обрабатываются как в BHS. Немного меняет баланс. Без неё Revival System исправляет только свалившее вас попадание (MCM). Отключается сама, если установлено исправление частей тела из DOGMA.</description>
+              <files>
+                <folder source="01 Full limb fix\gamedata" destination="gamedata" priority="1" />
+              </files>
+              <typeDescriptor>
+                <type name="Optional" />
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>

@@ -1,0 +1,658 @@
+--[[
+	scheme_type: generic
+	Revival System by Expand: the savior runs to the knocked-down player and kneels next to him (mode "help"), or an
+	enemy finishes the player off (mode "finish", 0.6.2).
+
+	Finish mode copies the engine's own kill-wounded behavior (stalker_kill_wounded_actions.cpp: walk up to the
+	wounded, stop within 3 m, aim, say the "kill wounded" line, wait for it to end, one aimed shot), which only ever
+	targets a wounded stalker (CStalkerPropertyEvaluatorEnemyWounded casts the enemy to CAI_Stalker), and Lua
+	xrs_kill_wounded (off in G.A.M.M.A.: LSZ AI Tweaks wins with enable = false). The script states are the ones
+	xrs_kill_wounded uses ("assault" / "raid" to get there, "threat" to aim, "threat_sniper_fire" to shoot). The core
+	script watches for the shot and kills the player itself (the player is in runtime god mode while down).
+
+	Registered by aaa_revival_system.on_game_start with LoadScheme (the same way modules.script registers vanilla's
+	generic schemes, e.g. xr_help_wounded, which this one is modelled on). Every stalker's planner gets one evaluator
+	and one action; the action is preferred over the "alife" action and the state manager's own action while the
+	evaluator is true, exactly as help_wounded does it. Combat is never blocked.
+
+	Why it can't take an NPC over for good (Expand: every risk handled without exception):
+	* The evaluator is true for ONE npc id only (target_id, module state, never saved), and only while that NPC is
+	  alive, not wounded, has no enemy and no danger. Combat and wounded behavior always win, danger too except for the
+	  savior's run after the fight and his kneeling (0.6.47 / 0.6.58, Expand's OK: grenades only, see on_eval_danger).
+	* The core script clears target_id on every way a rescue ends (blackout, quick revival, cleanup on death / load /
+	  level change / quitting, a stuck or timed-out run). A load restarts nothing here either: module state starts
+	  empty, so after any load the evaluator is false for everyone. The planner then leaves the action by itself and
+	  finalize() gives the NPC's movement back (desired position and direction cleared).
+	* Saving is blocked while a rescue runs (aaa_revival_system on_before_save_input / autosave), so this state never
+	  reaches a save file.
+	* Story NPCs other than companions are never sent (the core script checks it before set_target).
+	* Cost: for every other NPC, evaluate() is one comparison of two numbers (target_id is nil outside rescues).
+--]]
+
+local EVA_ID = 197120   -- planner ids: unused by vanilla, GAMMA and the installed mods (checked 0.6.0)
+local ACT_ID = 197120
+local ARRIVE = 2.5      -- m: close enough, kneel (same as ARRIVE_DIST of the core, 0.6.5)
+local ARRIVE_END = 4.0  -- m: at the end of his path (the player's node was not reachable) he kneels up to this far
+local LOOK_Y = 0.3      -- m above the player's feet: where the savior looks while kneeling
+-- 0.6.58 (Expand: he should kneel closer to the camera; before, he knelt where he came within ARRIVE, about 2.0 m).
+-- 0.6.59 (Expand): 1.2 m from his feet to the camera. An exact position (set_desired_position): an AI node is 0.7 m wide and
+-- he always ends in its middle (measured 1.2 or 1.8 m).
+local spot_d = 1.12     -- m from the camera to his spot in front of it, the camera's height included (find_spot); MCM "kneel_dist" (0.8.0)
+local CAM_H = 0.6       -- m: the lying camera above the node (measured 0.62), when it can't be read
+local SPOT_NEAR = 0.04  -- m from the spot: he is there
+local SPOT_END = 0.3    -- m from the spot: he is there when his path is over
+local CELL = 0.35       -- m: half an AI node, the spot has to be inside the node found for it
+local close_d = 1.05    -- m on the ground to the camera: near enough to kneel without a spot (set_options)
+local CLOSE_MAX = 2500  -- ms from ARRIVE to the kneeling at most, wherever he is by then
+-- Our own kneel state (0.6.11): xAGNA (an extra mod in Expand's build) rewrites vanilla's "help_victim_1" to a
+-- standing posture and its "cr_medical_1" animation to a standing medkit use, so the savior stood. This state and
+-- its animation are copies of vanilla's (state_lib.script / state_mgr_animation_list.script of Anomaly 1.5.3) under
+-- our own names, added to the tables once (nothing of theirs is changed), without vanilla's help_wounded callback.
+-- The clips are in the game's stalker_scripts_animation.omf (also in xAGNA's copy, checked 0.6.11).
+local KNEEL = "revival_system_kneel"
+local kneel_state = nil  -- the state name to use, set on first use
+local max, min = math.max, math.min
+
+-- MCM "kneel_dist" (m, the core's load_settings); read when his run ends at the player (find_spot)
+function set_options(dist)
+	spot_d = max(1, min(1.8, tonumber(dist) or 1.12))
+	close_d = (spot_d * spot_d - CAM_H * CAM_H) ^ 0.5 + 0.104  -- 1.05 at 1.12
+end
+
+local function get_kneel_state()
+	if kneel_state then
+		return kneel_state
+	end
+	local states = state_lib and state_lib.states
+	local anims = state_mgr_animation_list and state_mgr_animation_list.animations
+	if type(states) == "table" and type(anims) == "table" and move and anim then
+		if not anims[KNEEL] then
+			anims[KNEEL] = {
+				prop = { maxidle = 1, sumidle = 1, rnd = 100 },
+				into = { [0] = { "cr_raciya_0_draw_0", { a = "medkit_script" }, "dinamit_1" } },
+				out  = { [0] = { "cr_raciya_0_hide_0", { d = "medkit_script" }, "cr_raciya_0_hide_1" } },
+				idle = nil,
+				rnd  = nil,
+			}
+		end
+		if not states[KNEEL] then
+			states[KNEEL] = { weapon = "strapped", movement = move.stand, mental = anim.danger, bodystate = move.crouch,
+				animstate = nil, animation = KNEEL }
+		end
+		kneel_state = KNEEL
+	else
+		printf("[RevivalSystem] ! state tables missing: the savior uses vanilla help_victim_1")
+		kneel_state = "help_victim_1"
+	end
+	return kneel_state
+end
+
+local FINISH_DIST = 3.0  -- m: the engine's kill-wounded stops within 3 m
+local FINISH_RUN = 6     -- m: farther away he runs (state_run_min_distance of xrs_kill_wounded in G.A.M.M.A.)
+local AIM_MIN = 1000     -- ms aiming at least before the shot
+local AIM_MAX = 12000    -- ms: shoots even if the voice line still plays (longest installed line: 9.7 s)
+local SHOT_Y = 0.4       -- m above the player's feet: where he aims on the way / without the camera below
+local CAM_MAX = 2.0      -- m: the camera counts as the player's eyes this close to his feet (0.6.15)
+
+local target_id = nil   -- the one NPC that runs to the player (nil = none)
+local target_vid = nil  -- the player's level vertex when the run started
+local mode = "help"     -- "help" / "finish" / "stay" (0.6.41: stands where he is while the player wakes up)
+local phase = nil       -- finish mode: "approach" / "aim" / "fire"
+local sent_vid = nil    -- the vertex he was sent to last (debug log)
+local kneeling = false  -- he kneels (0.6.58)
+local spot_dist = nil   -- m from his spot when he started to kneel (debug log)
+local here = false      -- the core says he is next to the player (0.6.58): he kneels up to ARRIVE_END away
+local ended = nil       -- the animation his run ended, until the core has logged it (stop_animation)
+
+-- 0.6.28: vanilla post_combat_idle.script (installed on every stalker by xr_motivator) replaces the planner's
+-- "enemy" property: after the NPC loses his enemy it stays true for 20-25 s (st.timer) while he hides and idles in
+-- the combat planner. The enemies forget the player when he goes down, so a finisher (or a savior right after a
+-- fight) stood in that wait and our action, which needs "no enemy", never ran (Expand's 0.6.27 test: action 89 =
+-- combat planner, three finishers "made no progress"). timer = 0 ends the wait the way that script ends it itself
+-- (its sudden_attack fix); a new enemy sets it back to nil there, so real combat is untouched. Called at
+-- set_target and on every core tick (500 ms) while the run lasts.
+function end_post_combat(id)
+	local st = id and db.storage[id]
+	local pcw = st and st.post_combat_wait
+	local t = pcw and pcw.timer
+	if type(t) == "number" and t > 0 then
+		pcw.timer = 0
+		return true
+	end
+	return false
+end
+
+-- 0.6.59 (Expand saw a savior switch his weapon very fast for 8 s instead of running; AlifeTactics, optional): its timer sets
+-- the state of an NPC ("raid", gun in hand) every 0.2 s while a combat maneuver of his is open (up to 8 s), also under
+-- another action (at_maneuvers.run_maneuver). Ended with its own function, only while he has no enemy. Returns true when one
+-- was open.
+function end_maneuver(id)
+	local core, man = at_core, at_maneuvers
+	if not (id and core and man and core.get_combat_record and man.clear_npc) then
+		return false
+	end
+	local npc = level.object_by_id(id)
+	if not (npc and IsStalker(npc) and npc:alive()) or IsWounded(npc) then
+		return false
+	end
+	local be = npc:best_enemy()
+	if be and not IsWounded(be) then
+		return false
+	end
+	local rec = core.get_combat_record(id)
+	if not (rec and (rec.gate or rec.maneuver)) then
+		return false
+	end
+	man.clear_npc(npc, rec, "revival_system", time_global())
+	return true
+end
+
+-- 0.6.47 (Expand: the savior ignores danger, except grenades, while he runs to the player). Automatic test 2026-11-24:
+-- "danger" stayed on (planner action 188113, cause unknown), he walked away or stood for 8 s and the run was given up.
+-- Public callback of xr_danger (vanilla, Stealth Overhaul, G.A.M.M.A. AI Rework, AlifeTactics): ret_value = false = no
+-- danger. Registered only while such a run lasts. Enemies, wounds and grenades win as always.
+local no_danger = false  -- the target's run ignores danger now
+
+local function on_eval_danger(npc, flags)
+	if not no_danger or target_id == nil or not (npc and flags) or npc:id() ~= target_id then
+		return
+	end
+	local bd = npc:best_danger()
+	if bd and bd:type() == danger_object.grenade then
+		return
+	end
+	flags.ret_value = false
+end
+
+-- on for the run and (0.6.58, Expand) the kneeling: clear() / set_target() on every end turn it off
+function ignore_danger(on)
+	on = on and true or false
+	if on == no_danger then
+		return
+	end
+	no_danger = on
+	if on then
+		RegisterScriptCallback("npc_on_eval_danger", on_eval_danger)
+	else
+		UnregisterScriptCallback("npc_on_eval_danger", on_eval_danger)
+	end
+end
+
+-- Called by the core script. m: "help" (default), "finish" or "stay".
+function set_target(id, vid, m)
+	ignore_danger(false)
+	sent_vid, ended, here, kneeling = nil, nil, false, false
+	target_id = id
+	target_vid = vid
+	mode = (m == "finish" or m == "stay") and m or "help"
+	phase = mode == "finish" and "approach" or nil
+	end_post_combat(id)
+	end_maneuver(id)
+end
+
+function clear()
+	ignore_danger(false)
+	sent_vid, ended, here, kneeling = nil, nil, false, false
+	target_id = nil
+	target_vid = nil
+	mode = "help"
+	phase = nil
+end
+
+function target()
+	return target_id
+end
+
+-- 0.6.58: the core measured him within its arrive distance. He is measured again here on his next update: a savior just
+-- outside ARRIVE by then kept "run" and never knelt (automatic tests 2026-11-24: 2.5 m, 3.0 m).
+function arrived()
+	here = true
+end
+
+-- he kneels next to the player
+function kneels()
+	return kneeling
+end
+
+-- for the debug log: the m he was from his exact spot when he began to kneel, "none" without one
+function spot_error()
+	return spot_dist and string.format("%.2f m, path over %s, %d ms", spot_dist[1], spot_dist[2], spot_dist[3]) or "none"
+end
+
+function sent_vertex()
+	return sent_vid
+end
+
+-- 0.6.53 (automatic tests 2026-11-24: the savior stood still for 8 s, script state "run", movement type "stand"; the
+-- resend of 0.6.50, the "rush" state of 0.6.51 and the flag clear of 0.6.52 did not help and are gone): his state manager
+-- was at step 4 (locked_animation), later 72 (animation_stop): a script animation has to end before "run" can start.
+-- The log named them: "search_corpse" (looting) and "bloodsucker_search" (danger). See stop_animation.
+local function anim_text(a)
+	local s = a and a.states
+	if not s then
+		return "none"
+	end
+	return string.format("%s -> %s, marker %s", tostring(s.current_state), tostring(s.target_state), tostring(s.anim_marker))
+end
+
+-- what may hold him, for the debug log (marker: 1 in, 2 out, 3 idle)
+function lock_text(npc)
+	local st = db.storage[npc:id()]
+	local sm = st and st.state_mgr
+	if not sm then
+		return "no state manager"
+	end
+	local p = sm.planner
+	local step = p and p:initialized() and p:current_action_id() or nil
+	return string.format("combat %s, alife %s, step %s, turning %s, animation %s, animstate %s, played %s, logic %s",
+		tostring(sm.combat), tostring(sm.alife), tostring(step), tostring(npc:is_body_turning()), anim_text(sm.animation),
+		anim_text(sm.animstate), tostring(npc:animation_count()), tostring(st.active_section))
+end
+
+-- 0.6.54 (Expand's OK): ends the script animation that would keep the savior standing, as vanilla does when an NPC
+-- enters combat (act_state_mgr_to_idle in state_mgr.script). Called when our action starts during the run after the
+-- fight; does nothing without an animation or for our own kneeling.
+local function stop_animation(npc)
+	local st = db.storage[npc:id()]
+	local sm = st and st.state_mgr
+	local a = sm and sm.animation
+	local s = a and a.states
+	if not s or (s.current_state == nil and s.target_state == nil and s.anim_marker == nil) then
+		return
+	end
+	if s.current_state == KNEEL or s.target_state == KNEEL then
+		return
+	end
+	local txt = anim_text(a)
+	npc:clear_animations()
+	sm:set_state("idle", nil, nil, nil, { fast_set = true })
+	a:set_state(nil, true)
+	a:set_control()
+	ended = txt
+end
+
+-- the animation ended since the last call (for the core's debug log), else nil
+function take_ended()
+	local txt = ended
+	ended = nil
+	return txt
+end
+
+-- finish mode: "approach" / "aim" / "fire" (nil outside it)
+function finish_phase()
+	return phase
+end
+
+local function has_enemy(npc)
+	local be = npc:best_enemy()
+	return be and not IsWounded(be) and true or false
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- evaluator
+------------------------------------------------------------------------------------------------------------------
+class "evaluator_revival_help" (property_evaluator)
+function evaluator_revival_help:__init(name, storage, npc_id) super(nil, name)
+	self.st = storage
+	self.npc_id = npc_id
+end
+
+function evaluator_revival_help:evaluate()
+	if target_id == nil or self.npc_id ~= target_id then
+		return false
+	end
+	local npc = self.object
+	if not (npc and npc:alive()) or IsWounded(npc) then
+		return false
+	end
+	if has_enemy(npc) then
+		return false
+	end
+	if xr_danger and xr_danger.has_danger and xr_danger.has_danger(npc) then
+		return false
+	end
+	if mode == "finish" and not npc:best_weapon() then
+		return false
+	end
+	local actor = db.actor
+	return actor and actor:alive() and true or false
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- action
+------------------------------------------------------------------------------------------------------------------
+class "action_revival_help" (action_base)
+function action_revival_help:__init(npc_name, action_name, storage) super(nil, action_name)
+	self.st = storage
+end
+
+function action_revival_help:initialize()
+	action_base.initialize(self)
+	local npc = self.object
+	npc:set_desired_position()
+	npc:set_desired_direction()
+	npc:set_path_type(game_object.level_path)
+	if no_danger and mode == "help" and npc:id() == target_id then  -- the run after the fight only
+		stop_animation(npc)
+	end
+	self.vid = nil
+	self.stay_vid = nil
+	self.kneel = false
+	kneeling = false
+	self.aim = nil
+	self.t_near = nil
+	self.spot_vid, self.spot, self.dest = nil, nil, nil
+	-- interrupted (danger, combat) before the shot: start over; once he fires the core script ends it anyway
+	if mode == "finish" and phase ~= "fire" then
+		phase = "approach"
+	end
+end
+
+-- Once per action run: where the camera lies (the player can't move while down) and the spot in front of it.
+-- vertex_in_direction follows the AI map from the player's node, so nothing is in between; blocked = another node.
+function action_revival_help:find_spot(actor, apos)
+	local dev = device()
+	local cp = dev and dev.cam_pos
+	local dir = cp and cp:distance_to_sqr(apos) <= CAM_MAX * CAM_MAX and dev.cam_dir or nil
+	if dir then
+		self.cam_x, self.cam_z = cp.x, cp.z
+		self.cam_y = cp.y
+	else
+		self.cam_y = nil
+		self.cam_x, self.cam_z = apos.x, apos.z
+	end
+	local dx, dz = dir and dir.x or 0, dir and dir.z or 0
+	if dx * dx + dz * dz < 0.1 then
+		dir = actor:direction()
+		dx, dz = dir.x, dir.z
+	end
+	local k = dx * dx + dz * dz
+	k = k > 0 and 1 / k ^ 0.5 or 0
+	self.dir_x, self.dir_z = dx * k, dz * k
+	self.spot_vid = false
+	local base = target_vid or actor:level_vertex_id()
+	if k == 0 or not base or base >= 4294967295 then
+		return
+	end
+	local bp = level.vertex_position(base)
+	if not bp then
+		return
+	end
+	-- the second pass knows the height of the ground at the spot (a slope: measured 1.27 instead of 1.2 m)
+	local y0, vid, px, pz = bp.y
+	local way = vector()
+	for i = 1, 2 do
+		local h = self.cam_y and self.cam_y - y0 or CAM_H
+		if h < 0 or h > 1 then
+			h = CAM_H
+		end
+		local g = max(0, spot_d * spot_d - h * h) ^ 0.5  -- on the ground
+		px, pz = self.cam_x + self.dir_x * g, self.cam_z + self.dir_z * g
+		local x, z = px - bp.x, pz - bp.z
+		vid = level.vertex_in_direction(base, way:set(x, 0, z), (x * x + z * z) ^ 0.5)
+		if not vid or vid >= 4294967295 or vid == base then
+			return
+		end
+		local p = level.vertex_position(vid)
+		if not p then
+			return
+		end
+		x, z = px - p.x, pz - p.z
+		local y = p.y - apos.y
+		if x < -CELL or x > CELL or z < -CELL or z > CELL or y < -0.8 or y > 0.8 then
+			return
+		end
+		y0 = p.y
+	end
+	self.spot_vid = vid
+	self.spot = vector():set(px, y0, pz)
+end
+
+-- near the player (d2 = squared distance to his feet): kneel now?
+function action_revival_help:close_enough(npc, d2)
+	if d2 > ARRIVE_END * ARRIVE_END then
+		return false
+	end
+	if here or self.kneel then
+		return true
+	end
+	local sp = self.spot and self.dest == self.spot_vid and self.spot or nil
+	if not sp and self.dest and npc:level_vertex_id() == self.dest then
+		return true
+	end
+	if d2 > ARRIVE * ARRIVE then
+		return false
+	end
+	local now = time_global()
+	self.t_near = self.t_near or now
+	if now - self.t_near >= CLOSE_MAX then
+		return true
+	end
+	local p = npc:position()
+	if sp then
+		local x, z = p.x - sp.x, p.z - sp.z
+		local r = npc:path_completed() and SPOT_END or SPOT_NEAR
+		return x * x + z * z <= r * r
+	end
+	local x, z = p.x - self.cam_x, p.z - self.cam_z
+	return x * x + z * z <= close_d * close_d
+end
+
+-- walk / run to the player's node, or to vid_to (only re-sent when the target node changes)
+function action_revival_help:move_to(npc, actor, state, look, vid_to)
+	if npc:path_type() ~= game_object.level_path then
+		npc:set_path_type(game_object.level_path)
+	end
+	local vid = vid_to or target_vid
+	if not vid or vid >= 4294967295 then
+		vid = actor:level_vertex_id()
+	end
+	if vid and vid < 4294967295 and vid ~= self.vid then
+		self.vid = vid
+		self.dest = utils_obj.send_to_nearest_accessible_vertex(npc, vid, "revival_system_help")
+		sent_vid = self.dest
+		if vid_to and self.spot and self.dest == vid_to then
+			npc:set_desired_position(self.spot)  -- inside that node; the engine copies it
+		else
+			npc:set_desired_position()
+		end
+	end
+	if look then
+		state_mgr.set_state(npc, state, nil, nil, { look_position = look }, { fast_set = true })
+	else
+		state_mgr.set_state(npc, state)
+	end
+end
+
+-- Where the player's eyes are while down: the camera (the fall effector lays it near the ground, 0.45 m up), read
+-- once when the finisher stops to aim (Expand, 0.6.15: aim at the real camera). nil if the camera isn't near the
+-- player (another camera mode): then the point above his feet.
+local function camera_aim(apos)
+	local dev = device()
+	local cp = dev and dev.cam_pos
+	if cp and cp:distance_to_sqr(apos) <= CAM_MAX * CAM_MAX then
+		return vector():set(cp.x, cp.y, cp.z)
+	end
+	return nil
+end
+
+function action_revival_help:execute_finish(npc, actor)
+	local apos = actor:position()
+	local aim = self.aim  -- the player can't move while down: computed once per action run
+	if not aim then
+		aim = vector():set(apos.x, apos.y + SHOT_Y, apos.z)
+		self.aim = aim
+	end
+	local now = time_global()
+	if phase == "approach" then
+		local d2 = npc:position():distance_to_sqr(apos)
+		if d2 > FINISH_DIST * FINISH_DIST then
+			self:move_to(npc, actor, d2 > FINISH_RUN * FINISH_RUN and "assault" or "raid", aim)
+			return
+		end
+		-- there: stop on his own node, aim and say the line
+		self.vid = npc:level_vertex_id()
+		utils_obj.send_to_nearest_accessible_vertex(npc, self.vid, "revival_system_help")
+		phase = "aim"
+		self.t_aim = now
+		aim = camera_aim(apos) or aim
+		self.aim = aim
+		if xr_sound and xr_sound.set_sound_play then
+			xr_sound.set_sound_play(npc:id(), "kill_wounded")
+		end
+	end
+	if phase == "aim" then
+		state_mgr.set_state(npc, "threat", nil, nil, { look_position = aim }, { fast_set = true })
+		local waited = now - (self.t_aim or now)
+		-- 0.6.43: ask the engine for his voice, like its own kill-wounded: set_sound_play returns no sound object for
+		-- NPC themes (their snd_obj is never set), so he never waited. Starts 0.06 s late: AIM_MIN covers that.
+		local talking = waited >= AIM_MIN and (npc:active_sound_count() or 0) > 0
+		if waited >= AIM_MAX or (waited >= AIM_MIN and not talking) then
+			phase = "fire"
+		end
+		return
+	end
+	if phase == "fire" then
+		state_mgr.set_state(npc, "threat_sniper_fire", nil, nil, { look_position = aim }, { fast_set = true })
+	end
+end
+
+function action_revival_help:execute()
+	action_base.execute(self)
+	local npc = self.object
+	local actor = db.actor
+	if not (npc and actor) then
+		return
+	end
+	if mode == "finish" then
+		self:execute_finish(npc, actor)
+		return
+	end
+	local apos = actor:position()
+	if mode == "stay" then
+		local own = npc:level_vertex_id()
+		if not self.stay_vid and own and own < 4294967295 then
+			self.stay_vid = own
+			npc:set_desired_position()
+			if npc:path_type() ~= game_object.level_path then
+				npc:set_path_type(game_object.level_path)
+			end
+			utils_obj.send_to_nearest_accessible_vertex(npc, own, "revival_system_help")
+		end
+		if state_mgr.get_state(npc) ~= "wait" then
+			local look = vector():set(apos.x, apos.y + LOOK_Y, apos.z)
+			state_mgr.set_state(npc, "wait", nil, nil, { look_position = look }, { fast_set = true })
+		end
+		return
+	end
+	local d2 = npc:position():distance_to_sqr(apos)
+	if self.spot_vid == nil then
+		self:find_spot(actor, apos)
+	end
+	if self:close_enough(npc, d2) then
+		kneeling = true
+		-- set again if anything changed his state (the state manager keeps it otherwise)
+		local st = get_kneel_state()
+		if not self.kneel or state_mgr.get_state(npc) ~= st then
+			if not self.kneel then
+				local sp, p = self.spot, npc:position()
+				spot_dist = sp and { ((p.x - sp.x) ^ 2 + (p.z - sp.z) ^ 2) ^ 0.5, tostring(npc:path_completed()),
+					time_global() - (self.t_near or time_global()) } or nil
+			end
+			self.kneel = true
+			local look = vector():set(self.cam_x, apos.y + LOOK_Y, self.cam_z)
+			state_mgr.set_state(npc, st, nil, nil, { look_position = look }, { fast_set = true })
+		end
+		return
+	end
+	self.kneel = false
+	kneeling = false
+	self:move_to(npc, actor, "run", nil, self.spot_vid or nil)
+end
+
+function action_revival_help:finalize()
+	local npc = self.object
+	if npc then
+		npc:set_desired_position()
+		npc:set_desired_direction()
+	end
+	self.vid = nil
+	self.kneel = false
+	self.aim = nil
+	action_base.finalize(self)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- binder (called by modules.enable_generic_schemes for every stalker)
+------------------------------------------------------------------------------------------------------------------
+function setup_generic_scheme(npc, ini, scheme, section, stype, temp)
+	xr_logic.assign_storage_and_bind(npc, ini, "revival_system_help", section, temp)
+end
+
+function add_to_binder(npc, ini, scheme, section, storage, temp)
+	if not npc then
+		return
+	end
+	local manager = npc:motivation_action_manager()
+	if not manager then
+		return
+	end
+	if (not npc:alive()) or character_community(npc) == "zombied" or npc:section() == "actor_visual_stalker" then
+		manager:add_evaluator(EVA_ID, property_evaluator_const(false))
+		temp.needs_configured = false
+		return
+	end
+	local evaluator = evaluator_revival_help("revival_system_help", storage, npc:id())
+	temp.action = action_revival_help(npc:name(), "action_revival_help", storage)
+	if not (evaluator and temp.action) then
+		return
+	end
+	manager:add_evaluator(EVA_ID, evaluator)
+	temp.action:add_precondition(world_property(stalker_ids.property_alive, true))
+	temp.action:add_precondition(world_property(stalker_ids.property_enemy, false))
+	temp.action:add_precondition(world_property(stalker_ids.property_danger, false))
+	temp.action:add_precondition(world_property(EVA_ID, true))
+	temp.action:add_effect(world_property(EVA_ID, false))
+	manager:add_action(ACT_ID, temp.action)
+end
+
+function configure_actions(npc, ini, scheme, section, stype, temp)
+	if not npc then
+		return
+	end
+	local manager = npc:motivation_action_manager()
+	if not (manager and temp.action) then
+		return
+	end
+	if xr_evaluators_id and xr_evaluators_id.sidor_wounded_base then
+		temp.action:add_precondition(world_property(xr_evaluators_id.sidor_wounded_base, false))
+	end
+	-- prefer this action over the NPC's own life (smart terrain jobs, companion following, camps); not over combat
+	-- also over looting corpses / items and helping wounded NPCs, which come right after a fight (0.6.5)
+	local p = { xr_actions_id.state_mgr + 2, xr_actions_id.alife, xr_actions_id.corpse_exist,
+		xr_actions_id.wounded_exist, xr_gather_items and xr_gather_items.actid }
+	-- 0.6.18: also over "meet" (an NPC near the player stops, holsters and waits: a merc finisher stood 3 m away
+	-- with his gun put away) and "abuse", as vanilla xrs_kill_wounded does for meet. Only when the scheme is
+	-- loaded: the engine's action lookup returns the next action for a missing id (lower_bound, no equality check).
+	local loaded = rawget(_G, "schemes")
+	if type(loaded) == "table" then
+		if loaded.meet and xr_actions_id.stohe_meet_base then
+			p[#p + 1] = xr_actions_id.stohe_meet_base + 1
+		end
+		if loaded.abuse and xr_actions_id.abuse_base then
+			p[#p + 1] = xr_actions_id.abuse_base
+		end
+	end
+	for i = 1, #p do
+		local action = p[i] and manager:action(p[i])
+		if action then
+			action:add_precondition(world_property(EVA_ID, false))
+		end
+	end
+end
+
+function reset_generic_scheme(npc, scheme, section, stype, st)
+end
+
+function disable_generic_scheme(npc, scheme, stype)
+end

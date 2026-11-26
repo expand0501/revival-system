@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- Revival System by Expand: the map of the carry (revival_system_road.script). Adapted from The Long Road Ahead by Damage_Zedd
+     (MIT License, LICENSE_The_Long_Road_Ahead.txt). -->
+<w>
+	<back x="0" y="0" width="1024" height="768" stretch="1">
+		<texture>ui\revival_system_black</texture>
+	</back>
+	<world x="0" y="0" width="1024" height="768"/>
+	<map x="0" y="0" width="1024" height="2634" stretch="1">
+		<texture>ui\revival_system_black</texture>
+	</map>
+	<start x="0" y="0" width="24" height="24" stretch="1">
+		<texture>ui_inGame2_PDA_icon_Place_to_rest</texture>
+	</start>
+	<dest x="0" y="0" width="28" height="28" stretch="1">
+		<texture>ui_inGame2_PDA_icon_Primary_mission</texture>
+	</dest>
+	<boot_l x="0" y="0" width="16" height="16" stretch="1" heading="1">
+		<texture x="136" y="4" width="48" height="48">ui\revival_system_road</texture>
+	</boot_l>
+	<boot_r x="0" y="0" width="16" height="16" stretch="1" heading="1">
+		<texture x="192" y="4" width="48" height="48">ui\revival_system_road</texture>
+	</boot_r>
+	<pawn x="0" y="0" width="80" height="80" stretch="1">
+		<texture x="0" y="0" width="128" height="128">ui\revival_system_road</texture>
+	</pawn>
+	<top x="262" y="16" width="500" height="106" stretch="1">
+		<texture r="255" g="255" b="255" a="215">ui\revival_system_black</texture>
+		<title x="10" y="8" width="480" height="20">
+			<text font="letterica18" r="245" g="195" b="75" a="255" align="c"/>
+		</title>
+		<clock x="10" y="32" width="480" height="18">
+			<text font="letterica16" r="220" g="215" b="200" a="255" align="c"/>
+		</clock>
+		<bar_icon x="20" y="53" width="18" height="18" stretch="1">
+			<texture x="176" y="72" width="32" height="32" r="200" g="150" b="60" a="255">ui\revival_system_road</texture>
+		</bar_icon>
+		<bar_label x="46" y="54" width="126" height="18">
+			<text font="letterica16" r="220" g="215" b="200" a="255"/>
+		</bar_label>
+		<bar_back x="172" y="59" width="260" height="8" stretch="1">
+			<texture x="140" y="68" width="24" height="24" r="60" g="58" b="52" a="255">ui\revival_system_road</texture>
+		</bar_back>
+		<bar x="172" y="59" width="1" height="8" stretch="1">
+			<texture x="140" y="68" width="24" height="24" r="200" g="150" b="60" a="255">ui\revival_system_road</texture>
+		</bar>
+		<bar_value x="438" y="54" width="54" height="18">
+			<text font="letterica16" r="220" g="215" b="200" a="255"/>
+		</bar_value>
+		<cond_icon x="20" y="77" width="18" height="18" stretch="1">
+			<texture x="216" y="72" width="32" height="32" r="165" g="45" b="40" a="255">ui\revival_system_road</texture>
+		</cond_icon>
+		<cond_label x="46" y="78" width="126" height="18">
+			<text font="letterica16" r="220" g="215" b="200" a="255"/>
+		</cond_label>
+		<cond_back x="172" y="83" width="260" height="8" stretch="1">
+			<texture x="140" y="68" width="24" height="24" r="60" g="58" b="52" a="255">ui\revival_system_road</texture>
+		</cond_back>
+		<cond x="172" y="83" width="260" height="8" stretch="1">
+			<texture x="140" y="68" width="24" height="24" r="165" g="45" b="40" a="255">ui\revival_system_road</texture>
+		</cond>
+		<cond_value x="438" y="78" width="54" height="18">
+			<text font="letterica16" r="220" g="215" b="200" a="255"/>
+		</cond_value>
+	</top>
+	<bottom x="162" y="662" width="700" height="90" stretch="1">
+		<texture r="255" g="255" b="255" a="215">ui\revival_system_black</texture>
+		<line_1 x="14" y="8" width="672" height="24">
+			<text font="letterica16" r="150" g="146" b="135" a="255"/>
+		</line_1>
+		<line_2 x="14" y="33" width="672" height="24">
+			<text font="letterica16" r="185" g="180" b="165" a="255"/>
+		</line_2>
+		<line_3 x="14" y="58" width="672" height="24">
+			<text font="letterica16" r="235" g="228" b="208" a="255"/>
+		</line_3>
+	</bottom>
+	<fade x="0" y="0" width="1024" height="768" stretch="1">
+		<texture>ui\revival_system_black</texture>
+	</fade>
+</w>

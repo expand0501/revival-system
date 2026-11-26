@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="windows-1251" ?>
+<game_dialogs>
+	<!-- Revival System by Expand: the rescuer, after the wake-up (revival_system_dialog.script) -->
+	<dialog id="revival_system_talk">
+		<phrase_list>
+			<phrase id="0">
+				<script_text>revival_system_dialog.text_story</script_text>
+				<next>1</next>
+				<next>2</next>
+			</phrase>
+			<phrase id="1">
+				<text>st_revival_system_talk_thanks</text>
+				<precondition>revival_system_dialog.is_free</precondition>
+				<action>revival_system_dialog.on_free</action>
+				<action>dialogs.break_dialog</action>
+			</phrase>
+			<phrase id="2">
+				<text>st_revival_system_talk_ask</text>
+				<precondition>revival_system_dialog.is_paid</precondition>
+				<next>3</next>
+			</phrase>
+			<phrase id="3">
+				<script_text>revival_system_dialog.text_price</script_text>
+				<next>4</next>
+				<next>5</next>
+				<next>6</next>
+			</phrase>
+			<phrase id="4">
+				<script_text>revival_system_dialog.text_pay</script_text>
+				<precondition>revival_system_dialog.can_pay</precondition>
+				<action>revival_system_dialog.on_pay</action>
+				<next>7</next>
+			</phrase>
+			<phrase id="5">
+				<script_text>revival_system_dialog.text_debt_offer</script_text>
+				<precondition>revival_system_dialog.can_debt</precondition>
+				<action>revival_system_dialog.on_debt</action>
+				<next>8</next>
+			</phrase>
+			<phrase id="6">
+				<text>st_revival_system_talk_refuse</text>
+				<action>revival_system_dialog.on_refuse</action>
+				<next>9</next>
+			</phrase>
+			<phrase id="7">
+				<text>st_revival_system_talk_paid</text>
+				<next>10</next>
+			</phrase>
+			<phrase id="8">
+				<script_text>revival_system_dialog.text_deadline</script_text>
+				<next>10</next>
+			</phrase>
+			<phrase id="9">
+				<text>st_revival_system_talk_angry</text>
+				<next>10</next>
+			</phrase>
+			<phrase id="10">
+				<text>st_revival_system_talk_bye</text>
+				<action>dialogs.break_dialog</action>
+			</phrase>
+		</phrase_list>
+	</dialog>
+
+	<!-- the same rescuer later, while the debt is open -->
+	<dialog id="revival_system_debt">
+		<phrase_list>
+			<phrase id="0">
+				<script_text>revival_system_dialog.text_debt</script_text>
+				<next>1</next>
+				<next>2</next>
+			</phrase>
+			<phrase id="1">
+				<script_text>revival_system_dialog.text_debt_pay</script_text>
+				<precondition>revival_system_dialog.can_pay_debt</precondition>
+				<action>revival_system_dialog.on_pay_debt</action>
+				<next>3</next>
+			</phrase>
+			<phrase id="2">
+				<text>st_revival_system_debt_later</text>
+				<next>4</next>
+			</phrase>
+			<phrase id="3">
+				<text>st_revival_system_debt_paid</text>
+			</phrase>
+			<phrase id="4">
+				<text>st_revival_system_debt_wait</text>
+			</phrase>
+		</phrase_list>
+	</dialog>
+</game_dialogs>

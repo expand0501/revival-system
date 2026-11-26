@@ -1,0 +1,784 @@
+-- Revival System 1.0.0 by Expand
+-- Step 4: the rescuers carry the player to a sleep place (off screen, under the black screen of the blackout).
+--
+-- pick()   : the destination. Candidates = the sleep places of revival_system_places.script (built-in ones from
+--            configs\misc\revival_system_bases.ltx, shared lists, the player's own list). A place is usable when
+--            none of its owners is hostile to the player or to the savior, and no squad hostile to them (or a mutant
+--            squad) is assigned to a smart terrain within NEAR_SMART m of it (SIMBOARD, read once per rescue) and
+--            really stands there (within LIVING_R m, same level): SIMBOARD keeps a squad at its old smart terrain
+--            until it reaches the next one (smart_terrain on_reach_target), so a squad walking away still counted.
+--            bases_only (no medicine for the cause, Expand): only bases, no safe spots.
+--            Owners "auto" (Expand): the factions of the squads living there right now; a place nobody lives at is a
+--            safe spot. Places on levels behind the Brain Scorcher are skipped while it is on, unless the player is
+--            on that level. Order (Expand, 0.7.2): the nearest place by the way there (on foot since 0.9.2,
+--            revival_system_paths.script; through the level transitions to another level); a base less than 30 % farther than it wins over a safe spot.
+-- travel() : skips game time by the carry distance (as vanilla backpack travel, game_backpack_travel.script) and
+--            teleports the savior's squad (not a companion, no story NPC in it) and, on the same level, the companion
+--            squads to the place. On a level change the game itself takes the companions along (axr_companions).
+-- The player's own teleport (same level: set_actor_position; other level: ChangeLevel) is done by the core script.
+-- A place with a wake-up point puts the player exactly there, facing that way; without one, a base uses its smart
+-- terrain and a safe spot its sleep zone.
+--
+-- Log tag: [RevivalSystem].
+
+local floor, min, max = math.floor, math.min, math.max
+
+local BASES_LTX  = "misc\\revival_system_bases.ltx"
+local ENEMIES    = -1000        -- relation at or below = hostile (game_relations.ENEMIES)
+local NEAR_SMART = 60           -- m: smart terrains this close to a sleep spot count as that base
+local LIVING_R   = 100          -- m: a squad of such a smart terrain counts only when it stands this close
+local BAD_VERTEX = 4294967295
+local NODE_R     = 8            -- m: an AI node this close to the target point counts as "at" it
+local START_MIN  = 10           -- min added to every carry (picking the player up, first aid)
+local MAX_MIN    = 24 * 60      -- longest time skip
+local base_more  = 1.3          -- a base less than this many times as far as the nearest safe spot is preferred (MCM "base_more", set_options; 1.3 since 0.7.3, 1.15 in 0.7.2)
+
+local scorcher = nil  -- level name -> true; read once
+
+local function log(debug, fmt, ...)
+	if debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+local function load_scorcher()
+	if scorcher then
+		return
+	end
+	scorcher = {}
+	local ini = ini_file(BASES_LTX)
+	if ini and ini:section_exist("revival_system_scorcher_levels") then
+		local l = utils_data.collect_section(ini, "revival_system_scorcher_levels", true) or {}
+		for name in pairs(l) do
+			scorcher[name] = true
+		end
+	end
+end
+
+-- community names the engine knows (an unknown name in relation_registry can crash the engine)
+local function valid(f)
+	return f and game_relations and game_relations.is_valid and game_relations.is_valid(f) or false
+end
+
+local function hostile_to_actor(f, actor_comm)
+	local rel = (relation_registry.community_relation(f, actor_comm) or 0)
+		+ (relation_registry.community_goodwill(f, AC_ID) or 0)
+	return rel <= ENEMIES
+end
+
+local function hostile_to(f, comm)
+	if not comm or comm == f or not valid(comm) then
+		return false
+	end
+	return (relation_registry.community_relation(f, comm) or 0) <= ENEMIES
+end
+
+-- smart terrains (SIMBOARD entries {smrt, squads}) grouped by level id
+local function smarts_by_level(gg)
+	local t = {}
+	local board = SIMBOARD
+	if not (board and board.smarts) then
+		return t
+	end
+	for _, v in pairs(board.smarts) do
+		local s = v.smrt
+		local gv = s and s.m_game_vertex_id
+		if gv and gg:valid_vertex_id(gv) then
+			local lid = gg:vertex(gv):level_id()
+			local l = t[lid]
+			if not l then
+				l = {}
+				t[lid] = l
+			end
+			l[#l + 1] = v
+		end
+	end
+	return t
+end
+
+-- level id of a server squad (nil when unknown)
+local function squad_level(sq, gg)
+	local gv = sq.m_game_vertex_id
+	if gv and gg:valid_vertex_id(gv) then
+		return gg:vertex(gv):level_id()
+	end
+	return nil
+end
+
+-- c = candidate; ctx = {actor_comm, sav_comm, sav_squad, comp, gg}; near = smarts of c's level.
+-- Sets c.smart (name of the nearest smart terrain within NEAR_SMART m, for the message) and its position / vertices,
+-- c.living (factions of the squads assigned to those smart terrains, without the savior's squad and companions),
+-- c.mutants (name of a smart terrain with a mutant squad) and c.safe.
+local function scan(c, ctx, near)
+	local r2 = NEAR_SMART * NEAR_SMART
+	local rl2 = LIVING_R * LIVING_R
+	local best_d
+	local living, seen = {}, {}
+	near = near or {}
+	for i = 1, #near do
+		local v = near[i]
+		local s = v.smrt
+		local d = s.position:distance_to_sqr(c.pos)
+		if d < r2 then
+			if not best_d or d < best_d then
+				best_d = d
+				c.smart = s:name()
+				c.smart_pos, c.smart_lvid, c.smart_gvid = s.position, s.m_level_vertex_id, s.m_game_vertex_id
+			end
+			for sq_id in pairs(v.squads or {}) do
+				local sq = sq_id ~= ctx.sav_squad and not ctx.comp[sq_id] and alife_object(sq_id)
+				local f = sq and sq.player_id
+				if f and not (sq.position and squad_level(sq, ctx.gg) == c.lid
+					and sq.position:distance_to_sqr(c.pos) < rl2) then
+					f = nil  -- assigned there, but not there now
+				end
+				if f then
+					if is_squad_monster and is_squad_monster[f] then
+						c.mutants = s:name()
+					elseif not seen[f] then
+						seen[f] = true
+						living[#living + 1] = f
+					end
+				end
+			end
+		end
+	end
+	c.living = living
+	if c.owners == "auto" then
+		c.safe = (#living == 0)
+	else
+		c.safe = (#c.owners == 0)
+	end
+end
+
+-- returns usable, reason
+local function check(c, ctx)
+	if c.mutants then
+		return false, "mutants at " .. c.mutants
+	end
+	local owners = c.owners ~= "auto" and c.owners or {}
+	for i = 1, #owners do
+		local f = owners[i]
+		if valid(f) and (hostile_to_actor(f, ctx.actor_comm) or hostile_to(f, ctx.sav_comm)) then
+			return false, "owner " .. f .. " hostile"
+		end
+	end
+	for i = 1, #c.living do
+		local f = c.living[i]
+		if valid(f) and (hostile_to_actor(f, ctx.actor_comm) or hostile_to(f, ctx.sav_comm)) then
+			return false, f .. " squad living there"
+		end
+	end
+	return true
+end
+
+-- An AI node of the CURRENT level near pos: lvid if its node really lies near pos (level.vertex_position returns
+-- 0,0,0 for an id that is not valid on this level), else the node under pos, else the nearest node within NODE_R
+-- (level.get_nearby_vertices, only in exes that have it). Returns lvid, node position or nil.
+function node_near(pos, lvid)
+	if not pos then
+		return nil
+	end
+	local r2 = NODE_R * NODE_R
+	if lvid and lvid ~= BAD_VERTEX then
+		local vp = level.vertex_position(lvid)
+		if vp and vp:distance_to_sqr(pos) < r2 then
+			return lvid, vp
+		end
+	end
+	local v = level.vertex_id(pos)
+	if v and v ~= BAD_VERTEX then
+		local vp = level.vertex_position(v)
+		if vp and vp:distance_to_sqr(pos) < r2 then
+			return v, vp
+		end
+	end
+	if level.get_nearby_vertices then
+		local best, best_d, best_p
+		for id in pairs(level.get_nearby_vertices(pos, NODE_R) or {}) do
+			local vp = level.vertex_position(id)
+			local d = vp and vp:distance_to_sqr(pos)
+			if d and d < r2 and (not best_d or d < best_d) then
+				best, best_d, best_p = id, d, vp
+			end
+		end
+		if best then
+			return best, best_p
+		end
+	end
+	return nil
+end
+
+-- Where the player is put: the wake-up point when the place has one; else a base at its nearest smart terrain (where
+-- its NPCs live, always reachable; a sleep zone's object position can lie outside the playable area, as the Bar's
+-- did in the first carry test), a safe spot at the sleep zone itself. Sets c.to_pos / c.to_lvid / c.to_gvid; on the
+-- player's level also c.node / c.node_pos (a checked node). Returns false when the player's level has no node near
+-- the place.
+local function resolve(c, gg)
+	if c.exact then
+		c.to_pos, c.to_lvid, c.to_gvid = c.exact, nil, c.gvid
+		if c.same then
+			-- the player goes exactly to the point; the node (if any) is for the squads
+			c.node, c.node_pos = node_near(c.exact, nil)
+			return true
+		end
+		c.to_lvid = gg:vertex(c.to_gvid):level_vertex_id()
+		return true
+	end
+	-- (no "c.to_pos ~= c.pos": the engine's vector has no == operator, comparing two vectors is a Lua error)
+	local at_smart = false
+	if not c.safe and c.smart_pos and c.smart_gvid and gg:valid_vertex_id(c.smart_gvid) then
+		c.to_pos, c.to_lvid, c.to_gvid = c.smart_pos, c.smart_lvid, c.smart_gvid
+		at_smart = true
+	else
+		c.to_pos, c.to_lvid, c.to_gvid = c.pos, c.lvid, c.gvid
+	end
+	if c.same then
+		c.node, c.node_pos = node_near(c.to_pos, c.to_lvid)
+		if not c.node and at_smart then
+			c.to_pos, c.to_lvid, c.to_gvid = c.pos, c.lvid, c.gvid
+			c.node, c.node_pos = node_near(c.pos, c.lvid)
+		end
+		return c.node ~= nil
+	end
+	-- another level: its level graph is not loaded, so use the game vertex's own node (always valid there) for the
+	-- level change; the new level finds the node near to_pos (node_near) when it resumes
+	c.to_lvid = gg:vertex(c.to_gvid):level_vertex_id()
+	return true
+end
+
+-- 0.7.2 (Expand): the way to another level, through the level transition zones of txr_routes.routes (the game's table of
+-- all of them; a mod's additions to it count too). The legs on a level are straight lines. Zone pairs: "gar" to "bar"
+-- number i ends at "bar" to "gar" number i. No zone, no route: the caller falls back to the straight line.
+local LABS = { x8 = "labx8", x16 = "l08u_brainlab", x18 = "l04u_labx18", x19 = "l10u_bunker", jup_u = "jupiter_underground",
+	agr_u = "l03u_agr_underground", sar = "l12u_sarcofag", s_lab = "l12u_control_monolith", w_lab = "l13u_warlab" }
+
+local LAB_WAY = 50  -- m
+
+-- zones = { {lid, pos, from, to, n, d (m from the player, nil = not reachable)} }; blocked(lid) = no way through it
+local function measure(alid, apos, gg, blocked)
+	local routes = txr_routes and txr_routes.routes
+	local sim = alife()
+	local zones, by = {}, {}
+	if type(routes) ~= "table" then
+		return zones
+	end
+	for from, dests in pairs(routes) do
+		for to, ids in pairs(dests) do
+			if type(ids) == "table" then
+				local l = {}
+				by[from .. ">" .. to] = l
+				for n = 1, #ids do
+					local id = get_story_object_id(ids[n])
+					local se = id and sim:object(id)
+					local gv = se and se.m_game_vertex_id
+					if gv and gg:valid_vertex_id(gv) then
+						local lid = gg:vertex(gv):level_id()
+						if not blocked(lid) then
+							local z = { lid = lid, pos = se.position, gv = gv, from = from, to = to, n = n }
+							zones[#zones + 1] = z
+							l[#l + 1] = z
+						end
+					end
+				end
+			end
+		end
+	end
+	-- 0.8.3 (Expand): out of a lab the way starts at its exit (the nearest one to the place) on the map outside, plus LAB_WAY: the
+	-- lab's own place on the global map is far from its entrance
+	local aname = sim:level_name(alid)
+	local in_lab = false
+	for _, n in pairs(LABS) do
+		in_lab = in_lab or n == aname
+	end
+	local has_own = false
+	for i = 1, #zones do
+		local z = zones[i]
+		if z.lid == alid then
+			has_own = true
+			z.d = in_lab and LAB_WAY or z.pos:distance_to(apos)
+		end
+	end
+	if not has_own then  -- a lab without zones of its own: out through the entrances to it
+		for i = 1, #zones do
+			local z = zones[i]
+			if LABS[z.to] == aname then
+				z.d = LAB_WAY
+			end
+		end
+	end
+	for _ = 1, #zones do
+		local z
+		for i = 1, #zones do
+			local o = zones[i]
+			if o.d and not o.done and (not z or o.d < z.d) then
+				z = o
+			end
+		end
+		if not z then
+			break
+		end
+		z.done = true
+		local back = by[z.to .. ">" .. z.from]
+		local b = back and back[min(z.n, #back)]
+		if b and (not b.d or z.d < b.d) then
+			b.d, b.prev = z.d, z
+		end
+		for i = 1, #zones do
+			local o = zones[i]
+			if o.lid == z.lid and not o.done then
+				local d = z.d + z.pos:distance_to(o.pos)
+				if not o.d or d < o.d then
+					o.d, o.prev = d, z
+				end
+			end
+		end
+	end
+	zones.in_lab = in_lab or not has_own
+	return zones
+end
+
+local function route_to(zones, lid, pos)
+	local best, bz
+	for i = 1, #zones do
+		local z = zones[i]
+		if z.d and z.lid == lid then
+			local d = z.d + z.pos:distance_to(pos)
+			if not best or d < best then
+				best, bz = d, z
+			end
+		end
+	end
+	return best, bz
+end
+
+-- 0.9.0: the way to c as plain points {lid, level, x, z} for the map and the ambushes (revival_system_road.script)
+local function way_to(sim, c, alid, apos, zones)
+	local function point(lid, p)
+		return { lid = lid, level = sim:level_name(lid), x = p.x, z = p.z }
+	end
+	local t = {}
+	if c.same or not zones.in_lab then  -- out of a lab: from its exit
+		t[1] = point(alid, apos)
+	end
+	if not c.same then
+		local _, z = route_to(zones, c.lid, c.pos)
+		local rev = {}
+		while z and #rev <= #zones do
+			rev[#rev + 1] = z
+			z = z.prev
+		end
+		for i = #rev, 1, -1 do
+			local p = rev[i]
+			if not (zones.in_lab and p.lid == alid) then
+				t[#t + 1] = point(p.lid, p.pos)
+			end
+		end
+	end
+	t[#t + 1] = point(c.lid, c.to_pos or c.pos)
+	return t
+end
+
+-- 0.9.2 (Expand): that way on foot: points with the path's between them (walk = reached on it), length in m
+local function on_foot(way, lab)
+	local t, len = { way[1] }, lab and LAB_WAY or 0
+	for i = 1, #way - 1 do
+		local a, b = way[i], way[i + 1]
+		local walk
+		if a.lid == b.lid then  -- transitions between two maps cost nothing, as in measure()
+			local d, p = revival_system_paths.find(a.level, a.x, a.z, b.x, b.z)
+			if d then
+				walk = true
+				for n = 1, #p, 2 do
+					t[#t + 1] = { lid = a.lid, level = a.level, x = p[n], z = p[n + 1], walk = true }
+				end
+			else
+				d = math.sqrt((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z))
+			end
+			len = len + d
+		end
+		t[#t + 1] = { lid = b.lid, level = b.level, x = b.x, z = b.z, walk = walk }
+	end
+	return t, len
+end
+
+-- places with a known route first, nearest first
+local function before(a, b)
+	if a.routed ~= b.routed then
+		return a.routed
+	end
+	if a.dist ~= b.dist then
+		return a.dist < b.dist
+	end
+	return a.sid < b.sid
+end
+
+-- list sorted by before(), usable(c) -> true / false: the nearest usable place; a safe spot gives way to the nearest
+-- usable base that is less than base_more times as far (Expand, 0.7.2)
+-- real(c), if given, sets c.dist to the way on foot (never shorter than the straight one it is sorted by): only for the
+-- places that can still be the nearest
+function best_place(list, usable, real)
+	local first
+	for i = 1, #list do
+		local c = list[i]
+		while real and c.routed and not c.real do
+			c.real = true
+			real(c)
+			local k = i  -- farther than thought: back to its place in the list
+			while list[k + 1] and before(list[k + 1], c) do
+				list[k] = list[k + 1]
+				k = k + 1
+			end
+			list[k] = c
+			c = list[i]
+		end
+		if first and (c.routed ~= first.routed or c.dist >= first.dist * base_more) then
+			break
+		end
+		if (not first or not c.safe) and usable(c) then
+			if not c.safe then
+				return c
+			end
+			first = c
+		end
+	end
+	return first
+end
+
+-- Returns the destination {sid, name, pos, lvid, gvid, lid, level, same, dist (m), safe, smart, exact, yaw, to_*}
+-- or nil. bases_only: skip safe spots (nobody lives there).
+function pick(savior_id, debug, bases_only)
+	load_scorcher()
+	local sim, gg, actor = alife(), game_graph(), db.actor
+	if not (sim and gg and actor) then
+		return nil
+	end
+	local agv = actor:game_vertex_id()
+	if not (agv and gg:valid_vertex_id(agv)) then
+		err("player has no valid game vertex: not carried")
+		return nil
+	end
+	local alid = gg:vertex(agv):level_id()
+	local apt = gg:vertex(agv):game_point()
+	local apos = actor:position()
+	local radar_off = has_alife_info("bar_deactivate_radar_done")
+
+	local zones = measure(alid, apos, gg, function(lid)
+		return lid ~= alid and not radar_off and scorcher[sim:level_name(lid)] or false
+	end)
+	local list = {}
+	for _, r in ipairs(revival_system_places.records()) do
+		local loc = not r.off and revival_system_places.locate(r)
+		if loc then
+			if scorcher[loc.level] and not radar_off and loc.lid ~= alid then
+				log(debug, "carry: %s skipped (Brain Scorcher, %s)", r.id, loc.level)
+			else
+				local same = (loc.lid == alid)
+				local d = same and apos:distance_to(loc.pos) or (route_to(zones, loc.lid, loc.pos))
+				list[#list + 1] = {
+					routed = d ~= nil,
+					sid = r.id, name = r.name, owners = r.owners, same = same,
+					pos = loc.pos, lvid = loc.lvid, gvid = loc.gvid, lid = loc.lid, level = loc.level,
+					exact = loc.exact and loc.pos or nil, yaw = loc.h,
+					dist = d or apt:distance_to(gg:vertex(loc.gvid):game_point()),
+				}
+			end
+		end
+	end
+	if #list == 0 then
+		log(debug, "carry: no sleep place found")
+		return nil
+	end
+
+	local sav = savior_id and level.object_by_id(savior_id)
+	local sav_comm = sav and IsStalker(sav) and sav:alive() and sav:character_community() or nil
+	local sav_sq = sav and get_object_squad(sav)
+	local comp = axr_companions and axr_companions.companion_squads or {}
+	local ctx = { actor_comm = actor:character_community(), sav_comm = sav_comm, sav_squad = sav_sq and sav_sq.id,
+		comp = comp, gg = gg }
+	local by_level = smarts_by_level(gg)
+	for i = 1, #list do
+		scan(list[i], ctx, by_level[list[i].lid])
+	end
+	table.sort(list, before)
+
+	if debug then
+		local p = {}
+		for i = 1, min(8, #list) do
+			local c = list[i]
+			p[i] = strformat("%s %s m%s%s", c.sid, floor(c.dist), c.safe and "" or " base", c.routed and "" or " (no route)")
+		end
+		log(debug, "carry: nearest of %d (%d transitions): %s", #list, #zones, table.concat(p, ", "))
+	end
+
+	local c = best_place(list, function(c)
+		local ok, why = check(c, ctx)
+		if ok and bases_only and c.safe then
+			ok, why = false, "safe spot, but no medicine: bases only"
+		end
+		if ok and not resolve(c, gg) then
+			ok, why = false, "no AI node near the place"
+		end
+		if not ok then
+			log(debug, "carry: %s skipped (%s)", c.sid, why)
+		end
+		return ok
+	end, function(c)
+		local straight = c.dist
+		local _, d = on_foot(way_to(sim, c, alid, apos, zones), zones.in_lab and not c.same)
+		c.dist = max(straight, d)
+		log(debug, "carry: %s: %.0f m straight, %.0f m on foot", c.sid, straight, c.dist)
+	end)
+	if c then
+		c.way = on_foot(way_to(sim, c, alid, apos, zones), zones.in_lab and not c.same)
+		local p, q = c.pos, c.to_pos
+		log(debug, "carry: to %s (%s, %s, %.0f m, smart %s, living: %s), place at %.1f %.1f %.1f, player to %.1f %.1f %.1f (node %s)",
+			c.sid, c.level, c.safe and "safe spot" or "base", c.dist, tostring(c.smart), table.concat(c.living, ", "),
+			p.x, p.y, p.z, q.x, q.y, q.z, tostring(c.node or c.to_lvid))
+		return c
+	end
+	log(debug, "carry: no usable base or safe spot (savior community %s)", tostring(sav_comm))
+	return nil
+end
+
+local function story_squad(sq)
+	if get_object_story_id(sq.id) then
+		return true
+	end
+	for k in sq:squad_members() do
+		if get_object_story_id(k.id) then
+			return true
+		end
+	end
+	return false
+end
+
+local function skip_time(minutes)
+	local d = floor(minutes / 1440)
+	local h = floor((minutes % 1440) / 60)
+	local m = minutes % 60
+	level.change_game_time(d, h, m)
+	-- as vanilla travel: an emission / psi storm running now is skipped, the weather follows the new time
+	local sm = surge_manager and surge_manager.get_surge_manager and surge_manager.get_surge_manager()
+	if sm then
+		sm.time_forwarded = true
+	end
+	local pm = psi_storm_manager and psi_storm_manager.get_psi_storm_manager
+		and psi_storm_manager.get_psi_storm_manager()
+	if pm then
+		pm.time_forwarded = true
+	end
+	local wm = level_weathers and level_weathers.get_weather_manager and level_weathers.get_weather_manager()
+	if wm and wm.forced_weather_change then
+		wm:forced_weather_change()
+	end
+end
+
+-- game minutes the carry to c takes at speed km/h (MCM carry speed)
+function minutes(c, speed)
+	speed = max(1, tonumber(speed) or 3)
+	return min(MAX_MIN, START_MIN + floor((c and c.dist or 0) / (speed * 1000 / 60) + 0.5))
+end
+
+-- one NPC without a squad, as TeleportSquad does it per member
+local function move_server(id, pos, lvid, gvid)
+	local off = db.offline_objects[id]
+	if off then
+		off.level_vertex_id = nil
+	end
+	db.spawned_vertex_by_id[id] = nil
+	alife():teleport_object(id, gvid, lvid, pos)
+end
+
+-- 0.6.60: where a point lies seen from the player: m on the ground, degrees from where he looks, m higher than he is
+function from_actor(actor, p)
+	local apos, dir = actor:position(), actor:direction()
+	local x, z = p.x - apos.x, p.z - apos.z
+	local d = (x * x + z * z) ^ 0.5
+	local k = d * (dir.x * dir.x + dir.z * dir.z) ^ 0.5
+	local c = k > 0.001 and (x * dir.x + z * dir.z) / k or -1
+	return d, math.deg(math.acos(max(-1, min(1, c)))), p.y - apos.y
+end
+
+-- 0.6.60 (Expand): the savior waits in the player's view; 1.8 m in front since 0.7.1 (was about 2 m)
+local front = 1.8          -- m, MCM "wake_dist" (set_options, 0.8.0)
+local FRONT_TOL, FRONT_DEG, FRONT_Y = 0.1, 40, 1  -- this much nearer (where he knelt) or farther: moved
+
+-- 0.9.10 (Expand): the player turns toward the savior (under the black screen) when he stands more than FRONT_DEG to the
+-- side. Returns the degrees he was off, or nil when nothing was turned.
+function face_savior(id)
+	local actor = db.actor
+	local o = actor and id and level.object_by_id(id)
+	if not (o and o:alive()) then
+		return nil
+	end
+	local p, apos = o:position(), actor:position()
+	local x, z = p.x - apos.x, p.z - apos.z
+	if x * x + z * z < 0.01 then
+		return nil
+	end
+	local _, a = from_actor(actor, p)
+	if a <= FRONT_DEG then
+		return nil
+	end
+	actor:set_actor_direction(math.atan2(x, z))  -- yaw = -getH: the convention of the places' headings
+	return a
+end
+
+-- MCM values (the core's load_settings): base_pct = how much farther a base may be (%), dist = "wake_dist" (m)
+function set_options(base_pct, dist)
+	base_more = 1 + max(0, min(100, tonumber(base_pct) or 30)) / 100
+	front = max(1.2, min(2.5, tonumber(dist) or 1.8))
+end
+
+local function in_front(actor, npc)
+	local d, a, y = from_actor(actor, npc:position())
+	return d >= front - FRONT_TOL and d <= front + FRONT_TOL and a <= FRONT_DEG and y >= -FRONT_Y and y <= FRONT_Y
+end
+
+-- A node from 0.3 m nearer than front up to 4 m from the player, in front of him first. Returns lvid, position or nil.
+local SIDES = { 0, 20, -20, 40, -40, 70, -70, 100, -100, 180 }
+local function beside_actor(actor, npc)
+	local av = actor:level_vertex_id()
+	if not av or av >= BAD_VERTEX then
+		return nil
+	end
+	local apos, dir = actor:position(), actor:direction()
+	local flat = vector():set(dir.x, 0, dir.z)
+	if flat:magnitude() < 0.01 then
+		flat:set(0, 0, 1)
+	end
+	flat:normalize()
+	local exact = vector()
+	local d2_min = (front - 0.3) * (front - 0.3)
+	for i = 1, #SIDES do
+		local v = level.vertex_in_direction(av, vector_rotate_y(flat, SIDES[i]), front + 0.2)
+		if v and v < BAD_VERTEX and v ~= av and (not npc or npc:accessible(v)) then
+			local vp = level.vertex_position(v)
+			local d2 = vp and vp:distance_to_sqr(apos)
+			if d2 and d2 >= d2_min and d2 <= 16 then
+				-- 0.7.1: exactly front m away (a node's middle is up to 0.35 m off), if that point has a node there too
+				local k = front / ((vp.x - apos.x) * (vp.x - apos.x) + (vp.z - apos.z) * (vp.z - apos.z)) ^ 0.5
+				local p = exact:set(apos.x + (vp.x - apos.x) * k, vp.y, apos.z + (vp.z - apos.z) * k)
+				local pv = level.vertex_id(p)
+				local pp = pv and pv < BAD_VERTEX and pv ~= av and (not npc or npc:accessible(pv)) and level.vertex_position(pv)
+				if pp and pp:distance_to_sqr(p) < 0.5 then
+					return pv, exact:set(p.x, pp.y, p.z)
+				end
+				return v, vp
+			end
+		end
+	end
+	return nil
+end
+
+-- Wake-up (0.6.41; in front of him since 0.6.60): the savior next to the player while the screen is black. Online: moved directly; offline:
+-- teleported (with his squad) so that he comes online here, unless sent = already done. A companion told to wait
+-- comes too (he carried the player; his wait has no fixed point), one that may never be teleported does not.
+-- Returns "here" (next to the player), "moved", "sent" (teleported offline) or nil, reason.
+function place_savior(id, sec, sent)
+	local actor, sim = db.actor, alife()
+	local se = id and sim and sim:object(id)
+	if not (actor and se) or not IsStalker(nil, se:clsid()) or not se:alive() or se:section_name() ~= sec then
+		return nil, "gone or dead"
+	end
+	local comp = axr_companions and axr_companions.companion_squads or {}
+	local sq = get_object_squad(se)
+	local is_comp = sq and comp[sq.id] ~= nil
+	if not is_comp and (get_object_story_id(id) or (sq and story_squad(sq))) then
+		return nil, "story NPC"
+	end
+	local o = level.object_by_id(id)
+	if o then
+		if not o:alive() or IsWounded(o) then
+			return nil, "wounded"
+		end
+		local e = o:best_enemy()
+		if e then
+			return nil, strformat("fighting %s", e:id())
+		end
+		if in_front(actor, o) then
+			return "here"
+		end
+		local v, vp = beside_actor(actor, o)
+		if not vp then
+			if o:position():distance_to_sqr(actor:position()) <= 16 then
+				return "here"
+			end
+			return nil, "no free node next to you"
+		end
+		if db.offline_objects[id] then
+			db.offline_objects[id].level_vertex_id = v
+		end
+		o:set_npc_position(vp)
+		return "moved"
+	end
+	if sent then
+		return nil, "not online yet"
+	end
+	if is_comp and se_load_var(id, se:name(), "companion_cannot_teleport") then
+		return nil, "companion that can't be teleported"
+	end
+	local v, vp = beside_actor(actor, nil)
+	local gv = actor:game_vertex_id()
+	if not (v and gv and game_graph():valid_vertex_id(gv)) then
+		return nil, "no free node next to you"
+	end
+	if sq then
+		TeleportSquad(sq, vp, v, gv)
+	else
+		move_server(id, vp, v, gv)
+	end
+	return "sent"
+end
+
+-- Skips the time and moves the savior's squad (and on the same level the companions) to c.
+-- speed = MCM carry speed (km/h). Returns the minutes skipped.
+-- extra = game min lost in fights on the way (0.9.6)
+function travel(c, speed, savior_id, debug, extra)
+	speed = max(1, tonumber(speed) or 3)
+	local minutes = min(MAX_MIN, minutes(c, speed) + (extra or 0))
+	skip_time(minutes)
+
+	-- squads: on this level the checked node; on another level the game vertex's own point and node (a valid pair)
+	local pos, lvid, gvid
+	if c.same then
+		pos, lvid, gvid = c.node_pos, c.node, c.to_gvid
+	else
+		local gg = game_graph()
+		local vx = gg:vertex(c.to_gvid)
+		pos, lvid, gvid = vx:level_point(), vx:level_vertex_id(), c.to_gvid
+	end
+	if not (pos and lvid) then
+		return minutes
+	end
+	local comp = axr_companions and axr_companions.companion_squads or {}
+	local sav = savior_id and level.object_by_id(savior_id)
+	local sq = sav and get_object_squad(sav)
+	if sq and not comp[sq.id] then
+		if story_squad(sq) then
+			log(debug, "carry: savior's squad %d has a story NPC, not moved", sq.id)
+		else
+			TeleportSquad(sq, pos, lvid, gvid)
+			log(debug, "carry: savior's squad %d moved", sq.id)
+		end
+	elseif sav and not sq and IsStalker(sav) and sav:alive() and not get_object_story_id(savior_id) then
+		-- 0.6.41: an NPC without a squad (spawned alone) was left behind
+		move_server(savior_id, pos, lvid, gvid)
+		log(debug, "carry: savior %d has no squad, moved alone", savior_id)
+	end
+	if c.same and axr_companions and axr_companions.companion_squad_can_teleport then
+		for id in pairs(comp) do
+			local cs = alife_object(id)
+			if cs and cs.commander_id and axr_companions.companion_squad_can_teleport(cs) then
+				TeleportSquad(cs, pos, lvid, gvid)
+			end
+		end
+	end
+	log(debug, "carry: %d min skipped (%.0f m at %d km/h)", minutes, c.dist, speed)
+	return minutes
+end

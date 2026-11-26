@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- Revival System by Expand: full-screen black layer drawn over the whole HUD while the player is carried and on a black
+     death screen (0.6.37), where it also holds the death reason. -->
+<w>
+	<black x="0" y="0" width="1024" height="768" stretch="1">
+		<texture>ui\revival_system_black</texture>
+	</black>
+	<reason x="112" y="300" width="800" height="120" complex_mode="1">
+		<text font="graffiti32" r="220" g="60" b="50" a="255" align="c"/>
+	</reason>
+</w>

@@ -1,0 +1,105 @@
+-- Revival System 1.0.0 by Expand
+-- DXML (part of the modded exes): our own message static in ui\ui_custom_msgs.xml, without shipping that file
+-- (several G.A.M.M.A. mods replace it). The game's "gameplay_notification" (actor_menu.set_msg) is one line of
+-- 630 x 30 without word wrap, so a long message after waking ran past the screen edges (0.6.10, Expand).
+-- complex_mode on the static's own node wins over its text node (CUIXmlInit::InitStatic reads it after InitText),
+-- so the text wraps inside the width. aaa_revival_system shows it only once this callback added it (ready()), and
+-- falls back to actor_menu.set_msg otherwise (AddCustomStatic of a missing node would fail an engine assert).
+
+local added = false
+local checked = false
+
+-- 0.6.30: loading a save of the same map (no "Destroying level" in the log) loads all scripts again but keeps the HUD
+-- with its parsed ui_custom_msgs.xml: our nodes are there, but this callback did not run for the new scripts, so
+-- "added" was false and every message used the game's bottom line. Then the file is read once more through the
+-- engine's own loader (DXML included, so it gives what the HUD holds) and the nodes are looked up; only when a
+-- message is about to be shown, once per script load. A missing node stays false (AddCustomStatic would assert).
+function ready()
+	if not (added or checked) then
+		checked = true
+		local xml = CScriptXmlInit()
+		xml:ParseFile("ui_custom_msgs.xml")
+		added = xml:NodeExist("revival_system_msg", 0) and xml:NodeExist("revival_system_reason", 0) or false
+		if not added then
+			printf("[RevivalSystem] ! message nodes not found in ui_custom_msgs.xml (DXML)")
+		end
+	end
+	return added
+end
+
+-- MCM "Hide 'Press Space to continue'" (0.6.16, Expand): the blinking line of the death screen (the engine's
+-- "game_over" tutorial, vanilla ui\game_tutorials.xml, text st_game_over_press_jump) is taken out; Space still
+-- continues. The engine reads that file once per game run (UIGameTutorial.cpp, static CUIXml): a change of the
+-- option applies after restarting the game.
+-- 0.6.18 (Expand): MCM "Hide 'GAME OVER'" takes the big red title (text st_game_over) of the same tutorial out too;
+-- the death reason line takes its place.
+local function option_on(name)
+	local v
+	if ui_mcm and ui_mcm.get then
+		local ok, r = pcall(ui_mcm.get, "revival_system/screen/" .. name)  -- once per game run
+		if ok then
+			v = r
+		end
+	end
+	if v == nil then
+		return true
+	end
+	return v and true or false
+end
+
+local function drop_game_over_texts(xml_obj)
+	local drop = {}
+	if option_on("hide_continue") then
+		drop.st_game_over_press_jump = "\"Press Space to continue\""
+	end
+	if option_on("hide_game_over") then
+		drop.st_game_over = "\"GAME OVER\""
+	end
+	if not next(drop) then
+		return
+	end
+	local found = {}
+	local texts = xml_obj:query("game_over auto_static text")
+	for i = 1, #texts do
+		local t = texts[i]
+		-- DXML keeps a text node as "#" .. text: read it with its getText (0.6.25; 0.6.16-0.6.24 compared the raw
+		-- node, never matched, so nothing was hidden)
+		local raw = t and xml_obj.getText and xml_obj:getText(t)
+		local s = type(raw) == "string" and raw:match("^%s*(.-)%s*$") or ""
+		if drop[s] and t.parent then
+			xml_obj:removeElement(t.parent)
+			found[s] = true
+		end
+	end
+	for id, what in pairs(drop) do
+		if not found[id] then
+			printf("[RevivalSystem] ! %s not found in ui\\game_tutorials.xml", what)
+		end
+	end
+end
+
+function on_xml_read()
+	RegisterScriptCallback("on_xml_read", function(xml_file_name, xml_obj)
+		if xml_file_name == [[ui\game_tutorials.xml]] and xml_obj then
+			drop_game_over_texts(xml_obj)
+			return
+		end
+		if xml_file_name ~= [[ui\ui_custom_msgs.xml]] or not xml_obj then
+			return
+		end
+		if not xml_obj:query("revival_system_msg")[1] then
+			xml_obj:insertFromXMLString([[
+<revival_system_msg x="112" y="600" width="800" height="90" complex_mode="1">
+	<text font="graffiti22" r="240" g="217" b="182" a="255" align="c"/>
+</revival_system_msg>]])
+		end
+		-- why a real death had no rescue (0.6.11), in the middle of the screen
+		if not xml_obj:query("revival_system_reason")[1] then
+			xml_obj:insertFromXMLString([[
+<revival_system_reason x="112" y="300" width="800" height="120" complex_mode="1">
+	<text font="graffiti32" r="220" g="60" b="50" a="255" align="c"/>
+</revival_system_reason>]])
+		end
+		added = true
+	end)
+end
