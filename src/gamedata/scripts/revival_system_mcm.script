@@ -58,6 +58,10 @@ function on_mcm_load()
 				{ id = "enabled", type = "check", val = 1, def = true },
 				{ id = "carry", type = "check", val = 1, def = true },
 				{ id = "ironman_life", type = "check", val = 1, def = true },
+				title("hdr_give_up"),  -- 1.0.1 (Expand)
+				{ id = "give_up_key", type = "key_bind", val = 2, def = DIK_keys and DIK_keys.DIK_G or 34 },
+				{ id = "give_up_hold", type = "track", val = 2, min = 0, max = 5, step = 0.5, prec = 1, def = 2 },
+				{ id = "give_up_hint", type = "check", val = 1, def = true },
 				title("hdr_debug"),
 				{ id = "debug", type = "check", val = 1, def = false },
 				{ id = "debug_key", type = "key_bind", val = 2, def = -1 },

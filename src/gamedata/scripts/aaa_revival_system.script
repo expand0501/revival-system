@@ -1,4 +1,4 @@
--- Revival System 1.0.0 by Expand
+-- Revival System 1.0.1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -109,7 +109,8 @@ local BOOST         = 2      -- "Rescuers boost" on: x2 damage dealt, half damag
 -- outcomes that end in a real death: all rescuers dead, failed survival roll ("luck"), nobody came while waiting
 -- "wounded" (0.6.58, Expand): every rescuer left lies wounded, nobody can come
 local FAILED        = { lost = true, luck = true, alone = true, exposed = true, wounded = true,
-	road = true }  -- killed in an ambush while carrying the player (0.9.0)
+	road = true,     -- killed in an ambush while carrying the player (0.9.0)
+	gave_up = true } -- the player held the "Give up" key while down (1.0.1)
 local CALC_AT       = 2000   -- ms: calculated fight is settled now (while the screen is dark after the impact)
 local CAM_ID_WAKE   = 97101  -- camera effector id of the wake-up animation
 local PP_ID         = 97102  -- post-process id (knockdown / blackout / wake-up use the same one)
@@ -255,11 +256,15 @@ local DEFAULTS = {
 	pay_interest    = 50,    -- %: a debt costs this much more at the lowest goodwill that isn't hostile, 0 at the highest (0.9.11)
 	debug         = false, -- log lines + report after waking + test key
 	debug_key       = -1,    -- test key (needs debug): knock yourself down without dying
+	give_up_key     = DIK_keys and DIK_keys.DIK_G or 34,  -- held while down: give up and die (1.0.1, Expand); -1 = off
+	give_up_hold    = 2,     -- s the give-up key must be held (0 = one press)
+	give_up_hint    = true,  -- "Hold G to give up" at the bottom of the screen while down (1.0.1, Expand)
 }
 local CAUSES = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
 -- MCM tab of each setting (revival_system/<tab>/<key>); everything not listed is on the "rescue" tab
 local TAB = {
 	enabled = "main", carry = "main", ironman_life = "main", debug = "main", debug_key = "main",
+	give_up_key = "main", give_up_hold = "main", give_up_hint = "main",  -- 1.0.1
 	items = "items", keep_list = "items", keep_meds = "items", keep_food = "items", keep_ammo = "items",
 	keep_belt = "items", keep_mags = "items", head_death = "causes",
 	dark = "screen", pale = "screen", black_time = "screen", msg_time = "screen", news_hide = "screen",  -- 0.8.1
@@ -1228,6 +1233,8 @@ local function debug_menu_callbacks(on)
 	end
 end
 
+local GU = {}  -- the "Give up" key while down (functions defined after die())
+
 -- HUD kept hidden through a real death (die): given back on the next load, or if the player didn't die after all
 local death_ui_hidden = false
 
@@ -1273,6 +1280,7 @@ local function cleanup(dying, keep_news)
 	UnregisterScriptCallback("on_enemy_eval", on_enemy_eval)
 	revival_system_shots.stop()
 	debug_menu_callbacks(false)
+	GU.callbacks(false)
 	revival_system_help.clear()
 	hide_black()
 	revival_system_road.stop()
@@ -1513,6 +1521,7 @@ end
 
 local function start_blackout()
 	revival_system_help.clear()
+	GU.hide_hint()
 	aft.keep_savior()
 	seq.stage = "black"
 	seq.t_stage = time_global()
@@ -1603,6 +1612,7 @@ local function carry_to_level(dest)
 	UnregisterScriptCallback("on_enemy_eval", on_enemy_eval)
 	revival_system_shots.stop()
 	debug_menu_callbacks(false)
+	GU.callbacks(false)
 	unblind_all()
 	revival_system_help.clear()
 	hide_black()
@@ -2086,6 +2096,148 @@ function aft.watch_death(what)
 	end)
 end
 
+-- "Give up" (1.0.1, Expand): the MCM key, held give_up_hold s while lying on the ground, ends the knockdown in a real
+-- death with its own reason (outcome "gave_up"). level.disable_input() stops the key callbacks, but level_input still
+-- sends on_before_key_press / _hold / _release (level_input.cpp), so these are registered only while down.
+-- Only in the "knock" stage: from the blackout on the outcome is decided. A debug test wakes up instead, as after any
+-- failed test.
+-- GU.t: time_global() of the key press, nil = not held
+
+function GU.now()
+	local s = seq
+	if not (s and s.stage == "knock" and db.actor and db.actor:alive()) then
+		return true
+	end
+	if s.finish and (s.finish.done or s.finish.black) then
+		return true  -- shot already fired: that death is under way
+	end
+	log("gave up (key)")
+	s.outcome = "gave_up"
+	if s.debug then
+		RemoveTimeEvent("revival_system_finish", "watch")
+		revival_system_fight.stop()
+		start_blackout()  -- the failed-test wake-up
+		return true
+	end
+	die()  -- cleanup() removes the key callbacks
+	return true
+end
+
+-- out of the input callback: die() runs a lot (actor:kill, pp effectors, HUD), so it runs on the next update
+function GU.start()
+	GU.t = nil
+	RemoveTimeEvent("revival_system_give_up", "go")
+	CreateTimeEvent("revival_system_give_up", "go", 0, GU.now)
+end
+
+function GU.key(dik)
+	local k = tonumber(cfg.give_up_key)
+	return seq ~= nil and k and k >= 0 and dik == k and seq.stage == "knock"
+end
+
+function GU.press(dik, bind, dis, flags)
+	if not GU.key(dik) then
+		return
+	end
+	flags.ret_value = false
+	local hold = tonumber(cfg.give_up_hold) or 0
+	if hold <= 0 then
+		GU.start()
+	else
+		GU.t = time_global()
+	end
+end
+
+function GU.hold(dik, bind, dis, flags)
+	if not GU.key(dik) then
+		return
+	end
+	flags.ret_value = false
+	if GU.t and time_global() - GU.t >= (tonumber(cfg.give_up_hold) or 0) * 1000 then
+		GU.start()
+	end
+end
+
+function GU.release(dik, bind, dis, flags)
+	if GU.key(dik) then
+		GU.t = nil
+		flags.ret_value = false
+	end
+end
+
+function GU.callbacks(on)
+	GU.t = nil
+	if not on then
+		GU.hide_hint()
+	end
+	local k = tonumber(cfg.give_up_key)
+	if on and k and k >= 0 then
+		RegisterScriptCallback("on_before_key_press", GU.press)
+		RegisterScriptCallback("on_before_key_hold", GU.hold)
+		RegisterScriptCallback("on_before_key_release", GU.release)
+	else
+		UnregisterScriptCallback("on_before_key_press", GU.press)
+		UnregisterScriptCallback("on_before_key_hold", GU.hold)
+		UnregisterScriptCallback("on_before_key_release", GU.release)
+	end
+end
+
+-- The hint (1.0.1, Expand; MCM give_up_hint): one line at the bottom of the screen, "Hold G to give up", shown by the
+-- tick GU.HINT_DELAY ms after the fall, gone at the blackout / cleanup. A HUD dialog (AddDialogToRender) like the
+-- black layer, because the HUD and its custom statics are hidden while down; a black layer added later covers it.
+-- Key name: dik_to_keyname (modded exes; pcall'ed, without it the line names MCM instead).
+GU.HINT_DELAY = 2000
+
+class "RevivalSystemHint" (CUIScriptWnd)
+function RevivalSystemHint:__init(text) super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("revival_system_black.xml")
+	self.line = xml:InitTextWnd("hint", self)
+	if self.line then
+		self.line:SetText(text)
+	end
+end
+
+function GU.key_name(k)
+	local f = rawget(_G, "dik_to_keyname")
+	if type(f) ~= "function" then
+		return nil
+	end
+	local ok, name = pcall(f, k, true)
+	if ok and type(name) == "string" and name ~= "" then
+		return name
+	end
+	return nil
+end
+
+function GU.show_hint()
+	local k = tonumber(cfg.give_up_key)
+	local hud = get_hud()
+	if GU.wnd or black_wnd or not (cfg.give_up_hint and k and k >= 0 and hud) then
+		return
+	end
+	local name = GU.key_name(k)
+	local tr = game.translate_string
+	local id = (tonumber(cfg.give_up_hold) or 0) > 0 and "st_revival_system_give_up_hold" or "st_revival_system_give_up_press"
+	local text = name and strformat(tr(id), name) or tr("st_revival_system_give_up_mcm")
+	GU.wnd = RevivalSystemHint(text)
+	hud:AddDialogToRender(GU.wnd)
+	log("give-up hint shown (%s)", tostring(name))
+end
+
+function GU.hide_hint()
+	local w = GU.wnd
+	if not w then
+		return
+	end
+	GU.wnd = nil
+	local hud = get_hud()
+	if hud then
+		hud:RemoveDialogToRender(w)
+	end
+end
+
 -- Body Health System's head at 0 (MCM "Destroyed head = death", 0.6.16, Expand). BHS kills the player itself when
 -- the head (or torso) limb reaches 0 (zzz_player_injuries PartialDamage: actor.health = -1) and its own
 -- actor_on_before_death sets every limb back to full. Callbacks run in the order they were registered
@@ -2278,9 +2430,21 @@ local function finish()
 end
 
 -- camera callback at the end of the wake-up animation (called by name from the engine)
-function on_wake_anim_end()
+-- The engine calls this from CAnimatorCamEffectorScriptCB::Valid(), inside CCameraManager::UpdateCamEffectors() while it
+-- walks its effector list. finish() -> cleanup() removes camera effectors (this wake effector, fall, breath): that frees
+-- them and erases list entries under the engine's iterator (use after free; crashes on some engines, e.g. ZoneBench).
+-- So only schedule finish() here; it runs on the next update, outside the effector loop.
+local function wake_end_deferred()
 	if seq and seq.stage == "wake" then
 		finish()
+	end
+	return true
+end
+
+function on_wake_anim_end()
+	if seq and seq.stage == "wake" then
+		RemoveTimeEvent("revival_system_wake_end", "go")
+		CreateTimeEvent("revival_system_wake_end", "go", 0, wake_end_deferred)
 	end
 end
 
@@ -3265,6 +3429,9 @@ tick = function()
 	end
 
 	if stage == "knock" then
+		if not GU.wnd and now - seq.t_start >= GU.HINT_DELAY then
+			GU.show_hint()
+		end
 		-- the time on the ground runs out (0.6.7); the sound follows the blinks (aft.fx, the same values here)
 		aft.ending(now)
 		seq.vol_k = aft.knock_vol(now)
@@ -3463,6 +3630,7 @@ local function start_sequence(cause, killer_id, sides, debug)
 	if DEV_DEBUG then
 		debug_menu_callbacks(true)
 	end
+	GU.callbacks(true)
 	show_indicators(false)
 	hidden_statics = {}
 	hidden_news = false
@@ -3749,6 +3917,7 @@ local function actor_on_first_update()
 	end
 	hidden_windows = {}
 	seq = nil
+	GU.wnd = nil  -- the HUD is a new one
 	hit_t = 0
 	allow_death = false
 	RemoveTimeEvent("revival_system_fx", "start")
@@ -3771,6 +3940,7 @@ end
 
 local function actor_on_net_destroy()
 	hide_black()  -- the HUD goes away with the level: never leave our window in its list
+	GU.hide_hint()
 	revival_system_road.stop()
 	if changing_level then
 		return  -- our own carry to another level: input stays off and the HUD hidden until the new level resumes

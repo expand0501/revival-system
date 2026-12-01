@@ -569,7 +569,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
     turn hostile. The existing price factor (x0.75-1.25 = 1 - goodwill / 6000) stays. 0.9.12: presets set it (25 / 50 / 100 %).
 
 ## Version
-In `mod.json` (1.0.0, first public release 2026-11-26; `versionFiles` lists the readmes, both scripts, the text xml files and `tools/strings.py`).
+In `mod.json` (1.0.1 built 2026-12-02: wake-end crash fix (ZoneBench, deferred `finish()`), "Give up" key + hint, see CHANGELOG; Run automatically 2026-12-02 02:40 (run 20261202-023952, profile `Claude Test`, save `claude_test`, live link = 1.0.1 code, Modded Exes 2026.11.21): 7 PASS, 0 FAIL, 0 UNCLEAR, 0 Lua errors. `wake_end` (rescue ends through the camera callback, no fallback), `giveup_hold` (hint "G", still down 1 s into the hold, give-up 2.06 s after the press, reason gave_up), `giveup_press`, `giveup_short` (let go after 1 s: nothing, then "alone"), `giveup_off` (unbound: no hint, key does nothing), `giveup_nohint`, `giveup_test` (test knockdown wakes up). Screenshot: hint at the bottom centre at 1920x1080. Not tested: the ZoneBench engine itself, 4:3, a press during the blackout.; 1.0.0 = first public release 2026-11-26; `versionFiles` lists the readmes, both scripts, the text xml files and `tools/strings.py`).
 
 ## Open items
 - (done 2026-11-26) README.md, LICENSE, public repository `expand0501/revival-system`, release v1.0.0.

@@ -1,4 +1,4 @@
-Revival System 1.0.0 by Expand
+Revival System 1.0.1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -66,6 +66,8 @@ What it does:
   or when you wear an artefact that revives you itself (Seraphim).
 - Saving is blocked and the HUD is hidden while you are down (also on the black screen of a real death).
   In the game's debug mode the debug menu key works while you are down.
+- Give up: while you lie on the ground, hold G for 2 s to die at once; the death screen says "You gave up."
+  A line at the bottom of the screen shows the key. Key, hold time and the hint are in MCM (Main tab).
 - The carry is shown on a map of the Zone with the way your rescuers take ("Show the way on a map", MCM). Hostile squads and mutants that
   really are near the way can notice them ("Ambushes", MCM): they slip past, or a calculated fight follows. The dead are really dead; if all
   rescuers die, so do you. While the map is shown you can't be hurt.
@@ -89,6 +91,7 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.0.1 - "Give up" key while you are down (MCM, default: hold G for 2 s) with an on-screen hint; crash fix at the end of the wake-up animation (seen on the ZoneBench engine).
 1.0.0 - first public release; nothing changed in the game.
 0.9.16 - Anomaly 1.5.3 with the modded exes is enough (G.A.M.M.A. not required); Survival Kit, Coagulant and Morphine count as medicine.
 0.9.15 - your view turns to the rescuer's face while he talks to you (MCM "Look at the rescuer"; skipped when Dynamic Dialog UI is installed).

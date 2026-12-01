@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -16,7 +16,7 @@ M = "ui_mcm_revival_system_"
 # MCM tab of every option (option string id = ui_mcm_revival_system_<tab>_<option>, MCM path revival_system/<tab>/<option>)
 CAUSES = ["stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other"]
 TAB = {}
-for _o in ("enabled", "carry", "ironman_life", "debug", "debug_key"):
+for _o in ("enabled", "carry", "ironman_life", "debug", "debug_key", "give_up_key", "give_up_hold", "give_up_hint"):
     TAB[_o] = "main"
 for _o in ("items", "keep_list", "keep_meds", "keep_food", "keep_ammo", "keep_belt", "keep_mags"):
     TAB[_o] = "items"
@@ -141,6 +141,19 @@ MCM = {
     o("ironman_life") + "_desc": (
         "Ironman mode only: a rescue uses up one of your spare lives. On your last life you are never rescued.",
         "Только для режима Ironman: спасение тратит одну из запасных жизней. На последней жизни спасения нет."),
+    M + "hdr_give_up": ("Give up", "Сдаться"),
+    o("give_up_key"): ("Revival System: give up", "Система спасения: сдаться"),
+    o("give_up_key") + "_desc": (
+        "While you lie knocked down, hold this key to give up: you die at once and the death screen says you gave up. Works until the screen goes black for the rescue. Costs an Ironman life like any death. Unbind it to turn this off.",
+        "Пока вы лежите без сознания, удерживайте эту клавишу, чтобы сдаться: вы сразу погибаете, а на экране смерти будет сказано, что вы сдались. Работает, пока экран не потемнеет для спасения. Как и любая смерть, тратит жизнь Ironman. Чтобы отключить, снимите назначение клавиши."),
+    o("give_up_hold"): ("Hold time to give up", "Время удержания, чтобы сдаться"),
+    o("give_up_hold") + "_desc": (
+        "Seconds you must hold the give-up key, so a stray press does not kill you. 0 = a single press is enough.",
+        "Сколько секунд нужно держать клавишу, чтобы сдаться, чтобы случайное нажатие не убило вас. 0 = хватит одного нажатия."),
+    o("give_up_hint"): ("Show the give-up hint", "Показывать подсказку \"Сдаться\""),
+    o("give_up_hint") + "_desc": (
+        "While you lie knocked down, a line at the bottom of the screen names the give-up key, e.g. \"Hold G to give up\". It appears 2 s after the fall and goes away when the screen goes black.",
+        "Пока вы лежите без сознания, внизу экрана написано, какой клавишей можно сдаться, например \"Удерживайте G, чтобы сдаться\". Появляется через 2 с после падения и исчезает, когда экран темнеет."),
     M + "hdr_debug": ("Debug", "Отладка"),
     o("debug"): ("Debug log", "Журнал отладки"),
     o("debug") + "_desc": (
@@ -666,6 +679,12 @@ GAME = {
     "st_revival_system_death_road": ("Your rescuers were killed in an ambush on the way.", "Ваши спасатели погибли в засаде по дороге."),
     "st_revival_system_death_luck": ("You died while being carried to a safe place.",
                                      "Вы умерли, пока вас несли в безопасное место."),
+    "st_revival_system_fight_gave_up": ("you gave up", "вы сдались"),
+    "st_revival_system_give_up_hold": ("Hold %s to give up", "Удерживайте %s, чтобы сдаться"),
+    "st_revival_system_give_up_press": ("Press %s to give up", "Нажмите %s, чтобы сдаться"),
+    "st_revival_system_give_up_mcm": ("Hold the give-up key (Revival System MCM) to give up",
+                                      "Удерживайте клавишу \"Сдаться\" (MCM Системы спасения), чтобы сдаться"),
+    "st_revival_system_death_gave_up": ("You gave up.", "Вы сдались."),
     "st_revival_system_death_exposed": ("Your disguise was seen through, and nobody was left to protect you.",
                                         "Вашу маскировку раскрыли, и защитить вас было некому."),
     "st_revival_system_death_nobody": ("Nobody came to rescue you.", "Никто не пришёл вам на помощь."),

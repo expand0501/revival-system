@@ -8,4 +8,8 @@
 	<reason x="112" y="300" width="800" height="120" complex_mode="1">
 		<text font="graffiti32" r="220" g="60" b="50" a="255" align="c"/>
 	</reason>
+	<!-- 1.0.1: "Hold G to give up" while knocked down (its own window, RevivalSystemHint) -->
+	<hint x="112" y="700" width="800" height="30">
+		<text font="letterica18" r="200" g="200" b="200" a="170" align="c" vert_align="c"/>
+	</hint>
 </w>

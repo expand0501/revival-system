@@ -1,4 +1,4 @@
--- Revival System 1.0.0 by Expand
+-- Revival System 1.0.1 by Expand
 -- Step 3 of the build plan: items the player doesn't keep go into a backpack stash at the knockdown spot.
 --
 -- Called by aaa_revival_system.script when a rescue succeeds (start of the blackout, screen black):
