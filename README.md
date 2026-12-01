@@ -44,7 +44,7 @@ Changes per version: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Addon
 
-Revival System - Sleep Place Editor (separate addon): add your own sleep places, set exact wake-up points and share
+[Revival System - Sleep Place Editor](https://github.com/expand0501/revival-system-sleep-place-editor) (separate addon): add your own sleep places, set exact wake-up points and share
 your list.
 
 ## Bug reports
@@ -111,7 +111,7 @@ use it commercially and keep the same license. The parts from The Long Road Ahea
 
 ### Дополнение
 
-Revival System - Sleep Place Editor (отдельный мод): свои места для сна, точные точки пробуждения и обмен списками.
+[Revival System - Sleep Place Editor](https://github.com/expand0501/revival-system-sleep-place-editor) (отдельный мод): свои места для сна, точные точки пробуждения и обмен списками.
 
 ### Сообщить об ошибке
 
