@@ -1,4 +1,4 @@
--- Revival System 1.0.1 by Expand
+-- Revival System 1.0.3 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
@@ -722,6 +722,24 @@ function on_game_start()
 	RegisterScriptCallback("load_state", load_state)
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 	RegisterScriptCallback("actor_on_net_destroy", function()
+		-- 1.0.2: a load / quit with our dialog open. The level destroys the actor first; the savior's motivator net_destroy
+		-- (vanilla xr_motivator and copies) then calls db.actor:stop_talk() for an NPC still talking = fatal. Our dialog
+		-- can't be broken off, so end the talk on both sides now, while db.actor exists (sent before db.del_actor).
+		-- 1.0.3: the talk window may already be gone (the player no longer talking) while the savior still is: check each side.
+		local actor = db.actor
+		if cur and actor then
+			local o = level.object_by_id(cur.id)
+			local a_talk = actor:is_talking()
+			local o_talk = o and o:is_talking() or false
+			if a_talk then
+				actor:stop_talk()
+			end
+			if o_talk then
+				o:stop_talk()
+			end
+			log("payment: level change / load / exit with the dialog on: player talking %s, savior %s talking %s, ended",
+				tostring(a_talk), tostring(cur.id), tostring(o_talk))
+		end
 		cur = nil
 		RemoveTimeEvent("revival_system_dialog", "tick")
 	end)

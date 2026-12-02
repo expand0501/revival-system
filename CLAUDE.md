@@ -211,6 +211,23 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
   `property_enemy` false waits that long after combat; `utils_obj.get_current_action_id` 89 = combat planner.
 - `xr_sound.set_sound_play` returns the theme's sound object (`:playing()`); NPC script sounds are not counted by
   `active_sound_count` (**inference**: that counts the engine sound player).
+- 2026-12-02, player report with "[Vasgen's Cozy Spots] Bar (Rostok) Expansion" (VCS S2 Wormhole 1.5: "carried to
+  Rostok, woke up in backrooms with broken textures, crash when the wake-up ended"). Not reproduced. Wormhole replaces
+  the Bar's level geometry (not `level.ai` / game graph); its rooftop spot is above our `bar_actor_sleep_zone_id` point.
+  **verified** its `level.cform` keeps the floor at y 0.10-0.156 there (same as GAMMA's "442- Expanded & Fixed Maps").
+  Autotest, profile `G.A.M.M.A` with Wormhole at row 3, save `claude wormhole test` (copy `claude_wormhole_test`,
+  `-Isolated`), live link 1.0.1: runs 20261202-100412 `bar_wake` PASS (same level) and 20261202-100713 `go_ros` PASS,
+  `bar_wake_far` PASS (level change from Wild Territory); no FATAL, no Revival / Wormhole Lua error; screenshots show
+  normal textures. **inference**: the player's install mixes Bar files (Wormhole below GAMMA's Bar map mods: their
+  `level`/`geom`/`cform` with Wormhole's lightmaps/LODs/`level.hom`). Waiting for the player's log and load order.
+  Expand's own `appdata\revival_system\places.ltx` has `bar_actor_sleep_zone_id` **off**.
+- **verified** (run 20261202-100412) loading a save while an NPC still talks to the player (our thank-you dialog
+  open) is fatal: vanilla `xr_motivator` `net_destroy` (copy in Oleh's Extended MovementSFX) calls
+  `db.actor:stop_talk()` after the actor is gone. Our dialog can't be broken off, so a player could only load or quit
+  out of it. Fixed in 1.0.2 (talk ended in `actor_on_net_destroy`), corrected in 1.0.3: **verified** (run 20261202-102108)
+  at the load the player is no longer talking while the savior still is, so each side is checked on its own. Regression scenario `talk_load`.
+- **verified** (2026-12-02) the MO2 executable "Anomaly QUARK" runs `AnomalyDX11AVX.exe`, which on this PC is
+  Quark Engine v1.5.2 on top of modded exes 2026.11.21, not GAMMA's default exes: autotest results are Quark results.
 
 ## Files (log tag `[RevivalSystem]`)
 - `src/gamedata/scripts/aaa_revival_system.script`: core (death catch, cause, Ironman, knockdown, wake-up, MCM

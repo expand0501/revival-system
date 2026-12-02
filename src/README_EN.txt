@@ -1,4 +1,4 @@
-Revival System 1.0.1 by Expand
+Revival System 1.0.3 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -91,6 +91,8 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.0.3 - the 1.0.2 crash fix now also covers the case where the talk window is already closed but the rescuer is still talking.
+1.0.2 - crash fix: loading a save or quitting while the rescuer's talk after the wake-up is open.
 1.0.1 - "Give up" key while you are down (MCM, default: hold G for 2 s) with an on-screen hint; crash fix at the end of the wake-up animation (seen on the ZoneBench engine).
 1.0.0 - first public release; nothing changed in the game.
 0.9.16 - Anomaly 1.5.3 with the modded exes is enough (G.A.M.M.A. not required); Survival Kit, Coagulant and Morphine count as medicine.
