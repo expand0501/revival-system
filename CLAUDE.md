@@ -59,7 +59,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - Everything else: into a placeable backpack at the knockdown spot, snapped to the nearest AI node (always reachable
   ground), marked on the map as a stash.
 
-### Stash decay, theft, beacon (planned; Expand's decisions 2026-12-02, design discussion, nothing built yet)
+### Stash decay, theft, beacon (released in 1.1.0, 2026-12-03: GitHub Release v1.1.0; design notes below)
 - Decay: every item with a condition in the rescue stash (weapons, outfits, helmets, devices = charge, parts, artefacts),
   applied lazily from the game time passed (when the stash is opened), floor 15 % (MCM). Modifiers: level type (ltx
   table), anomaly near the stash (checked once at creation), emissions / psi storms passed. No weather history.
