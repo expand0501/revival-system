@@ -19,19 +19,24 @@ for it.
 - **Carried to a base**: otherwise you black out and are carried to the nearest sleep place where nobody hostile
   lives right now. A map shows the way; hostile squads near it can ambush your rescuers. Game time passes, and the
   longer the carry, the lower your survival chance.
-- **Backpack**: things you don't keep stay in a backpack where you fell, marked on the map.
+- **Backpack**: things you don't keep stay in a backpack where you fell, marked on the map. While it lies there its
+  items slowly decay (weather, ground, cover, anomalies, emissions), and stalkers may steal it.
+- **Thieves and buy-back**: a friendly or neutral thief offers the backpack back for a price; bargain or threaten him
+  (chances from your rank and goodwill), or kill him and take it from his body. A rescuer you didn't pay may take it
+  himself.
+- **Stash beacon**: a new device (traders, crafting). Left in the backpack, it marks the thief on your map.
 - **The rescuer's story and price**: he tells you what happened, then you pay, take a debt (a PDA task with a
   deadline) or refuse (goodwill loss). Companions and quick revivals are free.
 - **Never rescued**: deaths by emission or psi storm, the last Ironman life, a revive artefact on your belt.
-- Everything is set in MCM (6 tabs, presets); works without MCM with the defaults.
+- Everything is set in MCM (7 tabs, presets); works without MCM with the defaults.
 - Optional integrations, detected at runtime: Body Health System, Mags Redux / Mags Reloaded, G.A.M.M.A. disguise,
   Dynamic Dialog UI, Faction Identification UI.
 
 ## Installation (Mod Organizer 2)
 
 1. Install the zip from [Releases](https://github.com/expand0501/revival-system/releases) as a new mod, anywhere in
-   the load order. The installer offers one option: "Full limb fix for Body Health System" (not needed with the
-   DOGMA limb fix).
+   the load order. The installer offers two options: "Full limb fix for Body Health System" (not needed with the
+   DOGMA limb fix) and "HD icon for HD Inventory Icons Framework" (only with that framework).
 2. In game: MCM > Revival System. Can be added to a running game.
 
 Requires Anomaly 1.5.3 with the modded exes (G.A.M.M.A. ships them). The stock 1.5.3 exes are not supported.
@@ -86,20 +91,25 @@ use it commercially and keep the same license. The parts from The Long Road Ahea
 - **Перенос на базу**: иначе вы теряете сознание и вас несут к ближайшему месту для сна, где сейчас нет враждебных.
   Путь показан на карте, враждебные отряды рядом с ним могут напасть на спасателей. Игровое время идёт, и чем дольше
   путь, тем ниже шанс выжить.
-- **Рюкзак**: вещи, которые не остаются при вас, лежат в рюкзаке на месте падения, отмеченном на карте.
+- **Рюкзак**: вещи, которые не остаются при вас, лежат в рюкзаке на месте падения, отмеченном на карте. Пока он лежит,
+  вещи понемногу портятся (погода, грунт, укрытие, аномалии, выбросы), а сталкеры могут его украсть.
+- **Воры и выкуп**: дружественный или нейтральный вор предлагает вернуть рюкзак за плату; можно поторговаться или
+  пригрозить (шансы зависят от ранга и отношения), или убить его и забрать рюкзак с тела. Спаситель, которому вы не
+  заплатили, может забрать рюкзак сам.
+- **Маячок тайника**: новый прибор (торговцы, крафт). Оставленный в рюкзаке, он отмечает вора на карте.
 - **Рассказ спасателя и цена**: он рассказывает, что случилось, а вы платите, берёте долг (задание в КПК со сроком)
   или отказываетесь (теряете репутацию). Спутники и быстрое спасение бесплатны.
 - **Никогда не спасают**: смерть от выброса или пси-шторма, последняя жизнь в режиме Ironman, артефакт-воскреситель
   на поясе.
-- Всё настраивается в MCM (6 вкладок, пресеты); без MCM работает с настройками по умолчанию.
+- Всё настраивается в MCM (7 вкладок, пресеты); без MCM работает с настройками по умолчанию.
 - Необязательная поддержка модов (проверяется в игре): Body Health System, Mags Redux / Mags Reloaded, маскировка
   G.A.M.M.A., Dynamic Dialog UI, Faction Identification UI.
 
 ### Установка (Mod Organizer 2)
 
 1. Установите zip из [Releases](https://github.com/expand0501/revival-system/releases) как новый мод, в любое место
-   порядка загрузки. Установщик предлагает одну опцию: "Полное исправление конечностей для Body Health System" (не
-   нужна с исправлением конечностей из DOGMA).
+   порядка загрузки. Установщик предлагает две опции: "Полное исправление конечностей для Body Health System" (не
+   нужна с исправлением конечностей из DOGMA) и "HD icon for HD Inventory Icons Framework" (только с этим фреймворком).
 2. В игре: MCM > Система спасения. Можно ставить посреди прохождения.
 
 Нужна Anomaly 1.5.3 с modded exes (в G.A.M.M.A. они есть). Стандартные exe 1.5.3 не поддерживаются.

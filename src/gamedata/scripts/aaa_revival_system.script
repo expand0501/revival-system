@@ -1,4 +1,4 @@
--- Revival System 1.0.3 by Expand
+-- Revival System 1.1.0 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -105,6 +105,17 @@ local FINISH = {             -- finishing (one table: the main chunk is near the
 	reach_big = 4.5,  -- m: the same for big mutants (pseudogiant, chimera)
 }
 local STATE_VERSION = 1      -- version of the saved state (m_data.revival_system_state: quick revival cooldown)
+
+-- Public event for other mods (1.1.0, asked for SoC-style PDA's "times brought back"): sent once when a revival
+-- really ends with the player up again (never for a give-up, a death or a debug test knockdown). Registered at script
+-- load, so it exists before any mod's on_game_start (axr_main loads every script first). Use:
+--   if aaa_revival_system then RegisterScriptCallback("revival_system_on_revived", my_function) end
+--   my_function(info): info.kind = "base" (carried to a base) | "safe" (carried to another safe place) | "spot" (woke
+--   where he fell: quick revival or carry off), info.cause (MCM cause id: "stalker", "mutant", ...), info.savior (id or
+--   nil), info.savior_name, info.level / info.place (where he woke after a carry, else nil), info.count (revivals so far
+--   in this save, this one included). Totals per kind: aaa_revival_system.revivals() (saved with the game).
+AddScriptCallback("revival_system_on_revived")
+local STATS_VERSION = 1      -- m_data.revival_system_stats: finished revivals per kind
 local BOOST         = 2      -- "Rescuers boost" on: x2 damage dealt, half damage taken
 -- outcomes that end in a real death: all rescuers dead, failed survival roll ("luck"), nobody came while waiting
 -- "wounded" (0.6.58, Expand): every rescuer left lies wounded, nobody can come
@@ -223,6 +234,43 @@ local DEFAULTS = {
 	keep_ammo       = true,  -- ammo for the guns in slots
 	keep_belt       = true,  -- belt artefacts
 	keep_mags       = true,  -- carried magazines (Mags Redux / Mags Reloaded only)
+	-- stash decay (1.1.0, revival_system_stash.script; Expand's design 2026-12-02); factors in %
+	decay           = true,  -- items with a condition decay in a rescue stash
+	decay_rate      = 2,     -- % condition per game day at factor 100 %
+	decay_floor     = 15,    -- %: never below this (an item already below it is left alone)
+	decay_grace     = 12,    -- game hours without decay after the stash is made
+	decay_weapon    = 100,
+	decay_outfit    = 100,   -- outfits and helmets
+	decay_device    = 100,   -- devices: charge
+	decay_part      = 100,   -- weapon / armor parts with a condition
+	decay_artefact  = 100,
+	decay_wet       = 150,   -- level types (configs\misc\revival_system_stash.ltx)
+	decay_normal    = 100,
+	decay_underground = 70,
+	decay_indoor    = 50,    -- at a fully covered spot (rays); in between by how covered it is
+	surf_water      = 200,   -- ground under the stash (ltx groups)
+	surf_soil       = 130,
+	surf_hard       = 100,
+	surf_metal      = 110,
+	surf_wood       = 90,
+	anom_max        = 200,   -- next to an anomaly (x hit-type factor of the item group, ltx)
+	anom_radius     = 15,    -- m: no anomaly effect from here on (full strength within 2 m)
+	em_loss         = 3,     -- % per emission / psi storm passed, every item that decays
+	em_device       = 25,    -- % more charge per emission / psi storm, devices
+	beacon_carry_hours  = 168, -- game hours a full stash beacon lasts while carried (1.1.0, revival_system_beacon.script)
+	beacon_trade_chance = 35,  -- % per trader restock: a technician / general trader stocks one beacon
+	theft           = true,  -- stalkers steal rescue stashes (1.1.0, revival_system_theft.script)
+	theft_chance    = 10,    -- % per game day for a stash lying on the ground (rolled once per game hour; Expand 2026-12-03)
+	theft_grace     = 0,     -- game hours before a stash can be stolen (Expand 2026-12-03)
+	theft_savior    = 50,    -- % per game day: the savior steals the stash after a refused payment / a debt not paid (1.1.0)
+	buy_nobeacon    = true,  -- the thief offers the backpack back even when no beacon led the player to him (1.1.0)
+	buy_greed       = 50,    -- %: buy-back price = the stash's value x this x goodwill factor (1.1.0)
+	buy_savior_extra = 25,   -- %: the savior thief asks the unpaid sum + this (1.1.0)
+	buy_bargain_cut = 25,    -- %: price cut of a successful bargain (1.1.0)
+	buy_threat_cut  = 50,    -- %: price cut of a successful threat (1.1.0)
+	buy_threat_gw   = 100,   -- goodwill lost with the thief's faction for a threat (x "pay_goodwill"; 1.1.0)
+	buy_threat_hostile = 50, -- %: a neutral thief turns hostile after a failed threat (1.1.0)
+	beacon_hours    = 48,    -- game hours a full beacon sends from a stolen stash
 	carry           = true,  -- carried to the nearest usable base (revival_system_bases.ltx); off = wake where you fell
 	base_more       = 30,    -- %: a base less than this much farther than the nearest safe spot is preferred (0.8.0)
 	wake_dist       = 1.8,   -- m: how far in front of the player the savior waits at the wake-up (0.8.0)
@@ -273,6 +321,13 @@ local TAB = {
 	pay_interest = "payment",  -- 0.9.11
 	talk_look = "payment",  -- 0.9.15
 }
+for _, k in ipairs({ "decay", "decay_rate", "decay_floor", "decay_grace", "decay_weapon", "decay_outfit", "decay_device",
+	"decay_part", "decay_artefact", "decay_wet", "decay_normal", "decay_underground", "decay_indoor", "surf_water",
+	"surf_soil", "surf_hard", "surf_metal", "surf_wood", "anom_max", "anom_radius", "em_loss", "em_device",
+	"beacon_carry_hours", "beacon_trade_chance", "theft", "theft_chance", "theft_grace", "beacon_hours", "theft_savior", "buy_nobeacon", "buy_greed",
+	"buy_savior_extra", "buy_bargain_cut", "buy_threat_cut", "buy_threat_gw", "buy_threat_hostile" }) do
+	TAB[k] = "stash"  -- 1.1.0
+end
 for i = 1, #CAUSES do
 	local c = CAUSES[i]
 	DEFAULTS["survive_" .. c] = 100  -- %: survival chance per cause (before the medicine bonus and the carry falloff)
@@ -363,6 +418,10 @@ local function load_settings()
 	revival_system_dialog.set_look(cfg.talk_look)
 	revival_system_carry.set_options(cfg.base_more, cfg.wake_dist)
 	revival_system_help.set_options(cfg.kneel_dist)
+	revival_system_stash.set_options(cfg)
+	revival_system_beacon.set_options(cfg)
+	revival_system_theft.set_options(cfg)
+	revival_system_buyback.set_options(cfg)
 end
 
 -- debug lines go to the mod's own appdata\logs\revival_system.log (0.6.9, revival_system_log.script)
@@ -1303,6 +1362,9 @@ local function cleanup(dying, keep_news)
 			end
 		end
 		level.set_snd_volume(seq.vol or 1)
+		if not dying then
+			aft.after_shock(seq.vol)
+		end
 	end
 	if dying then
 		death_ui_hidden = true
@@ -1546,6 +1608,7 @@ local function start_blackout()
 			keep_list = cfg.keep_list, keep_meds = cfg.keep_meds, keep_food = cfg.keep_food,
 			keep_ammo = cfg.keep_ammo, keep_belt = cfg.keep_belt, keep_mags = cfg.keep_mags, debug = cfg.debug,
 		})
+		seq.box = seq.stash and revival_system_items.box_id() or nil  -- 1.1.0: the savior's grudge (dialog)
 	end
 end
 
@@ -1600,11 +1663,11 @@ local function carry_to_level(dest)
 		v = CARRY_VERSION, cause = s.cause, debug = s.debug and true or false, outcome = s.outcome,
 		savior = s.savior, kills = s.kills or 0, lost = s.lost or 0, nres = #s.rescuers, nen = #s.enemies,
 		stashed = s.stash and revival_system_items.moved() or 0, vol = s.vol or 1, slot = s.slot or 0,
-		news = hidden_news and true or false, level = dest.level, smart = dest.smart, name = dest.name,
+		news = hidden_news and true or false, level = dest.level, smart = dest.smart, name = dest.name, safe = dest.safe and true or false,
 		minutes = s.carry_min or 0, meds = s.meds_used,
 		lvid = dest.to_lvid, x = p.x, y = p.y, z = p.z, exact = dest.exact and true or false, yaw = dest.yaw,
 		sav_name = s.sav_name, sav_sec = s.sav_sec, bill = s.bill,
-		why = s.why, why_name = s.why_name, limbs = s.limbs,
+		why = s.why, why_name = s.why_name, limbs = s.limbs, box = s.box,
 	}
 	RemoveTimeEvent("revival_system_tick", "tick")
 	RemoveTimeEvent("revival_system_fx", "start")
@@ -1668,7 +1731,7 @@ function aft.carry_go(dest)
 		cooldown_reset("carried to a base")
 	end
 	s.carry_min = revival_system_carry.travel(dest, cfg.carry_speed, s.savior, cfg.debug, s.road_extra)
-	s.carried = { level = dest.level, smart = dest.smart, name = dest.name, minutes = s.carry_min }
+	s.carried = { level = dest.level, smart = dest.smart, name = dest.name, minutes = s.carry_min, safe = dest.safe and true or false }
 	if not dest.same then
 		carry_to_level(dest)
 		return
@@ -1816,9 +1879,10 @@ local function resume_carry(p)
 		cause = p.cause or "other", debug = p.debug, outcome = p.outcome, savior = p.savior,
 		kills = p.kills or 0, lost = p.lost or 0, nres = p.nres or 0, nen = p.nen or 0, rescuers = {}, enemies = {},
 		blind = {}, vol = p.vol or 1, slot = p.slot or 0, settled = true, stashed = p.stashed or 0,
-		carried = { level = p.level, smart = p.smart, name = p.name, minutes = p.minutes or 0 }, lag = 0, fall_k = 1,
+		carried = { level = p.level, smart = p.smart, name = p.name, minutes = p.minutes or 0, safe = p.safe and true or false },
+		lag = 0, fall_k = 1,
 		meds_used = p.meds, sav_name = p.sav_name, sav_sec = p.sav_sec,
-		bill = type(p.bill) == "table" and p.bill or nil, why = p.why, why_name = p.why_name,
+		bill = type(p.bill) == "table" and p.bill or nil, why = p.why, why_name = p.why_name, box = tonumber(p.box),
 		limbs = type(p.limbs) == "table" and type(p.limbs.h) == "table" and type(p.limbs.t) == "table" and type(p.limbs.hurt) == "table"
 			and p.limbs or nil,
 	}
@@ -1894,6 +1958,7 @@ function aft.start_dialog(s)
 		pct = cfg.pay_price, gw = cfg.pay_goodwill, hours = cfg.pay_hours, interest = cfg.pay_interest,
 		quick = quick, meds = quick and s.meds_used and revival_system_meds.item_name(s.meds_used) or nil,
 		nopay = not cfg.pay_dialog or cfg.pay_cancel and true or false,
+		box = not quick and tonumber(s.box) or nil,  -- 1.1.0: the savior may steal it if not paid
 	})
 end
 
@@ -2283,15 +2348,93 @@ function aft.black_death(key, vol, music, fade)
 	aft.reason_later(key)
 end
 
+-- finished revivals of this save per kind (see "revival_system_on_revived" at the top); saved in m_data
+aft.stats = { total = 0, base = 0, safe = 0, spot = 0 }
+
+-- counts a finished revival and tells other mods (finish(), not for a debug test knockdown)
+function aft.revived(s)
+	local c = s.carried
+	local kind = (c and not s.quick_done) and (c.safe and "safe" or "base") or "spot"
+	local st = aft.stats
+	st.total = st.total + 1
+	st[kind] = st[kind] + 1
+	log("revived: %s (count %d: base %d, safe %d, spot %d)", kind, st.total, st.base, st.safe, st.spot)
+	local info = {
+		kind = kind, cause = s.cause, savior = s.savior, savior_name = s.sav_name,
+		level = c and c.level or nil, place = c and c.name or nil, count = st.total,
+	}
+	local ok, why = pcall(SendScriptCallback, "revival_system_on_revived", info)
+	if not ok then
+		err("a mod's revival_system_on_revived callback failed: %s", tostring(why))
+	end
+end
+
 function aft.music_volume()
 	return level.get_music_volume and level.get_music_volume() or nil
+end
+
+-- Explosion deafening (1.1.0, the "sound stays muffled after a revival" report): an explosion hit on the player starts
+-- the engine's SndShockEffector (Actor.cpp CActor::Hit, before the script before-hit callback). It keeps the world
+-- volume (psSoundVFactor, the one level.get/set_snd_volume use), sets it to 10 % of that, raises it back and writes
+-- the kept value back when it ends (ActorEffector.cpp; at most 6 s: power clamped to 1.5 x 4 s). Read during the
+-- effect, the volume is the muffled one; a knockdown or a death that saved it gave it back as "normal".
+aft.SHOCK_MS = 7000           -- fixed: longer than the engine's 6 s cap
+aft.shock_until = 0           -- time_global() until a deafening seen before a knockdown may still run
+aft.shock_vol = nil           -- the world volume before it (the value the engine writes back)
+aft.shock_down_until = 0      -- one started while the player was down may run until then
+
+-- from actor_on_before_hit (the engine has already started the effect for this hit)
+function aft.note_shock(shit, down)
+	if not (shit and shit.type == hit.explosion) then
+		return
+	end
+	local now = time_global()
+	if down then
+		-- it keeps our dimmed knockdown volume and writes it back when it ends: set ours again after that
+		aft.shock_down_until = now + aft.SHOCK_MS
+		return
+	end
+	local cur = level.get_snd_volume() or 1
+	-- a fresh effect has just set kept x 0.1; a higher value = none started by this hit (no hit sound played)
+	if cur <= 0.1001 then
+		if now > aft.shock_until or not aft.shock_vol then
+			aft.shock_vol = min(1, cur * 10)
+		end
+		aft.shock_until = now + aft.SHOCK_MS
+	end
+end
+
+-- the world volume to treat as normal now (the kept one while a deafening may still run)
+function aft.real_volume()
+	local cur = level.get_snd_volume() or 1
+	if aft.shock_vol and time_global() <= aft.shock_until then
+		return max(cur, aft.shock_vol)
+	end
+	return cur
+end
+
+-- after the wake-up: a deafening started while down writes the dimmed volume back when it ends; set vol once after
+function aft.after_shock(vol)
+	local wait = aft.shock_down_until - time_global()
+	if wait <= 0 then
+		return
+	end
+	RemoveTimeEvent("revival_system_fx", "shock")
+	CreateTimeEvent("revival_system_fx", "shock", (wait + 500) / 1000, function()
+		local a = db.actor
+		if a and a:alive() and not seq then
+			level.set_snd_volume(vol or 1)
+			log("explosion deafening from the knockdown over: world volume set to %.2f again", vol or 1)
+		end
+		return true
+	end)
 end
 
 function aft.head_death()
 	log("head destroyed (Body Health System): no rescue, instant death")
 	-- 0.6.23 (Expand): a bullet as the last hit (BHS takes the head down on its update right after it) = "shot"
 	local shot = time_global() - hit_t <= HIT_WINDOW and hit_type == hit.fire_wound
-	aft.black_death(shot and "head_shot" or "head", level.get_snd_volume(), aft.music_volume())
+	aft.black_death(shot and "head_shot" or "head", aft.real_volume(), aft.music_volume())
 	aft.watch_death("the head death")
 end
 
@@ -2426,6 +2569,9 @@ local function finish()
 		db.actor:give_game_news("Revival System", txt, "ui_inGame2_PD_Otmecheniy_zonoy", 0, 10000)
 	end
 	log("done")
+	if not s.debug then
+		aft.revived(s)
+	end
 	aft.start_dialog(s)
 end
 
@@ -3606,8 +3752,9 @@ local function start_sequence(cause, killer_id, sides, debug)
 	-- the cause's chance at the fall to quick_min at its end); the screen and sound show it running out (aft.ending)
 	seq.t_limit = seq.wait_s * 1000
 	seq.tag = camera_tag()
-	seq.vol = level.get_snd_volume() or 1
+	seq.vol = aft.real_volume()  -- 1.1.0: not the muffled one of an explosion deafening
 	restore_vol = seq.vol
+	aft.shock_down_until = 0
 	-- no red hit marks while down (stray bullets at the rescuers still reach the player; god mode only zeroes the
 	-- damage after the engine drew the mark, Actor.cpp CActor::Hit), as vanilla's show_all_ui does (0.6.11)
 	if actor.disable_hit_marks and not aft.marks then
@@ -3786,7 +3933,7 @@ local function actor_on_before_death(who_id, flags)
 				why = "event_psi"
 			end
 		end
-		local t, vol, music = time_global(), level.get_snd_volume(), aft.music_volume()
+		local t, vol, music = time_global(), aft.real_volume(), aft.music_volume()
 		RemoveTimeEvent("revival_system_death", "black")
 		CreateTimeEvent("revival_system_death", "black", 0, function()
 			local a = db.actor
@@ -3804,6 +3951,7 @@ local function actor_on_before_death(who_id, flags)
 end
 
 local function actor_on_before_hit(shit, bone_id, flags)
+	aft.note_shock(shit, seq ~= nil)
 	if seq then
 		shit.power = 0
 		flags.ret_value = false
@@ -3886,6 +4034,12 @@ function is_active()
 	return seq ~= nil or changing_level
 end
 
+-- finished revivals in this save (a copy): { total, base, safe, spot } (see "revival_system_on_revived" at the top)
+function revivals()
+	local st = aft.stats
+	return { total = st.total, base = st.base, safe = st.safe, spot = st.spot }
+end
+
 local function on_key_press(dik)
 	if seq or not cfg.debug then
 		return
@@ -3960,6 +4114,9 @@ local function save_state(m_data)
 	else
 		m_data.revival_system_state = nil
 	end
+	local st = aft.stats
+	m_data.revival_system_stats = st.total > 0
+		and { v = STATS_VERSION, total = st.total, base = st.base, safe = st.safe, spot = st.spot } or nil
 end
 
 local function load_state(m_data)
@@ -3972,6 +4129,15 @@ local function load_state(m_data)
 		cooldown = { t = st.t, h = tonumber(st.h) }
 	elseif st ~= nil then
 		err("saved state of an unknown version ignored")
+	end
+	aft.stats = { total = 0, base = 0, safe = 0, spot = 0 }
+	local rs = m_data.revival_system_stats
+	if type(rs) == "table" and rs.v == STATS_VERSION then
+		for k in pairs(aft.stats) do
+			aft.stats[k] = max(0, floor(tonumber(rs[k]) or 0))
+		end
+	elseif rs ~= nil then
+		err("saved revival counts of an unknown version ignored")
 	end
 	local p = m_data.revival_system_carry
 	m_data.revival_system_carry = nil
@@ -4074,6 +4240,10 @@ function on_game_start()
 	for k, v in pairs(DEFAULTS) do
 		cfg[k] = v
 	end
+	revival_system_stash.set_options(cfg)  -- same table: MCM values arrive with load_settings
+	revival_system_beacon.set_options(cfg)
+	revival_system_theft.set_options(cfg)
+	revival_system_buyback.set_options(cfg)
 	cooldown = nil  -- a save brings its own (load_state)
 	-- the savior's run to the player: a generic NPC scheme, registered as modules.script registers vanilla's
 	-- (stype 0 = modules.stype_stalker; read without forcing modules.script to load this early)

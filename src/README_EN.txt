@@ -1,4 +1,4 @@
-Revival System 1.0.3 by Expand
+Revival System 1.1.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -71,6 +71,19 @@ What it does:
 - The carry is shown on a map of the Zone with the way your rescuers take ("Show the way on a map", MCM). Hostile squads and mutants that
   really are near the way can notice them ("Ambushes", MCM): they slip past, or a calculated fight follows. The dead are really dead; if all
   rescuers die, so do you. While the map is shown you can't be hurt.
+- The backpack left after a rescue (MCM tab "Stash"):
+  Decay: while it lies there, items with a condition lose it: 2 % per game day after 12 game hours, never below 15 %;
+  faster on wet levels and near anomalies, slower underground or under a roof (checked once when the backpack is
+  left). Each emission or psi storm costs 3 % more (devices lose 25 % charge). The loss is applied when you open it.
+  Theft: stalkers of that level may steal it while you are away (10 % per game day). Without a beacon in it the
+  backpack is simply gone, and you learn it when you come back to the spot. A friendly or neutral thief offers it back
+  when you meet him: pay his price (half its value by default), bargain once, or threaten him once (chances from your
+  rank and your goodwill with his faction; a failed threat can make him hostile). Kill him and the backpack lies at
+  his body. A rescuer you refused to pay, or whose debt ran out, may take it himself and asks what you owed plus 25 %.
+- Stash beacon: a new device, sold by technicians and general traders or crafted (basic tools: a walkie-talkie, a
+  dead battery, 2 transistors, 2 copper parts). Carried, it slowly runs down (a full charge lasts 7 game days;
+  messages at 50 % and 20 %); recharge it with a battery like other devices. In the rescue backpack it waits; if the
+  backpack is stolen it starts sending and the thief is marked on your map (a full charge sends for 48 game hours).
 
 Settings: MCM > Revival System. Debug: turn on "Debug log" and bind "Revival System: test knockdown"
 to knock yourself down without dying. The debug lines go to their own file, appdata\logs\revival_system.log
@@ -78,9 +91,19 @@ in the game folder (written at once, readable while the game runs; errors also g
 
 Requirements: Anomaly 1.5.3 + modded exes (G.A.M.M.A. works too). MCM optional (defaults are used without it).
 Install with Mod Organizer 2, anywhere in the load order. Can be added to a running game.
-The installer offers one option: "Full limb fix for Body Health System" (every hit on an arm, leg, torso or head hurts
+The installer offers two options. The first is "Full limb fix for Body Health System" (every hit on an arm, leg, torso or head hurts
 that body part in the whole game; BHS sometimes moves such hits elsewhere at random). Without it only the hit that
 knocks you down is fixed (MCM "Hurt limb = the bone hit"). Not needed with the DOGMA limb fix.
+
+The second option, "HD icon for HD Inventory Icons Framework", gives the stash beacon a sharper icon. Only with that
+framework installed; without it the beacon would take 2x2 inventory slots.
+
+For modders: the script callback "revival_system_on_revived" is sent once each time a revival ends with the player up
+again (not for a give-up, a death or a test knockdown). Register it with
+RegisterScriptCallback("revival_system_on_revived", f) when aaa_revival_system exists. f gets a table: kind ("base" =
+carried to a base, "safe" = carried to another safe place, "spot" = woke where he fell), cause, savior (id), savior_name,
+level and place (after a carry), count (revivals in this save). aaa_revival_system.revivals() returns the saved totals
+{ total, base, safe, spot }.
 
 Credits:
 - Camera animations: made with the method and the wake-up curve of Sleep Animation by Fenix (denis_62587),
@@ -91,6 +114,7 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.1.0 - the backpack left after a rescue decays, can be stolen and bought back from the thief; new stash beacon device (marks the thief on the map); the world sound no longer stays muffled after being knocked down by an explosion; event "revival_system_on_revived" for other mods.
 1.0.3 - the 1.0.2 crash fix now also covers the case where the talk window is already closed but the rescuer is still talking.
 1.0.2 - crash fix: loading a save or quitting while the rescuer's talk after the wake-up is open.
 1.0.1 - "Give up" key while you are down (MCM, default: hold G for 2 s) with an on-screen hint; crash fix at the end of the wake-up animation (seen on the ZoneBench engine).

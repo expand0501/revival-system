@@ -1,0 +1,433 @@
+-- Revival System 1.1.0 by Expand: stash theft and the transmitting stash beacon.
+-- Expand's decisions 2026-12-02 (mods\revival-system\CLAUDE.md, "Stash decay, theft, beacon"):
+-- * Only rescue stashes (revival_system_stash.script records) are stolen, only while the player is far away (the box is
+--   offline). Checked every CHECK_MS real time (Expand's OK); the real work runs once per game hour passed: one roll per
+--   stash with MCM "theft_chance" (% per game day), after MCM "theft_grace" game hours. Only a success looks for a thief.
+-- * Thief = an offline, living stalker of a squad on the stash's level within THIEF_R of it: no companions, no story
+--   NPCs (traders, quest givers), not the factions in NEVER.
+-- * The whole box is moved, never the items (upgrades, magazine rounds, part data stay; prototype runs 2026-12-02):
+--   hidden with set_switch_online(false) and teleported to the thief once per game hour. When he dies (online: death
+--   callback; offline: found dead or gone at the hourly check) it lies where he was, visible again.
+-- * Without a charged beacon there is no trace at all (Expand); only a PDA line when the player comes back to the
+--   empty spot. With one (the fullest beacon in the box counts) the thief carries a live map spot (the engine moves it),
+--   news at the theft, the beacon drains MCM "beacon_hours" per full charge and the spot goes when the charge falls
+--   to MARK_MIN (vanilla power_critical of the item).
+-- * While stolen the stash doesn't decay; the decay goes on from where it is dropped (revival_system_stash.script).
+-- * All state is kept in the stash records (saved by revival_system_stash.script).
+
+local CHECK_MS  = 5000         -- real ms between checks (approved by Expand 2026-12-02)
+local THIEF_R   = 200          -- m: thieves come from squads this close to the stash (fixed)
+local MOVE_R    = 20           -- m: the hidden box follows the thief once he is this far from it
+local GONE_R    = 15           -- m: the player at the empty spot gets the "gone" line
+local MARK_MIN  = 0.05         -- charge the beacon needs to send (power_critical of the item)
+local SPOT      = "treasure_player"
+local NEWS_ICON = "ui_inGame2_PD_Otmecheniy_zonoy"
+local NEVER     = { zombied = true, monolith = true }  -- factions that never steal (fixed)
+
+local max, min = math.max, math.min
+
+local opt = {}
+local next_check = 0
+local last_t = nil          -- game time of the last hourly work (CTime), nil = start counting now
+
+local function log(fmt, ...)
+	if opt.debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+local function num(k, def)
+	return tonumber(opt[k]) or def
+end
+
+local function news(title, text)
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	actor:give_game_news(game.translate_string(title), game.translate_string(text), NEWS_ICON, 0, 7000)
+	if xr_sound and xr_sound.set_sound_play then
+		xr_sound.set_sound_play(AC_ID, "pda_tips")
+	end
+end
+
+local function level_of(gv)
+	local gg = game_graph()
+	if not (gv and gg and gg:valid_vertex_id(gv)) then
+		return nil
+	end
+	return gg:vertex(gv):level_id()
+end
+
+local function hours_since(t)
+	local ok, ct = pcall(utils_data.CTime_from_table, t)
+	if not (ok and ct) then
+		return 0
+	end
+	return max(0, game.get_game_time():diffSec(ct) / 3600)
+end
+
+local function is_companion_squad(id)
+	local ac = rawget(_G, "axr_companions")
+	return type(ac) == "table" and type(ac.companion_squads) == "table" and ac.companion_squads[id] ~= nil
+end
+
+-- the thief's server object if he is still the living stalker who took it
+local function thief_of(st)
+	local se = st and alife_object(st.id)
+	if not (se and IsStalker(nil, se:clsid()) and se.alive and se:alive()) then
+		return nil
+	end
+	if st.name and se.character_name and se:character_name() ~= st.name then
+		return nil  -- the id now belongs to someone else
+	end
+	return se
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- the theft
+------------------------------------------------------------------------------------------------------------------
+-- offline living stalkers of squads on the box's level within THIEF_R
+local function candidates(se_box)
+	local board = SIMBOARD
+	if not (board and type(board.smarts) == "table") then
+		return {}
+	end
+	local lv = level_of(se_box.m_game_vertex_id)
+	local bp = se_box.position
+	local r2 = THIEF_R * THIEF_R
+	local out, seen = {}, {}
+	for _, s in pairs(board.smarts) do
+		local smrt = s.smrt
+		if smrt and type(s.squads) == "table" and level_of(smrt.m_game_vertex_id) == lv then
+			for sq_id in pairs(s.squads) do
+				if not seen[sq_id] then
+					seen[sq_id] = true
+					local sq = alife_object(sq_id)
+					if sq and sq.squad_members and not is_companion_squad(sq_id) and not get_object_story_id(sq_id) then
+						for m in sq:squad_members() do
+							local se = m and alife_object(m.id)
+							if se and not se.online and IsStalker(nil, se:clsid()) and se:alive()
+								and not get_object_story_id(m.id) and not NEVER[get_object_community(se) or ""]
+								and level_of(se.m_game_vertex_id) == lv and se.position:distance_to_sqr(bp) <= r2 then
+								out[#out + 1] = se
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- 1.1.0: the savior who was not paid (rec.grudge = { id, name, sum }) if he can take it now: alive, offline, not a companion,
+-- no open debt or talk with him. He knows where the bag is: any level, any distance.
+local function savior_of(g)
+	local se = g and tonumber(g.id) and alife_object(g.id)
+	if not (se and IsStalker(nil, se:clsid()) and se.alive and se:alive()) or se.online then
+		return nil
+	end
+	if g.name and se.character_name and se:character_name() ~= g.name then
+		return nil
+	end
+	local sq = se.group_id
+	if sq and sq ~= 65535 and is_companion_squad(sq) or revival_system_dialog.busy_with(se.id) then
+		return nil
+	end
+	return se
+end
+
+-- g: the grudge when the savior steals it (nil = a stranger)
+local function steal(rec, se_box, thief, g)
+	local sim = alife()
+	if not sim then
+		return
+	end
+	local stash = revival_system_stash
+	local em = stash.emissions()
+	local st = {
+		id = thief.id, name = thief.character_name and thief:character_name() or nil,
+		x = thief.position.x, y = thief.position.y, z = thief.position.z,
+		lv = thief.m_level_vertex_id, gv = thief.m_game_vertex_id,
+		t = utils_data.CTime_to_table(game.get_game_time()), em = em,
+		ox = rec.x, oy = rec.y, oz = rec.z, olvl = rec.lvl, told = false,
+		val = stash.value_now(rec) or stash.value_offline(rec),  -- 1.1.0 buy-back (revival_system_buyback.script)
+	}
+	if g then
+		st.savior, st.sum = true, tonumber(g.sum) or 0
+		rec.grudge = nil
+	end
+	-- the beacon's charge now: the last one seen in the box less the emissions it has not counted yet
+	local ch = tonumber(rec.beacon)
+	if ch then
+		if rec.ltype ~= "underground" then
+			local nem = max(0, em - (tonumber(rec.em) or em))
+			local low = min(1, max(0, num("decay_floor", 15) / 100))
+			local loss = nem * (num("em_loss", 3) + num("em_device", 25)) / 100
+			if loss > 0 and ch > low then
+				ch = max(low, ch - loss)
+			end
+		end
+		st.charge = ch
+	end
+	st.signal = ch ~= nil and ch > MARK_MIN
+	rec.stolen = st
+	level.map_remove_object_spot(rec.id, SPOT)
+	sim:set_switch_online(rec.id, false)
+	sim:teleport_object(rec.id, st.gv, st.lv, vector():set(st.x, st.y, st.z))
+	if st.signal then
+		level.map_add_object_spot_ser(st.id, SPOT, game.translate_string("st_revival_system_stash_stolen"))
+		news("st_revival_system_beacon", "st_revival_system_beacon_moving")
+	end
+	log("theft: stash %d stolen by %s%s (%d, %s), value %s RU, beacon %s", rec.id, g and "the savior " or "", tostring(st.name), st.id,
+		tostring(get_object_community(thief)), tostring(st.val),
+		ch and string.format("%.2f%s", ch, st.signal and " sending" or " too weak") or "none")
+end
+
+-- one roll for `hours` game hours
+local function roll(rec, hours)
+	local se_box = alife_object(rec.id)
+	if not se_box or se_box.online then
+		return
+	end
+	local age = revival_system_stash.age_h(rec)
+	if age < num("theft_grace", 0) then
+		return
+	end
+	-- 1.1.0: a savior who was not paid comes first (MCM theft_savior, % per game day)
+	local g = rec.grudge
+	if g then
+		local ps = min(1, max(0, num("theft_savior", 50) / 100))
+		local sv = ps > 0 and savior_of(g)
+		if sv then
+			local p = 1 - (1 - ps) ^ (hours / 24)
+			local r = math.random()
+			if r < p then
+				steal(rec, se_box, sv, g)
+				return
+			end
+			log("theft: stash %d, %.1f h: savior %s roll %.3f vs %.3f, kept", rec.id, hours, tostring(g.name), r, p)
+		end
+	end
+	local p_day = min(1, max(0, num("theft_chance", 10) / 100))
+	if p_day <= 0 then
+		return
+	end
+	local p = 1 - (1 - p_day) ^ (hours / 24)
+	local r = math.random()
+	if r >= p then
+		log("theft: stash %d, %.1f h: roll %.3f vs %.3f, kept", rec.id, hours, r, p)
+		return
+	end
+	local list = candidates(se_box)
+	if #list == 0 then
+		log("theft: stash %d, roll %.3f vs %.3f: no thief within %d m", rec.id, r, p, THIEF_R)
+		return
+	end
+	steal(rec, se_box, list[math.random(#list)])
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- after the theft
+------------------------------------------------------------------------------------------------------------------
+-- the box lies at x, y, z (lv, gv) again, visible; decay goes on from there.
+-- back (1.1.0): bought back: no beacon news, the stash map spot always returns.
+local function drop(rec, x, y, z, lv, gv, why, back)
+	local st = rec.stolen
+	local sim = alife()
+	if not (st and sim) then
+		return
+	end
+	if st.signal then
+		level.map_remove_object_spot(st.id, SPOT)
+	end
+	sim:teleport_object(rec.id, gv, lv, vector():set(x, y, z))
+	sim:set_switch_online(rec.id, true)
+	rec.x, rec.y, rec.z = x, y, z
+	rec.off_h = (tonumber(rec.off_h) or 0) + hours_since(st.t)                       -- stolen time doesn't decay
+	rec.em = (tonumber(rec.em) or st.em) + max(0, revival_system_stash.emissions() - st.em)  -- nor its emissions
+	if st.charge then
+		rec.beacon, rec.bset = st.charge, st.charge
+	end
+	rec.stolen = nil
+	if st.signal or back then
+		level.map_add_object_spot_ser(rec.id, SPOT, game.translate_string("st_revival_system_stash"))
+		if not back then
+			news("st_revival_system_beacon", "st_revival_system_beacon_stopped")
+		end
+	end
+	log("theft: stash %d dropped (%s) at %.1f %.1f %.1f, beacon %s", rec.id, why, x, y, z,
+		st.charge and string.format("%.2f", st.charge) or "none")
+end
+
+-- hourly: the box follows the thief, the beacon drains
+local function follow(rec, hours)
+	local st = rec.stolen
+	local se = thief_of(st)
+	if not se then
+		local dead = st and alife_object(st.id)
+		if dead and dead.position and st.name and dead.character_name and dead:character_name() == st.name then
+			drop(rec, dead.position.x, dead.position.y, dead.position.z, dead.m_level_vertex_id, dead.m_game_vertex_id, "thief dead")
+		else
+			drop(rec, st.x, st.y, st.z, st.lv, st.gv, "thief gone")
+		end
+		return
+	end
+	local p = se.position
+	local dx, dy, dz = p.x - st.x, p.y - st.y, p.z - st.z
+	if se.m_game_vertex_id ~= st.gv and level_of(se.m_game_vertex_id) ~= level_of(st.gv) or dx * dx + dy * dy + dz * dz > MOVE_R * MOVE_R then
+		st.x, st.y, st.z, st.lv, st.gv = p.x, p.y, p.z, se.m_level_vertex_id, se.m_game_vertex_id
+		local sim = alife()
+		if sim then
+			sim:teleport_object(rec.id, st.gv, st.lv, vector():set(p.x, p.y, p.z))
+		end
+	end
+	if st.signal then
+		local life = num("beacon_hours", 48)
+		if life > 0 then
+			st.charge = max(0, (tonumber(st.charge) or 0) - hours / life)
+		end
+		if st.charge <= MARK_MIN then
+			st.signal = false
+			level.map_remove_object_spot(st.id, SPOT)
+			news("st_revival_system_beacon", "st_revival_system_beacon_lost")
+			log("theft: stash %d: beacon signal lost (charge %.3f)", rec.id, st.charge)
+		end
+	end
+end
+
+local function hourly(list, hours)
+	for i = 1, #list do
+		local rec = list[i]
+		if revival_system_stash.is_valid(rec) then
+			local ok, why
+			if rec.stolen then
+				ok, why = pcall(follow, rec, hours)
+			elseif opt.theft ~= false then
+				ok, why = pcall(roll, rec, hours)
+			else
+				ok = true
+			end
+			if not ok then
+				err("theft: stash %s: %s", tostring(rec.id), tostring(why))
+			end
+		end
+	end
+end
+
+-- the player back at the empty spot of a stash stolen without a working beacon
+local function check_gone(actor, list)
+	local lname
+	for i = 1, #list do
+		local st = list[i].stolen
+		if st and not st.told and not st.signal then
+			lname = lname or level.name()
+			if st.olvl == lname then
+				local p = actor:position()
+				local dx, dz = p.x - st.ox, p.z - st.oz
+				if dx * dx + dz * dz <= GONE_R * GONE_R then
+					st.told = true
+					news("st_revival_system_stash_gone_title", "st_revival_system_stash_gone")
+					log("theft: stash %d: the player found the empty spot", list[i].id)
+				end
+			end
+		end
+	end
+end
+
+local function actor_on_update()
+	local tg = time_global()
+	if tg < next_check then
+		return
+	end
+	next_check = tg + CHECK_MS
+	local actor = db.actor
+	if not (actor and actor:alive()) then
+		return
+	end
+	local list = revival_system_stash.list()
+	revival_system_buyback.update(list)  -- 1.1.0: the thief offers it back when he is near (an empty list clears it)
+	if #list == 0 then
+		last_t = nil
+		return
+	end
+	check_gone(actor, list)
+	local now = game.get_game_time()
+	if not last_t then
+		last_t = now
+		return
+	end
+	local hours = now:diffSec(last_t) / 3600
+	if hours < 1 then
+		return
+	end
+	last_t = now
+	hourly(list, hours)
+end
+
+local function npc_on_death_callback(victim)
+	local id = victim and victim:id()
+	if not id then
+		return
+	end
+	local list = revival_system_stash.list()
+	for i = 1, #list do
+		local rec = list[i]
+		local st = rec.stolen
+		if st and st.id == id then
+			local p = victim:position()
+			local ok, why = pcall(drop, rec, p.x, p.y, p.z, victim:level_vertex_id(), victim:game_vertex_id(), "thief killed")
+			if not ok then
+				err("theft: stash %s: drop at the thief's body failed: %s", tostring(rec.id), tostring(why))
+			end
+		end
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- public
+------------------------------------------------------------------------------------------------------------------
+function set_options(cfg)
+	opt = cfg or {}
+end
+
+-- 1.1.0 buy-back: the box of a stolen stash lies at the thief's feet (online object o), visible again
+function give_back(rec, o)
+	if not (rec and rec.stolen and o) then
+		return false
+	end
+	local p = o:position()
+	local ok, why = pcall(drop, rec, p.x, p.y, p.z, o:level_vertex_id(), o:game_vertex_id(), "bought back", true)
+	if ok then
+		rec.lvl = level.name()  -- the savior may have carried it to another level
+	else
+		err("theft: stash %s: give back failed: %s", tostring(rec.id), tostring(why))
+	end
+	return ok
+end
+
+-- game time of the last hourly work (read only; for tests)
+function state()
+	return last_t
+end
+
+local function actor_on_first_update()
+	last_t, next_check = nil, 0  -- time outside the game (a loaded save) doesn't count
+end
+
+local function actor_on_net_destroy()
+	last_t = nil
+end
+
+function on_game_start()
+	last_t, next_check = nil, 0
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+	RegisterScriptCallback("npc_on_death_callback", npc_on_death_callback)
+end

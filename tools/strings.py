@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.0.3"
+VERSION = "1.1.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -28,6 +28,13 @@ for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "death_reason"
     TAB[_o] = "screen"
 for _o in ("pay_dialog", "talk_look", "pay_preset", "pay_price", "pay_goodwill", "pay_hours", "pay_interest", "pay_cancel"):
     TAB[_o] = "payment"
+for _o in ("decay", "decay_rate", "decay_floor", "decay_grace", "decay_weapon", "decay_outfit", "decay_device",
+           "decay_part", "decay_artefact", "decay_wet", "decay_normal", "decay_underground", "decay_indoor",
+           "surf_water", "surf_soil", "surf_hard", "surf_metal", "surf_wood", "anom_max", "anom_radius",
+           "em_loss", "em_device", "beacon_carry_hours", "beacon_trade_chance", "beacon_hours", "theft",
+           "theft_chance", "theft_grace", "theft_savior", "buy_nobeacon", "buy_greed", "buy_savior_extra",
+           "buy_bargain_cut", "buy_threat_cut", "buy_threat_gw", "buy_threat_hostile"):
+    TAB[_o] = "stash"  # 1.1.0
 
 
 def o(name):
@@ -478,6 +485,183 @@ MCM = {
     o("keep_mags"): ("Keep carried magazines", "Оставлять носимые магазины"),
     o("keep_mags") + "_desc": ("Mags Redux / Mags Reloaded only: keep the magazines in your loadout. Without such a mod this does nothing.",
                                "Только с Mags Redux / Mags Reloaded: оставлять магазины из вашей разгрузки. Без такого мода ни на что не влияет."),
+
+    # ---------------------------------------------------------------- stash (1.1.0)
+    M + "tab_stash": ("Stash", "Тайник"),
+    M + "desc_stash": (
+        "Items left in the backpack after a rescue wear out while it lies there: weapons, outfits, helmets, weapon and armor "
+        "parts, artefacts, and devices lose charge. Food, ammo, meds and items without a condition bar never change. All factors "
+        "multiply: 100 % = no change, 200 % = twice as fast.",
+        "Вещи, оставшиеся в рюкзаке после спасения, портятся, пока он лежит: оружие, броня, шлемы, детали оружия и брони, "
+        "артефакты, а устройства теряют заряд. Еда, патроны, медикаменты и вещи без шкалы состояния не меняются. Все множители "
+        "перемножаются: 100 % = без изменений, 200 % = вдвое быстрее."),
+    M + "hdr_decay": ("Decay", "Порча вещей"),
+    M + "hdr_decay_items": ("Item groups", "Группы вещей"),
+    M + "hdr_decay_place": ("Where the stash lies", "Где лежит тайник"),
+    M + "hdr_decay_ground": ("Ground under the stash", "Поверхность под тайником"),
+    M + "hdr_decay_anomaly": ("Anomalies and emissions", "Аномалии и Выбросы"),
+    o("decay"): ("Items decay in the stash", "Вещи портятся в тайнике"),
+    o("decay") + "_desc": (
+        "On: items in your rescue backpack lose condition over time. Worked out when you open the backpack, so it costs nothing while it lies there.",
+        "Вкл.: вещи в рюкзаке после спасения со временем теряют состояние. Рассчитывается, когда вы открываете рюкзак, поэтому, пока он лежит, ничего не тратится."),
+    o("decay_rate"): ("Decay per day (%)", "Порча за сутки (%)"),
+    o("decay_rate") + "_desc": (
+        "Condition lost per game day by an item at 100 % in every factor below. 2 % = an item loses about 14 % in a week.",
+        "Сколько состояния вещь теряет за игровые сутки, если все множители ниже равны 100 %. 2 % = около 14 % за неделю."),
+    o("decay_floor"): ("Lowest condition (%)", "Наименьшее состояние (%)"),
+    o("decay_floor") + "_desc": (
+        "Decay never takes an item below this. An item that is already lower stays as it is.",
+        "Порча никогда не опускает вещь ниже этого значения. Вещь, которая уже ниже, остаётся как есть."),
+    o("decay_grace"): ("No decay for the first (game hours)", "Без порчи первые (игровые часы)"),
+    o("decay_grace") + "_desc": (
+        "Game hours after the rescue during which nothing decays, so a quick trip back costs nothing.",
+        "Игровые часы после спасения, когда ничего не портится, чтобы быстрое возвращение ничего не стоило."),
+    o("decay_weapon"): ("Weapons (%)", "Оружие (%)"),
+    o("decay_weapon") + "_desc": ("How fast weapons decay. 100 % = the base rate, 0 % = never.",
+                                  "Как быстро портится оружие. 100 % = базовая скорость, 0 % = никогда."),
+    o("decay_outfit"): ("Outfits and helmets (%)", "Броня и шлемы (%)"),
+    o("decay_outfit") + "_desc": ("How fast outfits and helmets decay. 100 % = the base rate, 0 % = never.",
+                                  "Как быстро портятся броня и шлемы. 100 % = базовая скорость, 0 % = никогда."),
+    o("decay_device"): ("Devices (%)", "Устройства (%)"),
+    o("decay_device") + "_desc": ("How fast detectors, flashlights, PDAs and batteries lose charge. 100 % = the base rate, 0 % = never.",
+                                  "Как быстро детекторы, фонари, КПК и батареи теряют заряд. 100 % = базовая скорость, 0 % = никогда."),
+    o("decay_part"): ("Weapon and armor parts (%)", "Детали оружия и брони (%)"),
+    o("decay_part") + "_desc": ("How fast parts with a condition bar decay. Plain parts (scrap, screws ...) have none and never change.",
+                                "Как быстро портятся детали со шкалой состояния. У простых деталей (лом, винты ...) её нет, они не меняются."),
+    o("decay_artefact"): ("Artefacts (%)", "Артефакты (%)"),
+    o("decay_artefact") + "_desc": ("How fast artefacts decay. 100 % = the base rate, 0 % = never.",
+                                    "Как быстро портятся артефакты. 100 % = базовая скорость, 0 % = никогда."),
+    o("decay_wet"): ("Wet levels (%)", "Сырые локации (%)"),
+    o("decay_wet") + "_desc": ("Great Swamps, Zaton, Yantar (list in configs\\misc\\revival_system_stash.ltx).",
+                               "Болота, Затон, Янтарь (список в configs\\misc\\revival_system_stash.ltx)."),
+    o("decay_normal"): ("Other surface levels (%)", "Остальные локации на поверхности (%)"),
+    o("decay_normal") + "_desc": ("Every outdoor level that is not wet, also levels added by other mods.",
+                                  "Все наземные локации, кроме сырых, в том числе добавленные другими модами."),
+    o("decay_underground"): ("Underground levels (%)", "Подземные локации (%)"),
+    o("decay_underground") + "_desc": (
+        "Labs and tunnels. A stash there always counts as fully covered, and emissions don't reach it.",
+        "Лаборатории и подземелья. Тайник там всегда считается полностью укрытым, и Выбросы его не задевают."),
+    o("decay_indoor"): ("Under a roof (%)", "Под крышей (%)"),
+    o("decay_indoor") + "_desc": (
+        "Rate in a fully covered spot. A half covered spot (porch, ledge) gets a rate in between. Measured once when the stash "
+        "is made, while the screen is black.",
+        "Скорость в полностью укрытом месте. Наполовину укрытое место (навес, выступ) получает скорость между ними. Измеряется "
+        "один раз, когда появляется тайник, пока экран чёрный."),
+    o("surf_water"): ("In water (%)", "В воде (%)"),
+    o("surf_water") + "_desc": ("Stash lying in shallow water or a puddle.", "Тайник лежит в мелкой воде или луже."),
+    o("surf_soil"): ("On soil (%)", "На земле (%)"),
+    o("surf_soil") + "_desc": ("Earth, dirt, grass, sand: they hold moisture.", "Земля, грязь, трава, песок: они держат влагу."),
+    o("surf_hard"): ("On stone (%)", "На камне (%)"),
+    o("surf_hard") + "_desc": ("Concrete, asphalt, brick, tiles, gravel.", "Бетон, асфальт, кирпич, плитка, гравий."),
+    o("surf_metal"): ("On metal (%)", "На металле (%)"),
+    o("surf_metal") + "_desc": ("Metal floors and roofs: condensation.", "Металлические полы и крыши: конденсат."),
+    o("surf_wood"): ("On wood or cloth (%)", "На дереве или ткани (%)"),
+    o("surf_wood") + "_desc": ("Wooden floors, boards, cloth: dry.", "Деревянные полы, доски, ткань: сухо."),
+    o("anom_max"): ("Next to an anomaly (%)", "Рядом с аномалией (%)"),
+    o("anom_max") + "_desc": (
+        "Rate within 2 m of an anomaly, for the item group it hurts most: acid ruins outfits, electricity drains devices, "
+        "radiation only devices. Only the strongest anomaly counts.",
+        "Скорость в пределах 2 м от аномалии для группы вещей, которой она вредит сильнее всего: кислота портит броню, "
+        "электричество разряжает устройства, радиация действует только на устройства. Учитывается только самая сильная аномалия."),
+    o("anom_radius"): ("Anomaly reach (m)", "Радиус влияния аномалии (м)"),
+    o("anom_radius") + "_desc": (
+        "From this distance on an anomaly has no effect; closer, its effect grows smoothly up to full strength at 2 m.",
+        "Начиная с этого расстояния аномалия не влияет; ближе её влияние плавно растёт до полной силы на 2 м."),
+    o("em_loss"): ("Loss per emission (%)", "Потеря за Выброс (%)"),
+    o("em_loss") + "_desc": (
+        "Condition every decaying item loses for each emission or psi storm that passes while the stash lies on the surface.",
+        "Сколько состояния теряет каждая портящаяся вещь за каждый Выброс или пси-шторм, пока тайник лежит на поверхности."),
+    o("em_device"): ("Extra charge loss per emission (%)", "Доп. потеря заряда за Выброс (%)"),
+    o("em_device") + "_desc": (
+        "Devices lose this much more charge for each emission or psi storm.",
+        "Устройства теряют столько заряда дополнительно за каждый Выброс или пси-шторм."),
+    M + "hdr_beacon": ("Stash beacon", "Маячок тайника"),
+    o("beacon_carry_hours"): ("Beacon battery life while carried (game hours)", "Заряд маячка в рюкзаке (игровых часов)"),
+    o("beacon_carry_hours") + "_desc": (
+        "How long a full stash beacon lasts while you carry it. You get a PDA message when its charge falls below 50 % and "
+        "below 20 %. Recharge it by dragging a battery onto it. 0 = it never drains while carried.",
+        "Сколько игровых часов полный маячок тайника работает, пока вы носите его с собой. При заряде ниже 50 % и ниже 20 % "
+        "приходит сообщение на КПК. Зарядите его, перетащив на него батарейку. 0 = в рюкзаке не разряжается."),
+    o("beacon_trade_chance"): ("Traders stock a beacon (%)", "Торговцы продают маячок (%)"),
+    o("beacon_trade_chance") + "_desc": (
+        "Chance that a technician or a general trader has one stash beacon for sale after each restock. 0 = never "
+        "(it can still be crafted in a workshop).",
+        "Шанс, что у техника или обычного торговца после пополнения товара будет один маячок тайника. 0 = никогда "
+        "(его всё равно можно собрать в мастерской)."),
+    o("beacon_hours"): ("Beacon battery life when stolen (game hours)", "Заряд маячка после кражи (игровых часов)"),
+    o("beacon_hours") + "_desc": (
+        "How long a full beacon keeps sending after someone steals your stash. It shows the thief on your PDA map until "
+        "its charge falls to 5 %. A half-charged beacon sends half as long. 0 = it never runs down.",
+        "Сколько игровых часов полный маячок передаёт сигнал после кражи тайника. Он показывает вора на карте КПК, пока "
+        "заряд не упадёт до 5 %. Наполовину заряженный маячок работает вдвое меньше. 0 = не разряжается."),
+    M + "hdr_theft": ("Theft", "Кража"),
+    o("theft"): ("Stalkers steal stashes", "Сталкеры крадут тайники"),
+    o("theft") + "_desc": (
+        "A backpack left where you were knocked out can be taken by a stalker who passes by while you are far away. "
+        "Without a stash beacon in it there is no trace. With a charged beacon you see the thief on your PDA map. "
+        "A friendly or neutral thief sells it back when you talk to him; kill him and the backpack lies at his body.",
+        "Рюкзак, оставленный там, где вас вырубили, может забрать проходящий мимо сталкер, пока вы далеко. Без маячка "
+        "тайника следов не останется. С заряженным маячком вы увидите вора на карте КПК. Дружественный или нейтральный "
+        "вор продаст рюкзак обратно, если с ним заговорить; убейте его, и рюкзак останется у тела."),
+    o("theft_chance"): ("Theft chance per day (%)", "Шанс кражи за сутки (%)"),
+    o("theft_chance") + "_desc": (
+        "Chance per game day that a stash lying on the ground is stolen, if a stalker squad is within 200 m of it. "
+        "Checked once per game hour. 0 = never stolen.",
+        "Шанс за игровые сутки, что тайник на земле украдут, если в 200 м от него есть отряд сталкеров. "
+        "Проверяется раз в игровой час. 0 = не крадут."),
+    o("theft_grace"): ("Safe time before theft (game hours)", "Время до первой кражи (игровых часов)"),
+    o("theft_grace") + "_desc": (
+        "For this many game hours after you were rescued, nobody steals the stash.",
+        "Столько игровых часов после спасения тайник никто не тронет."),
+    o("theft_savior"): ("Unpaid savior steals it (% per day)", "Неоплаченный спаситель крадёт (% в сутки)"),
+    o("theft_savior") + "_desc": (
+        "If you refused to pay your savior, or your debt to him ran out, he knows where your backpack lies and may take it "
+        "as his fee, from any distance. Chance per game day, checked once per game hour while he is away from you. "
+        "0 = never.",
+        "Если вы отказались платить спасителю или не вернули долг вовремя, он знает, где лежит ваш рюкзак, и может "
+        "забрать его в уплату, откуда угодно. Шанс за игровые сутки, проверяется раз в игровой час, пока он далеко от "
+        "вас. 0 = никогда."),
+    M + "hdr_buyback": ("Buying it back", "Выкуп рюкзака"),
+    o("buy_nobeacon"): ("Buy back without a beacon", "Выкуп без маячка"),
+    o("buy_nobeacon") + "_desc": (
+        "A friendly or neutral thief offers your backpack back when you talk to him. On: also when no beacon led you to "
+        "him and you met him by chance. Off: only while a beacon in the backpack is sending.",
+        "Дружественный или нейтральный вор предлагает вернуть рюкзак, когда вы с ним заговорите. Вкл.: даже если вас "
+        "привёл не маячок, а случай. Выкл.: только пока маячок в рюкзаке передаёт сигнал."),
+    o("buy_greed"): ("Thief's price (% of the value)", "Цена вора (% от стоимости)"),
+    o("buy_greed") + "_desc": (
+        "What a thief asks for your backpack, as a share of what its contents are worth (worn items count by their "
+        "condition). Low goodwill with his faction raises it by up to a quarter, high goodwill lowers it as much.",
+        "Сколько вор просит за рюкзак, в процентах от стоимости вещей в нём (изношенные вещи считаются по состоянию). "
+        "Низкое отношение его группировки поднимает цену до четверти, высокое настолько же снижает."),
+    o("buy_savior_extra"): ("Savior's surcharge (%)", "Надбавка спасителя (%)"),
+    o("buy_savior_extra") + "_desc": (
+        "A savior who took your backpack because you did not pay asks the sum you owed him plus this much.",
+        "Спаситель, забравший рюкзак за неуплату, просит сумму, которую вы ему не отдали, плюс столько процентов."),
+    o("buy_bargain_cut"): ("Bargain: price cut (%)", "Торг: скидка (%)"),
+    o("buy_bargain_cut") + "_desc": (
+        "How much a successful bargain takes off the price. You can bargain once; it works more often the higher your "
+        "rank is over his and the better his faction likes you. A failed bargain raises the price by 10 %.",
+        "Насколько удачный торг снижает цену. Торговаться можно один раз; это удаётся чаще, чем выше ваш ранг по "
+        "сравнению с его рангом и чем лучше к вам относится его группировка. Неудачный торг поднимает цену на 10 %."),
+    o("buy_threat_cut"): ("Threat: price cut (%)", "Угроза: скидка (%)"),
+    o("buy_threat_cut") + "_desc": (
+        "How much a successful threat takes off the price. You can threaten once; it works more often the higher your "
+        "rank is over his and the less his faction likes you. A failed threat raises the price by 25 %.",
+        "Насколько удачная угроза снижает цену. Угрожать можно один раз; это удаётся чаще, чем выше ваш ранг по "
+        "сравнению с его рангом и чем хуже к вам относится его группировка. Неудачная угроза поднимает цену на 25 %."),
+    o("buy_threat_gw"): ("Threat: goodwill lost", "Угроза: потеря отношения"),
+    o("buy_threat_gw") + "_desc": (
+        "Goodwill you lose with the thief's faction for threatening him, whether it works or not. Scaled by the "
+        "goodwill setting of the Payment tab.",
+        "Сколько отношения группировки вора вы теряете за угрозу, удачную или нет. Умножается на настройку отношения "
+        "во вкладке \"Оплата\"."),
+    o("buy_threat_hostile"): ("Threat: neutral turns hostile (%)", "Угроза: нейтрал становится врагом (%)"),
+    o("buy_threat_hostile") + "_desc": (
+        "Chance that a neutral thief turns on you after a failed threat. Then you can only get the backpack by killing "
+        "him. Friendly thieves and your savior never do.",
+        "Шанс, что нейтральный вор после неудачной угрозы станет вам врагом. Тогда рюкзак можно вернуть, только убив "
+        "его. Дружественные воры и ваш спаситель так не делают."),
 }
 
 for _c in CAUSES:
@@ -710,6 +894,62 @@ GAME = {
     "st_revival_system_death_head_shot": ("You got shot in the head.", "Вы получили пулю в голову."),  # bullet, 0.6.23
     # a death the mod didn't try to rescue (rescues off in MCM, revive artefact on the belt), 0.6.18
     "st_revival_system_death_other": ("You died.", "Вы погибли."),
+    # stash beacon (1.1.0, revival_system_beacon.script, items_revival_system.ltx)
+    "st_revival_system_beacon": ("Stash beacon", "Маячок тайника"),
+    "st_revival_system_beacon_descr": (
+        "A small radio transmitter in a rugged case. If you are knocked out and rescued while carrying it, it stays in the "
+        "backpack with your things. Should someone steal that backpack, the beacon shows where he is on your PDA map, as long "
+        "as it has charge. It slowly drains while you carry it. Drag a battery onto it to recharge it.",
+        "Небольшой радиопередатчик в прочном корпусе. Если вас вырубят и спасут, пока он у вас, он останется в рюкзаке вместе "
+        "с вашими вещами. Если кто-то украдёт этот рюкзак, маячок покажет на карте КПК, где вор, пока у маячка есть заряд. "
+        "Пока вы носите его с собой, он медленно разряжается. Перетащите на него батарейку, чтобы зарядить."),
+    "st_revival_system_beacon_low50": ("Stash beacon: battery below 50 %.", "Маячок тайника: заряд ниже 50 %."),
+    "st_revival_system_beacon_low20": ("Stash beacon: battery below 20 %. Recharge it soon.",
+                                       "Маячок тайника: заряд ниже 20 %. Скоро нужно зарядить."),
+    # theft (1.1.0, revival_system_theft.script)
+    "st_revival_system_beacon_moving": (
+        "The beacon in your stash is moving: someone took your backpack. The thief is marked on your PDA map.",
+        "Маячок в вашем тайнике движется: кто-то забрал рюкзак. Вор отмечен на карте КПК."),
+    "st_revival_system_beacon_lost": ("The beacon in your stolen backpack has gone silent: its battery is empty.",
+                                      "Маячок в украденном рюкзаке замолчал: батарея села."),
+    "st_revival_system_beacon_stopped": ("The beacon in your backpack has stopped moving. It is marked on your PDA map.",
+                                         "Маячок в вашем рюкзаке больше не движется. Он отмечен на карте КПК."),
+    "st_revival_system_stash_stolen": ("Your stolen backpack (beacon signal)", "Ваш украденный рюкзак (сигнал маячка)"),
+    "st_revival_system_stash_gone_title": ("Backpack", "Рюкзак"),
+    "st_revival_system_stash_gone": ("Your backpack is gone. Someone must have taken it.",
+                                     "Вашего рюкзака здесь нет. Похоже, его кто-то забрал."),
+    # buy-back (1.1.0, revival_system_buyback.script); %s = price in RU
+    "st_revival_system_buy_open": ("What are you staring at? Found myself a backpack, finders keepers.",
+                                   "Чего уставился? Нашёл себе рюкзачок, что упало, то пропало."),
+    "st_revival_system_buy_open_savior": (
+        "Well, look who it is. You didn't pay for your life, so I took my fee myself: your backpack.",
+        "Гляди-ка, кто пришёл. За свою жизнь ты не заплатил, так что плату я взял сам: твой рюкзак."),
+    "st_revival_system_buy_mine": ("That backpack is mine. I want it back.", "Этот рюкзак мой. Верни его."),
+    "st_revival_system_buy_price": ("Yours, huh? Fine, you can have it back for %s RU. Not a coupon less.",
+                                    "Твой, значит? Ладно, получишь обратно за %s RU. Ни купоном меньше."),
+    "st_revival_system_buy_price_savior": ("Pay what you owe and a bit for my trouble: %s RU, and it's yours again.",
+                                           "Отдай долг и немного сверху за беспокойство: %s RU, и рюкзак снова твой."),
+    "st_revival_system_buy_pay": ("Here, %s RU. Give it back.", "Держи, %s RU. Возвращай."),
+    "st_revival_system_buy_bargain": ("That's too much. Let's talk about the price. [Bargain]",
+                                      "Многовато. Давай обсудим цену. [Торговаться]"),
+    "st_revival_system_buy_bargain_ok": ("Alright, alright. %s RU, and that's my last word.",
+                                         "Ладно, ладно. %s RU, и это моё последнее слово."),
+    "st_revival_system_buy_bargain_fail": ("Haggling over your own stuff? Now it's %s RU.",
+                                           "Торгуешься за своё же барахло? Теперь %s RU."),
+    "st_revival_system_buy_threat": ("Give it back, or you'll regret ever touching it. [Threaten, goodwill drops]",
+                                     "Верни по-хорошему, иначе пожалеешь, что тронул. [Угрожать, отношение ухудшится]"),
+    "st_revival_system_buy_threat_ok": ("Easy, easy... %s RU, just so I don't walk off empty-handed.",
+                                        "Тихо, тихо... %s RU, чтобы я хоть не с пустыми руками ушёл."),
+    "st_revival_system_buy_threat_fail": ("You don't scare me. For that it's %s RU now.",
+                                          "Ты меня не пугай. За такое теперь %s RU."),
+    "st_revival_system_buy_threat_hostile": ("You're threatening me? Big mistake.",
+                                             "Ты мне угрожаешь? Большая ошибка."),
+    "st_revival_system_buy_fight": ("Then we'll settle it the hard way.", "Тогда решим по-плохому."),
+    "st_revival_system_buy_later": ("Not now.", "Не сейчас."),
+    "st_revival_system_buy_wait": ("Come back when you have the money. I won't hold it forever.",
+                                   "Приходи, когда будут деньги. Вечно держать не стану."),
+    "st_revival_system_buy_done": ("Pleasure doing business. It's on the ground, take it.",
+                                   "Приятно иметь дело. Рюкзак на земле, забирай."),
     "st_revival_system_stash": ("Backpack: left where you were knocked out", "Рюкзак: оставлен там, где вы упали"),
     "st_revival_system_items_left": ("Some of your things are in a backpack where you went down. It is marked on the map.",
                                      "Часть ваших вещей осталась в рюкзаке там, где вы упали. Он отмечен на карте."),

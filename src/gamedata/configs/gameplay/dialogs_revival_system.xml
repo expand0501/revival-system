@@ -87,4 +87,75 @@
 			</phrase>
 		</phrase_list>
 	</dialog>
+
+	<!-- 1.1.0: the thief of a rescue stash, near the player (revival_system_buyback.script) -->
+	<dialog id="revival_system_buyback">
+		<phrase_list>
+			<phrase id="0">
+				<script_text>revival_system_buyback.text_open</script_text>
+				<next>1</next>
+			</phrase>
+			<phrase id="1">
+				<text>st_revival_system_buy_mine</text>
+				<next>2</next>
+			</phrase>
+			<phrase id="2">
+				<script_text>revival_system_buyback.text_price</script_text>
+				<next>3</next>
+				<next>4</next>
+				<next>5</next>
+				<next>6</next>
+			</phrase>
+			<phrase id="3">
+				<script_text>revival_system_buyback.text_pay</script_text>
+				<precondition>revival_system_buyback.can_pay</precondition>
+				<action>revival_system_buyback.on_pay</action>
+				<next>7</next>
+			</phrase>
+			<phrase id="4">
+				<text>st_revival_system_buy_bargain</text>
+				<precondition>revival_system_buyback.can_bargain</precondition>
+				<action>revival_system_buyback.on_bargain</action>
+				<next>8</next>
+			</phrase>
+			<phrase id="5">
+				<text>st_revival_system_buy_threat</text>
+				<precondition>revival_system_buyback.can_threaten</precondition>
+				<action>revival_system_buyback.on_threat</action>
+				<next>9</next>
+			</phrase>
+			<phrase id="6">
+				<text>st_revival_system_buy_later</text>
+				<precondition>revival_system_buyback.not_hostile</precondition>
+				<next>10</next>
+			</phrase>
+			<phrase id="7">
+				<text>st_revival_system_buy_done</text>
+			</phrase>
+			<phrase id="8">
+				<script_text>revival_system_buyback.text_bargain</script_text>
+				<next>3</next>
+				<next>4</next>
+				<next>5</next>
+				<next>6</next>
+			</phrase>
+			<phrase id="9">
+				<script_text>revival_system_buyback.text_threat</script_text>
+				<next>3</next>
+				<next>4</next>
+				<next>5</next>
+				<next>6</next>
+				<next>11</next>
+			</phrase>
+			<phrase id="10">
+				<text>st_revival_system_buy_wait</text>
+			</phrase>
+			<phrase id="11">
+				<text>st_revival_system_buy_fight</text>
+				<precondition>revival_system_buyback.is_hostile</precondition>
+				<action>revival_system_buyback.on_hostile</action>
+				<action>dialogs.break_dialog</action>
+			</phrase>
+		</phrase_list>
+	</dialog>
 </game_dialogs>

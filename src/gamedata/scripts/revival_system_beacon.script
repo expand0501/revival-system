@@ -1,0 +1,238 @@
+-- Revival System 1.1.0 by Expand: the stash beacon (configs\items\items\items_revival_system.ltx).
+-- Expand's decisions 2026-12-02 (mods\revival-system\CLAUDE.md, "Beacon values"):
+-- * Charge = condition. Battery recharge and "Unpack battery" are vanilla (item_device.script; the beacon is listed in
+--   devices.ltx [power_consumption] with 0, 0, 0, so the vanilla device code never drains it).
+-- * Carried: drains slowly, a full charge lasts MCM "beacon_carry_hours" game hours. Applied from the game time passed,
+--   checked every CHECK_MS real time (and only iterates the inventory while a beacon is carried). A PDA message when the
+--   charge falls below 50 % and again below 20 %, once per crossing; a recharge above a mark arms it again.
+-- * Traders: technicians and general traders (not barmen, medics, companions) stock one beacon with MCM
+--   "beacon_trade_chance" % at each restock, at most one. Own wrapper of trade_manager.update (no shared autoinject script):
+--   a restock is seen as a new resupply_time table in the trader's profile.
+-- * In a rescue stash it waits on standby (revival_system_stash.script); the stolen beacon comes with the theft step.
+
+local BEACON   = "revival_system_beacon"
+local CHECK_MS = 30000      -- real ms between drain checks
+local MARKS    = { 0.5, 0.2 }
+local DATA_VERSION = 1
+
+local floor, max = math.floor, math.max
+
+local opt = {}              -- the core's settings table (aaa_revival_system.script)
+local next_check = 0
+local last_t = nil          -- game time of the last drain (CTime), nil = start counting now
+local warned = {}           -- beacon id -> marks already announced (0, 1 = below 50 %, 2 = below 20 %)
+local patched = false
+
+local function log(fmt, ...)
+	if opt.debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+local function num(k, def)
+	return tonumber(opt[k]) or def
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- carried beacons: drain and warnings
+------------------------------------------------------------------------------------------------------------------
+local function announce(mark)
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	local text = game.translate_string(mark == 2 and "st_revival_system_beacon_low20" or "st_revival_system_beacon_low50")
+	actor:give_game_news(game.translate_string("st_revival_system_beacon"), text, "ui_inGame2_PD_Otmecheniy_zonoy", 0, 7000)
+	if xr_sound and xr_sound.set_sound_play then
+		xr_sound.set_sound_play(AC_ID, "pda_tips")
+	end
+end
+
+-- marks reached by charge c: 0, 1 (below 50 %), 2 (below 20 %)
+local function marks_of(c)
+	if c < MARKS[2] then
+		return 2
+	elseif c < MARKS[1] then
+		return 1
+	end
+	return 0
+end
+
+-- drains every carried beacon by `hours` of carrying, announces new marks
+local function drain(actor, hours)
+	local life = num("beacon_carry_hours", 168)
+	local loss = (life > 0 and hours > 0) and hours / life or 0
+	local seen, worst = {}, 0
+	actor:iterate_inventory(function(_, it)
+		if not (it and it:section() == BEACON) then
+			return
+		end
+		local id = it:id()
+		local c = it:condition()
+		if loss > 0 and c > 0 then
+			c = max(0, c - loss)
+			it:set_condition(c)
+		end
+		local m = marks_of(c)
+		local w = warned[id] or 0
+		if m > w and m > worst then
+			worst = m
+		end
+		seen[id] = m
+	end)
+	warned = seen
+	if worst > 0 then
+		announce(worst)
+		log("beacon: charge below %d %% (carried, %.2f game h drained)", worst == 2 and 20 or 50, hours)
+	end
+end
+
+local function actor_on_update()
+	local tg = time_global()
+	if tg < next_check then
+		return
+	end
+	next_check = tg + CHECK_MS
+	local actor = db.actor
+	if not (actor and actor:alive()) then
+		return
+	end
+	local now = game.get_game_time()
+	local hours = last_t and now:diffSec(last_t) / 3600 or 0
+	last_t = now
+	if not actor:object(BEACON) then
+		if next(warned) then
+			warned = {}
+		end
+		return
+	end
+	drain(actor, max(0, hours))
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- traders
+------------------------------------------------------------------------------------------------------------------
+-- true for technicians and general traders (same reading of the logic's "trade" field as trader_autoinject.script)
+local function sells_beacons(npc, id)
+	local st = db.storage[id]
+	local ini = st and st.ini
+	local logic = st and st.section_logic
+	local trade = ini and logic and ini:r_string_ex(logic, "trade")
+	if not trade then
+		return false
+	end
+	if string.find(trade, "companion", 1, true) or string.find(trade, "barman", 1, true) or string.find(trade, "medic", 1, true) then
+		return false
+	end
+	return true
+end
+
+local function stock(id)
+	local npc = level.object_by_id(id)
+	if not (npc and npc:alive() and ini_sys:section_exist(BEACON)) then
+		return true
+	end
+	if not sells_beacons(npc, id) or npc:object(BEACON) then
+		return true
+	end
+	local chance = num("beacon_trade_chance", 35)
+	if chance <= 0 or math.random(100) > chance then
+		return true
+	end
+	alife_create_item(BEACON, npc)
+	log("beacon: trader %s (%d) stocks one", npc:name(), id)
+	return true
+end
+
+local function patch_trade()
+	if patched then
+		return
+	end
+	local tmod = rawget(_G, "trade_manager") or trade_manager
+	if not (type(tmod) == "table" and type(tmod.update) == "function" and type(tmod.get_trade_profile) == "function") then
+		err("trade_manager.update missing: traders don't stock beacons")
+		return
+	end
+	patched = true
+	local orig = tmod.update
+	tmod.update = function(npc, ...)
+		local id = npc and npc.id and npc:id()
+		local before = id and tmod.get_trade_profile(id, "resupply_time")
+		local a, b, c = orig(npc, ...)
+		if id then
+			local after = tmod.get_trade_profile(id, "resupply_time")
+			if after ~= nil and after ~= before then
+				-- restocked: add after the supplies have registered (as trader_autoinject does)
+				CreateTimeEvent("revival_system_beacon", "stock" .. id, 0.1, stock, id)
+			end
+		end
+		return a, b, c
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- public
+------------------------------------------------------------------------------------------------------------------
+-- cfg: the core's settings table
+function set_options(cfg)
+	opt = cfg or {}
+end
+
+-- marks announced per carried beacon id (read only; for tests)
+function state()
+	return warned, last_t
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- callbacks
+------------------------------------------------------------------------------------------------------------------
+local function save_state(m_data)
+	if not next(warned) then
+		m_data.revival_system_beacon = nil
+		return
+	end
+	m_data.revival_system_beacon = { v = DATA_VERSION, warned = warned }
+end
+
+local function load_state(m_data)
+	warned = {}
+	local d = m_data.revival_system_beacon
+	if type(d) ~= "table" then
+		return
+	end
+	if d.v ~= DATA_VERSION then
+		err("saved beacon data of an unknown version ignored")
+		return
+	end
+	if type(d.warned) == "table" then
+		for id, m in pairs(d.warned) do
+			if tonumber(id) and tonumber(m) then
+				warned[tonumber(id)] = floor(tonumber(m))
+			end
+		end
+	end
+end
+
+local function actor_on_first_update()
+	-- loading a save doesn't reload scripts: time spent outside the game doesn't drain
+	last_t = nil
+	next_check = 0
+end
+
+local function actor_on_net_destroy()
+	last_t = nil
+end
+
+function on_game_start()
+	warned, last_t, next_check = {}, nil, 0
+	patch_trade()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

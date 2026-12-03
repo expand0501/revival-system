@@ -1,4 +1,4 @@
--- Revival System 1.0.3 by Expand
+-- Revival System 1.1.0 by Expand
 -- Step 3 of the build plan: items the player doesn't keep go into a backpack stash at the knockdown spot.
 --
 -- Called by aaa_revival_system.script when a rescue succeeds (start of the blackout, screen black):
@@ -158,6 +158,7 @@ local function step()
 	end
 	if j.i > #ids then
 		log("items: %d moved into the stash (box %s)", j.moved, tostring(j.box_id))
+		revival_system_stash.note_value(j.box_id, ids)  -- 1.1.0 buy-back price
 		j.done = true
 		return true
 	end
@@ -213,6 +214,19 @@ function start(opts)
 		return false
 	end
 	level.map_add_object_spot_ser(se.id, MAP_SPOT, game.translate_string("st_revival_system_stash"))
+	-- 1.1.0: remember the stash for its decay (time, level, ground, cover, anomalies) and the fullest stash beacon in it
+	-- (a theft makes it send)
+	local bcharge, bid = nil, nil
+	for k = 1, #ids do
+		local it = level.object_by_id(ids[k])
+		if it and it:section() == "revival_system_beacon" then
+			local c = it:condition()
+			if not bcharge or c > bcharge then
+				bcharge, bid = c, ids[k]
+			end
+		end
+	end
+	revival_system_stash.begin(se.id, pos, bcharge, bid)
 	job = { box_id = se.id, ids = ids, i = 1, moved = 0, t0 = time_global(), debug = opts.debug, done = false }
 	log("items: stash box %s at %.1f, %.1f, %.1f, %d items to move", tostring(se.id), pos.x, pos.y, pos.z, #ids)
 	CreateTimeEvent("revival_system_items", "move", 0, step)
@@ -222,6 +236,11 @@ end
 -- true while items are still being moved
 function busy()
 	return job ~= nil and not job.done
+end
+
+-- server id of the stash box of the last start() (nil = none); 1.1.0: the savior's grudge (the core keeps it in seq.box)
+function box_id()
+	return job and job.box_id or nil
 end
 
 -- number of items moved by the last start() (0 = none)

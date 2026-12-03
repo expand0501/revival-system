@@ -1,0 +1,669 @@
+-- Revival System by Expand
+-- Stash decay (1.1.0): items with a condition lose it while they lie in a rescue stash (the backpack that
+-- revival_system_items.script leaves where the player fell).
+--
+-- * begin(): called when the stash box is created (screen black after a rescue). Records the time and, once, the
+--   place: level type (configs\misc\revival_system_stash.ltx; underground from the game's weather data), the ground
+--   material (one ray down), how covered the spot is (about 90 rays over a half sphere, 8 m, spread over a few
+--   frames; Expand's OK 2026-12-02, method of base GAMMA's "Dynamic Emission Cover" by Utjan: bushes and water let
+--   rays through) and the anomalies near it (closest distance per hit type).
+-- * The decay itself is worked out only when the stash is opened (ActorMenu mode 4): game hours since the last time
+--   x MCM rate x factors, plus a loss per emission / psi storm passed. No polling, nothing runs while it lies there.
+--   Factors are read from MCM at that moment, so changed settings count from then on.
+-- * Decays: weapons, outfits and helmets, devices (charge), parts with a condition (tch_part_con: cond_part), artefacts.
+--   Never: quest items, items without a condition (plain parts, food, ammo, multi-use items). Never below the MCM floor;
+--   an item already below it is left alone.
+-- * Saved in m_data.revival_system_stash (plain tables, version field). A box that is gone, or another object with
+--   the same id, is dropped from the list.
+-- * Theft (revival_system_theft.script) keeps its state in the same records (rec.stolen; rec.off_h = hours it was
+--   stolen, not decayed; rec.beacon / rec.bid = fullest beacon seen in the box, rec.bset = its charge after sending).
+--
+-- Log tag: [RevivalSystem] (debug lines in appdata\logs\revival_system.log).
+
+local LTX            = "misc\\revival_system_stash.ltx"
+local DATA_VERSION   = 1
+local BEACON      = "revival_system_beacon"
+local BOX_SECTION    = "inv_backpack"
+local MOVE_TOL       = 3      -- m: a box farther than this from its spot is not ours (its id was reused)
+local RAY_RANGE      = 8      -- m: cover rays
+local RAY_START      = 0.5    -- m above the ground
+local RAYS_PER_FRAME = 20
+local DOWN_START     = 1.0    -- m above the ground for the ray down
+local DOWN_RANGE     = 3.0    -- m below the ground it still looks
+local FULL_R         = 2      -- m: an anomaly this close counts fully (MCM "Anomaly reach" sets where it ends)
+local SCAN_R         = 50     -- m: anomalies recorded up to this distance (the reach slider's maximum)
+local GROUPS         = { "weapon", "outfit", "device", "part", "artefact" }
+local DEVICE         = 3      -- index of "device" in GROUPS
+
+local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
+
+local opt = {}                -- settings (set_options)
+local stashes = {}            -- records, see begin()
+local em_count = 0            -- emissions + psi storms ended since the save began counting
+local scan = nil              -- running cover scan
+local rp = nil                -- ray_pick object (created on first use)
+local cfg_ltx = nil           -- levels / surfaces / anomaly tables from LTX
+
+------------------------------------------------------------------------------------------------------------------
+-- helpers
+------------------------------------------------------------------------------------------------------------------
+local function log(fmt, ...)
+	if opt.debug then
+		revival_system_log.dbg(string.format(fmt, ...))
+	end
+end
+
+local function err(fmt, ...)
+	revival_system_log.err(string.format(fmt, ...))
+end
+
+local function num(k, def)
+	return tonumber(opt[k]) or def
+end
+
+-- ray directions over a half sphere (fewer near the top), weights: rays pointing up count more (a roof)
+local DIRS, WEIGHTS = {}, {}
+do
+	local n_az, n_el = 16, 7
+	for i = 0, n_az - 1 do
+		for j = 0, n_el - 1 do
+			if not (j == n_el - 1 and i % 4 ~= 0) and not (j == n_el - 2 and i % 2 ~= 0) then
+				local el = math.rad(j / (n_el - 1) * 82)
+				local az = math.rad(i / n_az * 360)
+				local c = math.cos(el)
+				DIRS[#DIRS + 1] = vector():set(math.sin(az) * c, math.sin(el), math.cos(az) * c)
+				WEIGHTS[#WEIGHTS + 1] = 0.5 + math.sin(el)
+			end
+		end
+	end
+	DIRS[#DIRS + 1] = vector():set(0, 1, 0)
+	WEIGHTS[#WEIGHTS + 1] = 1.5
+end
+local DOWN = vector():set(0, -1, 0)
+
+local function read_ltx()
+	if cfg_ltx then
+		return cfg_ltx
+	end
+	cfg_ltx = { levels = {}, surfaces = {}, anomaly = {}, skip = {} }
+	local ini = ini_file(LTX)
+	if not ini then
+		err("stash: %s missing, decay uses x1.0 for level, ground and anomalies", LTX)
+		return cfg_ltx
+	end
+	local function lines(sec, f)
+		if not ini:section_exist(sec) then
+			return
+		end
+		for i = 0, ini:line_count(sec) - 1 do
+			local _, k, v = ini:r_line_ex(sec, i, "", "")
+			if k and k ~= "" then
+				f(k, v)
+			end
+		end
+	end
+	lines("revival_system_stash_levels", function(k, v) cfg_ltx.levels[k] = v end)
+	lines("revival_system_stash_surfaces", function(k, v) cfg_ltx.surfaces[k] = v end)
+	lines("revival_system_stash_anomaly", function(k, v)
+		local t = {}
+		for x in string.gmatch(v or "", "[^,%s]+") do
+			t[#t + 1] = tonumber(x) or 0
+		end
+		for g = 1, #GROUPS do
+			t[g] = t[g] or 0
+		end
+		cfg_ltx.anomaly[k] = t
+	end)
+	lines("revival_system_stash_anomaly_skip", function(k) cfg_ltx.skip[k] = true end)
+	return cfg_ltx
+end
+
+-- material short name ("materials\earth" -> "earth")
+local function short_name(m)
+	return m and string.match(m, "([^\\/]+)$")
+end
+
+local function is_bush(m)
+	return string.find(m, "bush", 1, true) ~= nil
+end
+local function is_bush_or_water(m)
+	return string.find(m, "bush", 1, true) ~= nil or string.find(m, "water", 1, true) ~= nil
+end
+
+-- One static ray; materials for which pass(m) is true are passed through (up to 4 times).
+-- Returns the hit distance and the material's short name, or nil.
+local function cast(pos, dir, range, pass)
+	if not rp then
+		rp = ray_pick()
+		rp:set_flags(rq_target and rq_target.rqtStatic or 2)
+	end
+	local from = vector():set(pos)
+	local left, went = range, 0
+	for _ = 1, 4 do
+		rp:set_position(from)
+		rp:set_direction(dir)
+		rp:set_range(left)
+		if not rp:query() then
+			return nil
+		end
+		local d = rp:get_distance()
+		local r = rp:get_result()
+		local m = short_name(r and r.material_name)
+		if m and pass and pass(m) then
+			left = left - d - 0.05
+			went = went + d + 0.05
+			if left <= 0 then
+				return nil
+			end
+			from:mad(dir, d + 0.05)
+		else
+			return went + d, m
+		end
+	end
+end
+
+local function hours_since(t)
+	local ok, ct = pcall(utils_data.CTime_from_table, t)
+	if not (ok and ct) then
+		return nil
+	end
+	return game.get_game_time():diffSec(ct) / 3600
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- recording the place
+------------------------------------------------------------------------------------------------------------------
+local function scan_step()
+	local s = scan
+	if not s then
+		return true
+	end
+	local n = 0
+	while s.i <= #DIRS and n < RAYS_PER_FRAME do
+		local w = WEIGHTS[s.i]
+		s.tot = s.tot + w
+		if cast(s.pos, DIRS[s.i], RAY_RANGE, is_bush_or_water) then
+			s.hit = s.hit + w
+			s.rays = s.rays + 1
+		end
+		s.i = s.i + 1
+		n = n + 1
+	end
+	if s.i > #DIRS then
+		s.rec.cover = s.tot > 0 and floor(s.hit / s.tot * 1000 + 0.5) / 1000 or 0
+		log("stash %d: cover %.3f (%d of %d rays hit)", s.rec.id, s.rec.cover, s.rays, #DIRS)
+		scan = nil
+		return true
+	end
+	return false
+end
+
+-- box_id: the new stash box (server id), pos: its spot on the ground (level vertex position),
+-- bcharge, bid: charge and id of the fullest stash beacon going into it (nil = none)
+function begin(box_id, pos, bcharge, bid)
+	if not (box_id and pos) then
+		return
+	end
+	local ok, why = pcall(function()
+		local c = read_ltx()
+		local rec = {
+			id = box_id, x = pos.x, y = pos.y, z = pos.z, lvl = level.name(),
+			t0 = utils_data.CTime_to_table(game.get_game_time()), done_h = 0, em = em_count,
+			ltype = "normal", surf = "unknown", mat = "-", cover = nil, anom = {},
+			beacon = bcharge, bid = bid,  -- 1.1.0 theft (revival_system_theft.script): stolen = { ... } while stolen
+		}
+		if GetEvent("underground") then
+			rec.ltype, rec.cover = "underground", 1
+		elseif c.levels[rec.lvl] == "wet" then
+			rec.ltype = "wet"
+		end
+		-- ground
+		local _, m = cast(vector():set(pos.x, pos.y + DOWN_START, pos.z), DOWN, DOWN_START + DOWN_RANGE, is_bush)
+		rec.mat = m or "-"
+		rec.surf = m and c.surfaces[m] or "unknown"
+		-- anomalies (only those near the player are online: the player lies right here). Every single anomaly
+		-- (zone_base, script_binding bind_anomaly_field.bind) is in bind_anomaly_field.fields_by_names while online;
+		-- db.anomaly_by_name only holds the artefact-spawning anomaly fields (bind_anomaly_zone).
+		local p = vector():set(pos)
+		local baf = rawget(_G, "bind_anomaly_field")
+		local fields = type(baf) == "table" and type(baf.fields_by_names) == "table" and baf.fields_by_names or {}
+		for _, a in pairs(fields) do
+			local o = a and a.object
+			local sec = o and o:section()
+			if sec and not c.skip[sec] and not string.find(sec, "campfire", 1, true) then
+				local ht = ini_sys:r_string_ex(sec, "hit_type")
+				if ht and c.anomaly[ht] then
+					local d2 = o:position():distance_to_sqr(p)
+					if d2 <= SCAN_R * SCAN_R then
+						local d = floor(sqrt(d2) * 10 + 0.5) / 10
+						if not rec.anom[ht] or d < rec.anom[ht] then
+							rec.anom[ht] = d
+						end
+					end
+				end
+			end
+		end
+		stashes[#stashes + 1] = rec
+		local parts = {}
+		for ht, d in pairs(rec.anom) do
+			parts[#parts + 1] = ht .. " " .. d .. " m"
+		end
+		log("stash %d recorded: level %s (%s), ground %s (%s), anomalies: %s", box_id, rec.lvl, rec.ltype, rec.mat, rec.surf,
+			#parts > 0 and table.concat(parts, ", ") or "none")
+		-- cover: rays over the next frames (underground counts as covered)
+		if rec.cover == nil then
+			scan = { rec = rec, pos = vector():set(pos.x, pos.y + RAY_START, pos.z), i = 1, hit = 0, tot = 0, rays = 0 }
+			RemoveTimeEvent("revival_system_stash", "scan")
+			CreateTimeEvent("revival_system_stash", "scan", 0, scan_step)
+		end
+	end)
+	if not ok then
+		err("stash: recording the place failed: %s", tostring(why))
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- decay
+------------------------------------------------------------------------------------------------------------------
+local function falloff(d, reach)
+	if d <= FULL_R then
+		return 1
+	end
+	if d >= reach then
+		return 0
+	end
+	local t = (reach - d) / (reach - FULL_R)
+	return t * t * (3 - 2 * t)
+end
+
+-- multiplier per item group for this stash (current MCM values)
+function factors(rec)
+	local c = read_ltx()
+	local lf = num("decay_" .. (rec.ltype or "normal"), 100) / 100
+	local sf = (rec.surf and rec.surf ~= "unknown") and num("surf_" .. rec.surf, 100) / 100 or 1
+	local cf = 1 + (num("decay_indoor", 50) / 100 - 1) * (tonumber(rec.cover) or 0)
+	local reach = max(FULL_R + 1, num("anom_radius", 15))
+	local amax = num("anom_max", 200) / 100
+	local f = {}
+	for g = 1, #GROUPS do
+		local best = 0
+		for ht, d in pairs(rec.anom or {}) do
+			local tf = c.anomaly[ht]
+			local v = tf and falloff(tonumber(d) or 999, reach) * tf[g] or 0
+			if v > best then
+				best = v
+			end
+		end
+		f[g] = num("decay_" .. GROUPS[g], 100) / 100 * lf * sf * cf * (1 + (amax - 1) * best)
+	end
+	return f
+end
+
+-- item group index (GROUPS) or nil = never decays
+local function group_of(it, sec)
+	if ini_sys:r_bool_ex(sec, "quest_item", false) then
+		return nil
+	end
+	if IsWeapon(it) then
+		return 1
+	end
+	if IsOutfit(it) or IsHeadgear(it) then
+		return 2
+	end
+	if IsItem("device", sec) or IsItem("battery", sec) then
+		return DEVICE
+	end
+	if ini_sys:r_bool_ex(sec, "cond_part", false) then
+		return 4
+	end
+	if IsArtefact(it) then
+		return 5
+	end
+end
+
+local function apply(rec, box)
+	if rec.stolen then
+		return  -- no decay while a thief has it (revival_system_theft.script)
+	end
+	local h = hours_since(rec.t0)
+	if not h then
+		err("stash %d: bad creation time, decay skipped", rec.id)
+		return
+	end
+	h = max(0, h - (tonumber(rec.off_h) or 0))  -- hours it was stolen don't count
+	local eff = max(0, h - num("decay_grace", 12))
+	local dh = max(0, eff - (tonumber(rec.done_h) or 0))
+	rec.done_h = max(tonumber(rec.done_h) or 0, eff)
+	local nem = 0
+	if rec.ltype ~= "underground" then
+		nem = max(0, em_count - (tonumber(rec.em) or em_count))
+	end
+	rec.em = em_count
+	if not opt.decay then
+		return
+	end
+	if dh <= 0 and nem == 0 then
+		return
+	end
+	local f = factors(rec)
+	local base = num("decay_rate", 2) / 100 * dh / 24
+	local em_all = nem * num("em_loss", 3) / 100
+	local em_dev = nem * num("em_device", 25) / 100
+	local low = min(1, max(0, num("decay_floor", 15) / 100))
+	local n, parts = 0, {}
+	box:iterate_inventory_box(function(_, it)
+		if not it then
+			return
+		end
+		local sec = it:section()
+		local g = group_of(it, sec)
+		if g then
+			-- the beacon waits on standby: no loss over time, emissions hit it like any device (Expand, 2026-12-02)
+			local loss = (sec == BEACON and 0 or base * f[g]) + em_all + (g == DEVICE and em_dev or 0)
+			local c = it:condition()
+			if loss > 0 and c > low then
+				local new = max(low, c - loss)
+				it:set_condition(new)
+				n = n + 1
+				if opt.debug then
+					parts[#parts + 1] = string.format("%s %.3f->%.3f", sec, c, new)
+				end
+			end
+		end
+	end)
+	log("stash %d: %.1f h decayed (%.1f h since created), %d emission(s), factors w %.2f o %.2f d %.2f p %.2f a %.2f, %d item(s): %s",
+		rec.id, dh, h, nem, f[1], f[2], f[3], f[4], f[5], n, #parts > 0 and table.concat(parts, ", ") or "-")
+end
+
+-- true if the record still belongs to an existing box of ours at its spot (a stolen one moves with the thief)
+local function valid(rec)
+	local se = alife_object(rec.id)
+	if not (se and se:section_name() == BOX_SECTION) then
+		return false
+	end
+	if rec.stolen then
+		return true
+	end
+	local p = se.position
+	local dx, dy, dz = p.x - rec.x, p.y - rec.y, p.z - rec.z
+	return dx * dx + dy * dy + dz * dz <= MOVE_TOL * MOVE_TOL
+end
+
+-- drops records of boxes that are gone
+local function prune()
+	local keep = {}
+	for i = 1, #stashes do
+		local rec = stashes[i]
+		if valid(rec) then
+			keep[#keep + 1] = rec
+		else
+			log("stash %d: gone, forgotten", rec.id)
+		end
+	end
+	stashes = keep
+end
+
+-- the fullest beacon in an open stash: the charge a theft starts from (the player may have put one in or taken it out).
+-- After a stash comes back from a thief, the charge spent sending (rec.bset) is set on it first.
+local function beacon_seen(rec, box)
+	if rec.stolen then
+		return
+	end
+	local best, bid = nil, nil
+	box:iterate_inventory_box(function(_, it)
+		if it and it:section() == BEACON then
+			local c = it:condition()
+			if not best or c > best then
+				best, bid = c, it:id()
+			end
+		end
+	end)
+	if rec.bset and best then
+		local it = level.object_by_id(bid)
+		local c = min(best, max(0, tonumber(rec.bset) or best))
+		if it and c < best then
+			it:set_condition(c)
+			log("stash %d: beacon %d charge %.3f -> %.3f (spent sending)", rec.id, bid, best, c)
+			best = c
+		end
+	end
+	rec.bset = nil
+	rec.beacon, rec.bid = best, bid
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- value (1.1.0 buy-back, revival_system_buyback.script)
+------------------------------------------------------------------------------------------------------------------
+-- item:cost() = the section's cost + installed upgrades (CInventoryItem::install_upgrade_impl adds their "cost"), for weapons
+-- the attached scope / silencer / launcher and the loaded rounds, for ammo boxes only the rounds left (engine Cost()).
+-- Items that wear (weapons, outfits, helmets, parts with a condition, artefacts) count by their condition; devices fully
+-- (their condition is the charge). Returns the part that doesn't wear and the part that does.
+local function item_value(it)
+	local c = it.cost and tonumber(it:cost()) or 0
+	local g = group_of(it, it:section())
+	if g and g ~= DEVICE then
+		return 0, c * it:condition()
+	end
+	return c, 0
+end
+
+local function set_value(rec, fixed, wear, n, why)
+	rec.vfix, rec.vwear, rec.vh = floor(fixed + 0.5), floor(wear + 0.5), age_h(rec)
+	log("stash %d: value %d RU (%d wears, %d item(s), %s)", rec.id, rec.vfix + rec.vwear, rec.vwear, n, why)
+end
+
+-- at creation: the items going into the box (ids), read from the objects (the transfers may not have arrived yet)
+function note_value(box_id, ids)
+	local rec = box_id and info(box_id)
+	if not (rec and ids) then
+		return
+	end
+	local fixed, wear, n = 0, 0, 0
+	for i = 1, #ids do
+		local it = level.object_by_id(ids[i])
+		if it then
+			local f, w = item_value(it)
+			fixed, wear, n = fixed + f, wear + w, n + 1
+		end
+	end
+	set_value(rec, fixed, wear, n, "created")
+end
+
+-- an open stash, after its decay
+local function value_seen(rec, box)
+	if rec.stolen then
+		return
+	end
+	local fixed, wear, n = 0, 0, 0
+	box:iterate_inventory_box(function(_, it)
+		if it then
+			local f, w = item_value(it)
+			fixed, wear, n = fixed + f, wear + w, n + 1
+		end
+	end)
+	set_value(rec, fixed, wear, n, "opened")
+end
+
+-- estimated value now (RU): the last reading less the decay since then (average of the wearing groups, emissions not
+-- counted; an estimate: the box is offline and can't be read). nil = never read.
+-- 1.1.0: a box whose value was never noted (a stash made before 1.1.0 and not opened since) is counted from its server items
+-- when it is stolen: section cost in full, since an offline item's condition and upgrades can't be read, so the price
+-- leans high and the thief never asks 0. alife():get_children: engine (alife_simulator_script.cpp), used by base GAMMA.
+function value_offline(rec)
+	local sim = alife()
+	local se_box = rec and sim and sim:object(rec.id)
+	if not (se_box and sim.get_children) then
+		return nil
+	end
+	local fixed, wear, n = 0, 0, 0
+	for id in sim:get_children(se_box) do
+		local se = sim:object(id)
+		local sec = se and se:section_name()
+		if sec then
+			local c = tonumber(SYS_GetParam(2, sec, "cost", 0)) or 0
+			local g = group_of(se, sec)
+			if g and g ~= DEVICE then
+				wear = wear + c
+			else
+				fixed = fixed + c
+			end
+			n = n + 1
+		end
+	end
+	set_value(rec, fixed, wear, n, "counted at the theft, full cost")
+	return floor(fixed + wear + 0.5)
+end
+
+function value_now(rec)
+	local fixed, wear = tonumber(rec and rec.vfix), tonumber(rec and rec.vwear)
+	if not (fixed and wear) then
+		return nil
+	end
+	if wear > 0 and opt.decay then
+		local dh = max(0, age_h(rec) - max(tonumber(rec.vh) or 0, num("decay_grace", 12)))
+		if dh > 0 then
+			local f = factors(rec)
+			local avg = (f[1] + f[2] + f[4] + f[5]) / 4
+			local low = min(1, max(0, num("decay_floor", 15) / 100))
+			wear = wear * max(low, 1 - num("decay_rate", 2) / 100 * dh / 24 * avg)
+		end
+	end
+	return floor(fixed + wear + 0.5)
+end
+
+-- applies the decay to every stash box that is online now
+function apply_online()
+	if #stashes == 0 then
+		return
+	end
+	prune()
+	for i = 1, #stashes do
+		local rec = stashes[i]
+		local box = level.object_by_id(rec.id)
+		if box then
+			local ok, why = pcall(apply, rec, box)
+			if not ok then
+				err("stash %d: decay failed: %s", rec.id, tostring(why))
+			end
+			ok, why = pcall(beacon_seen, rec, box)
+			if not ok then
+				err("stash %d: beacon check failed: %s", rec.id, tostring(why))
+			end
+			ok, why = pcall(value_seen, rec, box)
+			if not ok then
+				err("stash %d: value check failed: %s", rec.id, tostring(why))
+			end
+		end
+	end
+end
+
+-- the record of a stash (nil if not one of ours); read only
+function info(id)
+	for i = 1, #stashes do
+		if stashes[i].id == id then
+			return stashes[i]
+		end
+	end
+end
+
+-- 1.1.0: the savior of this rescue was refused his pay or his debt ran out: he may steal this stash
+-- (revival_system_theft.script). g = { id, name, sum }; nil clears it.
+function set_grudge(box_id, g)
+	local rec = box_id and info(box_id)
+	if not rec then
+		return false
+	end
+	rec.grudge = g
+	log("stash %d: grudge %s", rec.id, g and string.format("of %s (%s), %s RU", tostring(g.name), tostring(g.id), tostring(g.sum)) or "cleared")
+	return true
+end
+
+function emissions()
+	return em_count
+end
+
+-- every record (live table, for revival_system_theft.script; may hold records of boxes that are gone: is_valid)
+function list()
+	return stashes
+end
+
+function is_valid(rec)
+	return rec ~= nil and valid(rec)
+end
+
+-- game hours the stash has lain on the ground (stolen time not counted)
+function age_h(rec)
+	local h = hours_since(rec.t0) or 0
+	if rec.stolen then
+		local ok, ct = pcall(utils_data.CTime_from_table, rec.stolen.t)
+		if ok and ct then
+			h = h - game.get_game_time():diffSec(ct) / 3600
+		end
+	end
+	return max(0, h - (tonumber(rec.off_h) or 0))
+end
+
+-- cfg: the core's settings table (aaa_revival_system.script DEFAULTS / MCM)
+function set_options(cfg)
+	opt = cfg or {}
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- callbacks
+------------------------------------------------------------------------------------------------------------------
+local function on_mode_changed(mode)
+	if mode == 4 then
+		apply_online()
+	end
+end
+
+local function on_interaction(typ, _, name)
+	if typ == "anomalies" and (name == "emissions" or name == "psi_storms") then
+		em_count = em_count + 1
+		if #stashes > 0 then
+			log("stash: emission / psi storm ended (%s), count %d", name, em_count)
+		end
+	end
+end
+
+local function save_state(m_data)
+	if #stashes == 0 and em_count == 0 then
+		m_data.revival_system_stash = nil
+		return
+	end
+	m_data.revival_system_stash = { v = DATA_VERSION, em = em_count, list = stashes }
+end
+
+local function load_state(m_data)
+	stashes, em_count, scan = {}, 0, nil
+	local d = m_data.revival_system_stash
+	if d == nil then
+		return
+	end
+	if type(d) ~= "table" or d.v ~= DATA_VERSION then
+		err("saved stash data of an unknown version ignored")
+		return
+	end
+	em_count = tonumber(d.em) or 0
+	if type(d.list) == "table" then
+		for _, rec in pairs(d.list) do
+			if type(rec) == "table" and tonumber(rec.id) and type(rec.t0) == "table" and tonumber(rec.x) then
+				stashes[#stashes + 1] = rec
+			end
+		end
+	end
+end
+
+local function actor_on_net_destroy()
+	RemoveTimeEvent("revival_system_stash", "scan")
+	scan = nil
+end
+
+function on_game_start()
+	stashes, em_count, scan = {}, 0, nil
+	RegisterScriptCallback("ActorMenu_on_mode_changed", on_mode_changed)
+	RegisterScriptCallback("actor_on_interaction", on_interaction)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+end

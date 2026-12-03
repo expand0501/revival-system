@@ -1,0 +1,28 @@
+; Revival System by Expand: the stash beacon (1.1.0).
+; A small transmitter. Carried on you when you are rescued, it goes into the stash with your other items; if a stalker steals the
+; stash, it shows him on the map while it has charge. Charge = condition, like every battery device: drag a battery onto it to
+; recharge it, or unpack its battery from the item menu (both vanilla, see mod_devices_revival_system.ltx).
+; Its drain is done by revival_system_beacon.script (MCM: Revival System > Stash), not by the vanilla device code.
+
+[revival_system_beacon]:identity_immunities,tch_device
+$spawn                  = "devices\revival_system_beacon"
+$prefetch               = 4
+kind                    = i_device
+cform                   = skeleton
+visual                  = dynamics\devices\dev_fmradio\dev_fmradio.ogf
+inv_name                = st_revival_system_beacon
+inv_name_short          = st_revival_system_beacon
+description             = st_revival_system_beacon_descr
+inv_weight              = 0.3
+inv_grid_width          = 1
+inv_grid_height         = 1
+icons_texture           = ui\revival_system_beacon_icon   ; own icon (tools\build_beacon_icon.py); HD: FOMOD option 02
+inv_grid_x              = 0
+inv_grid_y              = 0
+cost                    = 1800
+power_critical          = 0.05
+attach_angle_offset     = -0.287979, 1.560923, 1.544060
+attach_position_offset  = 0.096910, -0.013594, 0.107925
+attach_bone_name        = bip01_r_hand
+auto_attach             = false
+tier                    = 2

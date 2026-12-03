@@ -1,4 +1,4 @@
--- Revival System 1.0.3 by Expand
+-- Revival System 1.1.0 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
@@ -178,6 +178,14 @@ local function lose_goodwill(comm, amount, why)
 	log("payment: goodwill with %s -%d (%s)", comm, amount, why)
 end
 
+-- 1.1.0: a savior not paid (refused, or the debt ran out) may steal the stash of that rescue (revival_system_theft.script)
+local function grudge(box, id, name, sum)
+	box = tonumber(box)
+	if box and id and revival_system_stash.set_grudge(box, { id = id, name = name, sum = floor(tonumber(sum) or 0) }) then
+		log("payment: %s holds a grudge over stash %d", tostring(name), box)
+	end
+end
+
 local function news(text)
 	if db.actor then
 		db.actor:give_game_news(tr("debt"), text, "ui_inGame2_PD_Otmecheniy_zonoy", 0, 10000)
@@ -261,6 +269,7 @@ local function add_debt(d, why)
 	local sum = d.debt_sum or d.price
 	if r then
 		r.sum, r.loss, r.t, r.h = r.sum + sum, max(r.loss, d.loss_unpaid), now, d.hours
+		r.box = d.box or r.box
 		cache[slot] = nil
 		log("payment: debt %d to %s grows to %d (%s)", slot, r.name, r.sum, why)
 		return true
@@ -271,7 +280,7 @@ local function add_debt(d, why)
 		return false
 	end
 	debts[slot] = { id = d.id, sec = d.sec, sname = se:name(), name = d.name, comm = d.comm, sum = sum, loss = d.loss_unpaid,
-		t = now, h = d.hours }
+		t = now, h = d.hours, box = d.box }  -- box (1.1.0, missing in older saves): his grudge if unpaid
 	cache[slot] = nil
 	task_manager.get_task_manager():give_task("revival_system_debt_" .. slot, nil)
 	log("payment: debt %d to %s, %d RU in %d h (%s)", slot, d.name, sum, d.hours, why)
@@ -333,6 +342,7 @@ local function status(tsk, task_id)
 		r.done = "fail"
 		news(strformat(tr("debt_late"), r.name))
 		lose_goodwill(r.comm, r.loss, "debt not paid in time")
+		grudge(r.box, r.id, r.name, r.sum)
 		return r.done
 	end
 	local o = level.object_by_id(r.id)
@@ -551,6 +561,7 @@ function on_refuse()
 	if cur and not cur.answer then
 		cur.answer = "refused"
 		lose_goodwill(cur.comm, cur.loss_refuse, "refused to pay")
+		grudge(cur.box, cur.id, cur.name, cur.price)
 	end
 end
 
@@ -663,6 +674,51 @@ end
 function text_debt_pay(npc)
 	local r = talk_debt(npc)
 	return strformat(tr("talk_pay"), r and r.sum or 0)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- shared with revival_system_buyback.script (1.1.0)
+------------------------------------------------------------------------------------------------------------------
+function community_of(o)
+	return faction_of(o)
+end
+
+-- goodwill with his faction as a share 0..1: 0 at the lowest goodwill at which he is still not hostile to the player
+-- (same limit as the debt surcharge), 1 at the top limit. Also returns the goodwill and that low limit.
+function goodwill_share(o, comm)
+	local g = relation_registry.community_goodwill(comm, AC_ID) or 0
+	local att = o:general_goodwill(db.actor) or g
+	local hi = goodwill_max()
+	local lo = g - (att - ENEMIES) + 1
+	if hi <= lo then
+		return 1, g, lo
+	end
+	return max(0, min(1, (g - lo) / (hi - lo))), g, lo
+end
+
+function pay_to(npc, sum)
+	return take_money(npc, sum)
+end
+
+function lose_goodwill_with(comm, amount, why)
+	lose_goodwill(comm, amount, why)
+end
+
+-- his own start dialog again (meet scheme / profile), unless our debt dialog is due
+function restore_start_dialog(o)
+	if not o then
+		return
+	end
+	if debt_of(o:id()) then
+		arm(o, true)
+	else
+		arm(o, false)
+	end
+end
+
+-- true while the savior's talk after a wake-up or an open debt uses this NPC
+function busy_with(id)
+	return cur and cur.id == id or debt_of(id) ~= nil
 end
 
 ------------------------------------------------------------------------------------------------------------------

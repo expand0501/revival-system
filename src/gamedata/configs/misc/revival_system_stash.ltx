@@ -1,0 +1,59 @@
+; Revival System by Expand: how fast the items in a rescue stash decay, by where the stash lies.
+;
+; The stash is the backpack left where you fell. Items with a condition (weapons, outfits, helmets, devices = charge,
+; weapon / armor parts, artefacts) lose condition while it lies there. The numbers (rate, factors, lowest condition)
+; are MCM options (Revival System > Stash); this file only sorts levels, ground materials and anomaly types.
+; Change it with DLTX, e.g. gamedata\configs\misc\mod_revival_system_stash_<name>.ltx with:
+;   ![revival_system_stash_levels]
+;   my_new_swamp_level = wet
+
+; Level type of each outdoor level: wet or normal (MCM factor per type). A level not listed is normal.
+; Underground levels (labs, tunnels) are found by the game's own data and always count as fully covered.
+[revival_system_stash_levels]
+k00_marsh       = wet    ; Great Swamps
+zaton           = wet    ; Zaton
+l08_yantar      = wet    ; Yantar
+
+; Ground under the stash: material name (without "materials\") = group. Groups: water, soil, hard, metal, wood
+; (MCM factor per group). A material not listed counts x1.0.
+[revival_system_stash_surfaces]
+water           = water
+water_radiation = water
+earth           = soil
+dirt            = soil
+grass           = soil
+sand            = soil
+earth_slide     = soil
+earth_death     = soil
+gravel          = hard
+asphalt         = hard
+concrete        = hard
+bricks          = hard
+stucco          = hard
+flooring_tile   = hard
+glass           = hard
+metal           = metal
+metal_plate     = metal
+metal_pipe      = metal
+tin             = metal
+shifer          = metal
+wood            = wood
+wooden_board    = wood
+tree_trunk      = wood
+cloth           = wood
+
+; Anomaly near the stash: its hit_type (from its section) = how strongly it hurts each item group, 0..1, in the order
+; weapon, outfit (with helmets), device, part, artefact. A hit type not listed does nothing.
+; The strength falls with distance (MCM "Anomaly reach"); only the strongest anomaly counts.
+[revival_system_stash_anomaly]
+chemical_burn   = 0.7, 1.0, 0.5, 0.7, 0.3    ; acid: Fruit Punch, acid fields, burning fuzz
+burn            = 0.5, 1.0, 0.7, 0.5, 0.3    ; fire
+light_burn      = 0.5, 1.0, 0.7, 0.5, 0.3    ; thermal
+shock           = 0.4, 0.4, 1.0, 0.6, 0.3    ; electro
+strike          = 0.3, 0.2, 0.2, 0.3, 0      ; gravity, springboard, whirligig
+radiation       = 0,   0,   1.0, 0,   0      ; radiation fields: devices only (Expand)
+
+; Anomaly sections that never count (campfires are "burn" zones too).
+[revival_system_stash_anomaly_skip]
+zone_campfire
+campfire
