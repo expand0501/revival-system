@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -138,12 +138,12 @@ MCM = {
         "transitions. A base is preferred over a secret spot that is only a little nearer (\"Base preference\", Rescue "
         "tab). With medicine for your cause of death: any sleep place, "
         "secret spots too; without it: a base only. Off: you wake up where you fell, as you also do when no place can "
-        "be used. Add places and exact wake-up points with the Sleep Place Editor addon.",
+        "be used. Add places and exact wake-up points in the \"Sleep places\" tab.",
         "Вкл.: после спасения вас несут к ближайшему месту сна, где сейчас не живёт никто враждебный вам или "
         "спасателям; на дорогу уходит игровое время. Путь на другие локации считается через переходы. База "
         "предпочитается тайному месту, которое лишь немного ближе (\"Предпочтение баз\", вкладка \"Спасение\"). Если есть лекарство от причины смерти, подходит любое место, "
         "в том числе тайные; без него только база. Выкл.: вы приходите в себя там, где упали; так же будет, если ни "
-        "одно место не подходит. Места и точные точки пробуждения задаются аддоном Sleep Place Editor."),
+        "одно место не подходит. Места и точные точки пробуждения задаются на вкладке \"Места сна\"."),
     o("ironman_life"): ("Revival costs a life", "Спасение стоит жизни"),
     o("ironman_life") + "_desc": (
         "Ironman mode only: a rescue uses up one of your spare lives. On your last life you are never rescued.",
@@ -688,6 +688,144 @@ for _c in CAUSES:
         "Разрешает быстрое спасение там, где вы упали (без переноса и без рюкзака), если у вас или спасателя есть "
         "лекарство от этой причины. Бросок против шанса выжить, тем ниже, чем позже спасатель до вас добежал "
         "(вкладка \"Спасение\").")
+
+
+# 1.2.0: Sleep Place Editor (was the separate addon "Revival System - Sleep Place Editor" 1.0.0), MCM tab "Sleep
+# places" with its own row of tabs, paths revival_system/places/<tab>/<option> (revival_system_editor.script).
+# Option strings: ui_mcm_revival_system_places_<page>_<option>, or ui_mcm_<hint> for the per-map rows.
+P = "ui_mcm_revival_system_places_"
+PS = "st_revival_system_places_"
+PLST = "revival_system_places_new_faction_lst_"
+
+FACTIONS = {
+    "auto": ("Auto: whoever lives there", "Авто: кто там живёт"),
+    "none": ("Nobody: a safe spot", "Никто: безопасное место"),
+    "stalker": ("Loners", "Одиночки"),
+    "dolg": ("Duty", "Долг"),
+    "freedom": ("Freedom", "Свобода"),
+    "csky": ("Clear Sky", "Чистое Небо"),
+    "ecolog": ("Ecologists", "Экологи"),
+    "killer": ("Mercenaries", "Наёмники"),
+    "army": ("Military", "Военные"),
+    "bandit": ("Bandits", "Бандиты"),
+    "monolith": ("Monolith", "Монолит"),
+    "renegade": ("Renegades", "Ренегаты"),
+    "greh": ("Sin", "Грех"),
+    "isg": ("UNISG", "УНИСГ"),
+}
+
+PLACES = {
+    M + "tab_places": ("Sleep places", "Места сна"),
+    P + "new_tab": ("Add and share", "Добавить и поделиться"),
+    P + "new_hdr": ("New sleep place", "Новое место сна"),
+    P + "new_desc": (
+        "Stand where the rescued player should wake up, look the way they should face, type a name, choose who owns "
+        "the place and press the button. Each map with sleep places has its own tab here, where you can go to a "
+        "place, set its wake-up point or remove it. Places are saved at once, for all your playthroughs.",
+        "Встаньте там, где спасённый игрок должен очнуться, посмотрите туда, куда он должен смотреть, введите название, "
+        "выберите, чьё это место, и нажмите кнопку. У каждой карты с местами сна здесь своя вкладка: там можно перейти "
+        "к месту, задать его точку пробуждения или убрать его. Места сохраняются сразу, для всех ваших прохождений."),
+    P + "new_name": ("Name", "Название"),
+    P + "new_name_desc": (
+        "Shown in this menu and in the message after waking up. Empty: \"Sleep place\" with a number.",
+        "Показывается в этом меню и в сообщении после пробуждения. Пусто: \"Место сна\" с номером."),
+    P + "new_faction": ("Owner", "Владелец"),
+    P + "new_faction_desc": (
+        "Auto: checked at the time of the rescue, the factions of the squads living within 60 m own the place; if "
+        "nobody lives there it counts as a safe spot. A fixed faction: the place is used only while that faction is "
+        "not hostile to you and to your rescuer. In every case nobody hostile and no mutants may live there.",
+        "Авто: при спасении место принадлежит группировкам отрядов, живущих в радиусе 60 м; если там никто не живёт, "
+        "это безопасное место. Конкретная группировка: место используется, только пока она не враждебна вам и вашему "
+        "спасателю. В любом случае там не должны жить враги и мутанты."),
+    P + "new_add": ("Add sleep place here", "Добавить место сна здесь"),
+    P + "new_add_desc": (
+        "Adds a sleep place at your position, facing where you look, on this map.",
+        "Добавляет место сна в вашей позиции на этой карте, с направлением вашего взгляда."),
+    P + "share_hdr": ("Share your list", "Поделиться списком"),
+    P + "share_desc": (
+        "Your list: %s. Export writes it as a small mod to %s<name>. Zip that folder and share it: others install it "
+        "with Mod Organizer like any mod (they only need Revival System). A player's own list always wins over "
+        "installed lists.",
+        "Ваш список: %s. Экспорт записывает его как небольшой мод в %s<имя>. Запакуйте эту папку и поделитесь: "
+        "другие ставят её через Mod Organizer как обычный мод (нужна только Система спасения). Собственный список "
+        "игрока всегда важнее установленных."),
+    P + "new_export_name": ("Export name", "Имя для экспорта"),
+    P + "new_export_name_desc": (
+        "Name of the exported mod folder and file. Letters, digits and _ only.",
+        "Имя папки и файла экспортированного мода. Только латинские буквы, цифры и _."),
+    P + "new_export": ("Export my list", "Экспортировать мой список"),
+    P + "new_export_desc": (
+        "Writes your sleep places (added, changed, switched off) and your map tab names as a small mod.",
+        "Записывает ваши места сна (добавленные, изменённые, выключенные) и ваши названия вкладок карт как небольшой мод."),
+    P + "new_reload": ("Reload lists from files", "Перечитать списки из файлов"),
+    P + "new_reload_desc": (
+        "Reads your list file again, after you edited it by hand or replaced it with someone else's.",
+        "Заново читает файл вашего списка, если вы изменили его вручную или заменили чужим."),
+
+    P + "tab_name": ("Tab name", "Название вкладки"),
+    P + "tab_name_desc": (
+        "How this map's tab is named in this menu. Type the name and press \"Rename tab\". Clear it to get the game's "
+        "own name back.",
+        "Как вкладка этой карты называется в этом меню. Введите название и нажмите \"Переименовать вкладку\". Сотрите, "
+        "чтобы вернуть название из игры."),
+    P + "rename": ("Rename tab", "Переименовать вкладку"),
+    P + "rename_desc": ("Saves the tab name typed above.", "Сохраняет введённое выше название вкладки."),
+    P + "btn_go": ("Go there", "Перейти туда"),
+    P + "btn_go_desc": (
+        "Closes the menu and teleports you to this place (to its wake-up point if it has one), changing map if needed.",
+        "Закрывает меню и переносит вас к этому месту (в его точку пробуждения, если она есть), со сменой карты, если нужно."),
+    P + "btn_set": ("Set wake-up point here", "Точка пробуждения здесь"),
+    P + "btn_set_desc": (
+        "Makes the spot where you stand, and the way you look, this place's wake-up point. You must be on its map.",
+        "Делает место, где вы стоите, и направление взгляда точкой пробуждения этого места. Нужно быть на его карте."),
+    P + "btn_off": ("Don't use this place", "Не использовать это место"),
+    P + "btn_off_desc": ("Rescuers no longer carry anyone here. You can switch it back on.",
+                         "Спасатели больше не несут сюда. Можно включить обратно."),
+    P + "btn_on": ("Use this place again", "Снова использовать это место"),
+    P + "btn_on_desc": ("Rescuers can carry you here again.", "Спасатели снова могут нести вас сюда."),
+    P + "btn_delete": ("Delete this place", "Удалить это место"),
+    P + "btn_delete_desc": ("Deletes the place you added, at once and without asking.",
+                            "Удаляет добавленное вами место, сразу и без вопроса."),
+    P + "btn_reset": ("Back to default", "Вернуть по умолчанию"),
+    P + "btn_reset_desc": ("Forgets your changes to this built-in place (wake-up point, switched off).",
+                           "Забывает ваши изменения этого встроенного места (точка пробуждения, выключение)."),
+
+    PS + "missing": ("The sleep place list could not be loaded (see the game log, tag [RevivalSystem]).",
+                     "Не удалось загрузить список мест сна (см. лог игры, метка [RevivalSystem])."),
+    PS + "old_addon": (
+        "The old addon \"Revival System - Sleep Place Editor\" is still installed. Its editor is now this tab: "
+        "remove the addon in Mod Organizer (your list file stays).",
+        "Старый аддон \"Revival System - Sleep Place Editor\" всё ещё установлен. Его редактор теперь эта вкладка: "
+        "удалите аддон в Mod Organizer (файл вашего списка останется)."),
+    PS + "need_game": ("Load a save to add places or to go to them.",
+                       "Загрузите сохранение, чтобы добавлять места или переходить к ним."),
+    PS + "busy": ("Not now: a rescue is running.", "Не сейчас: идёт спасение."),
+    PS + "default_name": ("Sleep place %d", "Место сна %d"),
+    PS + "added": ("Sleep place \"%s\" added on %s.", "Место сна \"%s\" добавлено: %s."),
+    PS + "point_set": ("Wake-up point set: %.1f, %.1f, %.1f.", "Точка пробуждения задана: %.1f, %.1f, %.1f."),
+    PS + "wrong_map": ("Go to %s first: the wake-up point must be on the place's map.",
+                       "Сначала перейдите на карту %s: точка пробуждения должна быть на карте этого места."),
+    PS + "not_here": ("This place is not in your game.", "Этого места нет в вашей игре."),
+    PS + "write_fail": ("Could not write %s.", "Не удалось записать %s."),
+    PS + "exported": ("Exported to %s", "Экспортировано в %s"),
+    PS + "saved": ("Saved.", "Сохранено."),
+    PS + "reloaded": ("Lists read again.", "Списки прочитаны заново."),
+    PS + "empty": ("No sleep places on this map any more.", "На этой карте больше нет мест сна."),
+    PS + "map_need_game": ("Load a save to see and edit the sleep places of this map.",
+                           "Загрузите сохранение, чтобы увидеть и изменить места сна этой карты."),
+    PS + "state_off": ("(not used)", "(не используется)"),
+    PS + "state_changed": ("(changed by you)", "(изменено вами)"),
+    PS + "row": ("Map: %s.  Owner: %s.  %s", "Карта: %s.  Владелец: %s.  %s"),
+    PS + "point_exact": ("Wake-up point: %.1f, %.1f, %.1f.", "Точка пробуждения: %.1f, %.1f, %.1f."),
+    PS + "point_zone": ("No wake-up point yet (sleep zone at %.1f, %.1f, %.1f).",
+                        "Точки пробуждения ещё нет (зона сна в %.1f, %.1f, %.1f)."),
+}
+for _k, _v in FACTIONS.items():
+    PLACES[PLST + _k] = _v
+    PLACES[PS + "f_" + _k] = _v
+for _k, _v in PLACES.items():
+    assert _k not in MCM, _k
+    MCM[_k] = _v
 
 GAME = {
     # what exactly put the player down (0.7.1, aft.why of the core); %s = the killer

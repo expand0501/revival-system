@@ -47,10 +47,11 @@ save, then remove the mod.
 The full manual and version history are in [`src/README_EN.txt`](src/README_EN.txt) (also inside the zip).
 Changes per version: [`CHANGELOG.md`](CHANGELOG.md).
 
-## Addon
+## Sleep places
 
-[Revival System - Sleep Place Editor](https://github.com/expand0501/revival-system-sleep-place-editor) (separate addon): add your own sleep places, set exact wake-up points and share
-your list.
+MCM > Revival System > "Sleep places" (since 1.2.0; it was the separate addon
+[Revival System - Sleep Place Editor](https://github.com/expand0501/revival-system-sleep-place-editor), remove it):
+add your own sleep places, set exact wake-up points and share your list. One tab per map.
 
 ## Bug reports
 
@@ -119,9 +120,11 @@ use it commercially and keep the same license. The parts from The Long Road Ahea
 
 Полное описание и история версий — в [`src/README_RU.txt`](src/README_RU.txt) (он же лежит в архиве).
 
-### Дополнение
+### Места сна
 
-[Revival System - Sleep Place Editor](https://github.com/expand0501/revival-system-sleep-place-editor) (отдельный мод): свои места для сна, точные точки пробуждения и обмен списками.
+MCM > Система спасения > "Места сна" (с версии 1.2.0; раньше это был отдельный аддон
+[Revival System - Sleep Place Editor](https://github.com/expand0501/revival-system-sleep-place-editor), удалите его):
+свои места для сна, точные точки пробуждения и обмен списками. По вкладке на каждую карту.
 
 ### Сообщить об ошибке
 

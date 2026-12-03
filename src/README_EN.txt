@@ -1,4 +1,4 @@
-Revival System 1.1.0 by Expand
+Revival System 1.2.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -50,7 +50,7 @@ What it does:
   When you open your eyes your rescuer stands 1.8 m (MCM "Waiting distance after waking") in front of you and looks at you.
   Sleep places: the game's 24 sleep spots (gamedata\configs\misc\revival_system_bases.ltx), lists shared by other
   players (installed as small mods) and your own list (<appdata>\revival_system\places.ltx, wins over the others).
-  Add places, set exact wake-up points and share your list with the addon "Revival System - Sleep Place Editor".
+  Add places, set exact wake-up points and share your list in MCM, tab "Sleep places" (below).
 - Then he talks to you: what happened, whom they killed, where they carried you, and what he wants for it. Companions and
   quick revivals are free: you only thank him (after a quick revival he stays where he knelt, in front of you, and tells you
   what happened). Pay, owe it or refuse. Friends ask 3 000 RU, neutrals 6 000 RU, plus 500 to 3 000 RU per enemy
@@ -85,6 +85,29 @@ What it does:
   messages at 50 % and 20 %); recharge it with a battery like other devices. In the rescue backpack it waits; if the
   backpack is stolen it starts sending and the thief is marked on your map (a full charge sends for 48 game hours).
 
+Sleep places (MCM > Revival System > "Sleep places"; load a save first). It has its own row of tabs:
+- "Add and share":
+  - New sleep place: stand where a rescued player should wake up, look the way they should face, type a name,
+    choose the owner and press "Add sleep place here".
+    Owner "Auto: whoever lives there" = checked at the time of the rescue: the factions of the squads living
+    within 60 m own the place; nobody living there = a safe spot. Or a fixed faction, or "Nobody" (a safe spot).
+    Revival System never uses a place where someone hostile to you or to your rescuer lives, or mutants.
+  - Share your list: "Export my list" writes your list as a small mod to <appdata>\revival_system\export\<name>.
+    Zip that folder and share it; other players install it with Mod Organizer like any mod (they only need
+    Revival System). A player's own list always wins over installed lists.
+  - "Reload lists from files": reads your list file again (after editing or replacing it by hand).
+- One tab per map that has sleep places (the game's 24 sleep spots, installed lists and your own places; maps
+  that are not in your game are hidden). New maps from map mods get a tab as soon as a place is added there.
+  - "Tab name" + "Rename tab": your own name for the tab (clear it to get the game's name back).
+  - For each place: name, map, owner and wake-up point, and the buttons
+    "Go there" (closes the menu and teleports you, changing map if needed),
+    "Set wake-up point here" (your position and view direction; you must be on the place's map),
+    "Don't use this place" / "Use this place again" (built-in places) or "Delete this place" (yours, no question),
+    "Back to default" (forget your changes to a built-in place).
+Everything is saved at once to <appdata>\revival_system\places.ltx, the same for all your playthroughs.
+With Mod Organizer the file can end up in MO2's "overwrite" folder.
+This tab replaces the old addon "Revival System - Sleep Place Editor": remove that addon (your list file stays).
+
 Settings: MCM > Revival System. Debug: turn on "Debug log" and bind "Revival System: test knockdown"
 to knock yourself down without dying. The debug lines go to their own file, appdata\logs\revival_system.log
 in the game folder (written at once, readable while the game runs; errors also go to the game's xray log).
@@ -114,6 +137,7 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.2.0 - the Sleep Place Editor addon is now part of the mod: MCM tab "Sleep places", with one tab per map; remove the old addon.
 1.1.0 - the backpack left after a rescue decays, can be stolen and bought back from the thief; new stash beacon device (marks the thief on the map); the world sound no longer stays muffled after being knocked down by an explosion; event "revival_system_on_revived" for other mods.
 1.0.3 - the 1.0.2 crash fix now also covers the case where the talk window is already closed but the rescuer is still talking.
 1.0.2 - crash fix: loading a save or quitting while the rescuer's talk after the wake-up is open.

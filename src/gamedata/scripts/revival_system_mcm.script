@@ -1,6 +1,7 @@
 -- MCM menu for Revival System by Expand
 -- Defaults must match DEFAULTS in aaa_revival_system.script (used when MCM is not installed).
--- Tabs: Main / Causes / Rescue / Screen (0.8.1) / Items (Expand) / Stash (1.1.0) / Payment (0.7.0). Option paths are revival_system/<tab>/<option>.
+-- Tabs: Main / Causes / Rescue / Screen (0.8.1) / Items (Expand) / Stash (1.1.0) / Payment (0.7.0) / Sleep places (1.2.0).
+-- Option paths are revival_system/<tab>/<option>; Sleep places has its own row of tabs (revival_system/places/<tab>/<option>).
 -- "Search preset" and "Payment preset" are MCM's "preset" widget: picking one fills the sliders on the same page.
 
 local CAUSES = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
@@ -47,6 +48,21 @@ local function causes_page()
 		gr[#gr + 1] = { id = "quick_" .. c, type = "check", val = 1, def = true }
 	end
 	return { id = "causes", sh = true, text = "ui_mcm_revival_system_tab_causes", gr = gr }
+end
+
+-- 1.2.0: the Sleep Place Editor (was a separate addon) as tab "Sleep places" with its own row of tabs
+-- (revival_system_editor.script; paths revival_system/places/<tab>/<option>, none of them saved to axr_options)
+local function places_tab()
+	local ed = revival_system_editor
+	if type(ed) == "table" and type(ed.mcm_tab) == "function" then
+		return ed.mcm_tab()
+	end
+	printf("[RevivalSystem] ! MCM: revival_system_editor.script did not load, tab \"Sleep places\" is empty")
+	return { id = "places", text = "ui_mcm_revival_system_tab_places", gr = {
+		{ id = "new", sh = true, text = "ui_mcm_revival_system_places_new_tab", gr = {
+			{ id = "desc", type = "desc", text = "st_revival_system_places_missing" },
+		} },
+	} }
 end
 
 function on_mcm_load()
@@ -215,6 +231,8 @@ function on_mcm_load()
 				title("hdr_uninstall"),
 				{ id = "pay_cancel", type = "check", val = 1, def = false },
 			} },
+
+			places_tab(),
 		}
 	}
 end

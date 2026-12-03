@@ -1,4 +1,4 @@
--- Revival System 1.1.0 by Expand
+-- Revival System 1.2.0 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):

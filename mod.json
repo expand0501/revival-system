@@ -1,6 +1,6 @@
 {
   "name": "Revival System",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "zip": "Revival_System_by_Expand_{version}",
   "versionFiles": [
     "src/README_EN.txt",
@@ -20,6 +20,7 @@
     "tools/build_revival_paths.py",
     "src/gamedata/scripts/revival_system_dialog.script",
     "src/gamedata/scripts/revival_system_places.script",
+    "src/gamedata/scripts/revival_system_editor.script",
     "src/gamedata/scripts/revival_system_log.script",
     "src/gamedata/scripts/revival_system_shots.script",
     "src/gamedata/scripts/modxml_revival_system.script",

@@ -1,0 +1,594 @@
+-- Revival System 1.2.0 by Expand: Sleep Place Editor (MCM tab "Sleep places"; was the separate addon
+-- "Revival System - Sleep Place Editor" 1.0.0, merged in 1.2.0).
+--
+-- revival_system_mcm.script puts mcm_tab() into Revival System's MCM page as the tab "Sleep places", whose own row of
+-- tabs (MCM tree level 3, path revival_system/places/<tab>) is:
+--   "Add and share": add a sleep place at your position (name + owner faction), export your list as a small mod,
+--     reload the lists from their files.
+--   one tab per map that has sleep places (built-in, shared, your own; maps not in your game are hidden): rename
+--     the tab, and per place: go there, set its wake-up point to where you stand and look, switch it off / on (built-in)
+--     or delete it (yours), reset a built-in place to its default.
+-- The list itself (reading, writing <appdata>\revival_system\places.ltx, export) is revival_system_places.script;
+-- this file is only the menu and the teleport.
+-- "Go to" closes the menu and teleports on the next update; another map = a level change, finished on the new level
+-- from the saved state (m_data.revival_system_places_go).
+-- None of these options is a setting: inputs and the owner list have a curr functor and no functor, so MCM never
+-- writes them to axr_options.
+--
+-- Log tag: [RevivalSystem editor].
+
+local sformat = string.format
+
+local TAG       = "[RevivalSystem editor]"
+local TAB_ID    = "places"
+local TREE_PATH = "revival_system/" .. TAB_ID   -- MCM path of our tab row (tree level 3)
+local PAGE_NEW  = TREE_PATH .. "/new"
+local HINT      = "revival_system_places"       -- string ids ui_mcm_revival_system_places_<x>
+local ST        = "st_revival_system_places_"
+local GO_KEY    = "revival_system_places_go"     -- m_data key of a "Go to" over a level change
+local GO_KEY_OLD = "revival_system_editor_go"    -- the same, written by the old addon (1.0.0)
+local GO_VERSION = 1    -- version field of the saved "Go to" state
+local SMART_R   = 100   -- m: a place without a name is named after the nearest smart terrain this close
+local OLD_ADDON = "revival_system_editor_mcm.script"  -- script of the old separate addon
+
+local CLR_TITLE = { 255, 200, 200, 200 }
+local CLR_OFF   = { 255, 130, 130, 130 }
+local CLR_WARN  = { 255, 230, 160, 90 }
+
+local FACTIONS = { "auto", "none", "stalker", "dolg", "freedom", "csky", "ecolog", "killer", "army", "bandit",
+	"monolith", "renegade", "greh", "isg" }
+
+local inputs     = {}   -- option id -> edit box of the page shown now (ui_hook_functor); ids are unique per page
+local go_req     = nil  -- teleport waiting for the game to run again after the menu closed
+local go_pending = nil  -- {level, x, y, z, h, exact}: a "Go to" finished on the new level after its level change
+local menu_without_game = false  -- the MCM tree was built in the main menu (no game loaded): rebuild once in game
+-- Maps that got a tab keep it (even with no place left, and in the main menu after leaving the game) while the scripts
+-- live. Starting a game or loading a save restarts the scripts and MCM alike. Tabs must never vanish while the scripts
+-- live: MCM never forgets a page's index (tr_index in ui_mcm.script) and opens the remembered page by it
+-- ("MCM Remembers Last Tab", Reset_last_opt -> Open_to), so a vanished tab is a Lua error in Callback_Tree (the old
+-- addon crashed in the main menu after leaving a game with a map tab open). MCM's Apply also looks up every option
+-- with an unsaved value by its path, so a vanished tab_name input would break it.
+local shown_maps = {}
+
+local function err(fmt, ...)
+	printf("%s", TAG .. " ! " .. sformat(fmt, ...))
+end
+
+local function tr(id, ...)
+	local s = game.translate_string(id)
+	if select("#", ...) > 0 then
+		return sformat(s, ...)
+	end
+	return s
+end
+
+-- the sleep place list module (same mod); nil only if its script failed to load
+local function api()
+	local m = rawget(_G, "revival_system_places")
+	if not m then
+		local fs = getFS()
+		if not (fs and fs:exist("$game_scripts$", "revival_system_places.script")) then
+			return nil
+		end
+		m = revival_system_places
+	end
+	if type(m) == "table" and type(m.records) == "function" then
+		return m
+	end
+	return nil
+end
+
+-- the old separate addon is still installed (it adds its own MCM entry with the same editor)
+local function old_addon()
+	local fs = getFS()
+	return fs and fs:exist("$game_scripts$", OLD_ADDON) and true or false
+end
+
+local function busy()
+	local core = rawget(_G, "aaa_revival_system")
+	return core and core.is_active and core.is_active() or false
+end
+
+local function in_game()
+	local actor = db.actor
+	return actor ~= nil and actor:alive() and alife() ~= nil
+end
+
+-- MCM: rebuild the tree and show the same page again. NEVER from a button's own click: rebuilding destroys the
+-- clicked button while the engine still walks its window list (the old addon crashed in CUIWindow::OnMouseAction
+-- after "Set wake-up point here"). It runs when the player presses OK in our message box, as MCM's own "discard
+-- changes?" box rebuilds the page from its YES button.
+local function refresh(ui)
+	if ui_mcm and ui_mcm.reload then
+		ui_mcm.reload()
+	end
+	-- MCM builds a tab row once per window and keeps it (Register_Tree), so after reload() our old row (tree level 3,
+	-- under "Sleep places") would stay: a new map's tab missing, a renamed tab with its old name, old rows behind the
+	-- old tabs. Drop our row the way MCM drops its top level (Register_Tree, tr == 1); Open_to builds it again from the
+	-- new tree. Revival System's own tab row (level 2) never changes and stays.
+	local trees = ui and type(ui.tree) == "table" and ui.tree[3]
+	local row = type(trees) == "table" and trees[TREE_PATH]
+	if row then
+		row:Show(false)
+		trees[TREE_PATH] = nil
+	end
+	if ui and ui.Reset_last_opt then
+		ui:Reset_last_opt()
+	end
+end
+
+local refresh_on_ok = false  -- a change waits for the OK of our message box to rebuild the page
+local hooked_ui = nil        -- MCM window whose message box OK we listen to
+
+local function on_box_ok(ui)
+	if not refresh_on_ok then
+		return
+	end
+	refresh_on_ok = false
+	if ui and ui.IsShown and ui:IsShown() then
+		refresh(ui)
+	end
+end
+
+-- then_refresh: the list changed, rebuild the page when the player presses OK
+local function msg(ui, text, then_refresh)
+	printf("%s %s", TAG, text)
+	local mb = ui and ui.message_box
+	if not mb then
+		return
+	end
+	if then_refresh then
+		-- rawequal: the MCM window is an engine (luabind) object without an == operator; "a ~= b" on two of them is a
+		-- Lua error (the old addon crashed on the second "Set wake-up point here")
+		if not rawequal(hooked_ui, ui) and ui.AddCallback then
+			hooked_ui = ui
+			ui:AddCallback("mb", ui_events.MESSAGE_BOX_OK_CLICKED, on_box_ok, ui)
+		end
+		refresh_on_ok = true
+	end
+	mb:InitMessageBox("message_box_ok")
+	mb:SetText(text)
+	mb:ShowDialog(true)
+end
+
+local function faction_name(f)
+	local id = ST .. "f_" .. tostring(f)
+	local s = game.translate_string(id)
+	return s ~= id and s or tostring(f)
+end
+
+local function owners_label(owners)
+	if owners == "auto" then
+		return faction_name("auto")
+	end
+	if type(owners) ~= "table" or #owners == 0 then
+		return faction_name("none")
+	end
+	local t = {}
+	for i = 1, #owners do
+		t[i] = faction_name(owners[i])
+	end
+	return table.concat(t, ", ")
+end
+
+-- the nearest smart terrain's name (when the game has one) within SMART_R m of pos on level lid
+local function smart_name(pos, lid)
+	local board = SIMBOARD
+	local gg = game_graph()
+	if not (board and board.smarts and gg and pos) then
+		return nil
+	end
+	local best, best_d = nil, SMART_R * SMART_R
+	for _, v in pairs(board.smarts) do
+		local s = v.smrt
+		local gv = s and s.m_game_vertex_id
+		if gv and gg:valid_vertex_id(gv) and gg:vertex(gv):level_id() == lid then
+			local d = s.position:distance_to_sqr(pos)
+			if d < best_d then
+				local n = s:name()
+				local txt = game.translate_string(n)
+				if txt ~= n then
+					best, best_d = txt, d
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function read_input(opt)
+	local ctrl = inputs[opt]
+	local ok, txt = false, nil
+	if ctrl then
+		ok, txt = pcall(ctrl.GetText, ctrl)
+	end
+	return ok and txt or ""
+end
+
+local function heading()
+	local d = device()
+	return d and -d.cam_dir:getH() or 0
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- teleport
+------------------------------------------------------------------------------------------------------------------
+local function place_actor(pos, h, exact)
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	if not exact and revival_system_carry and revival_system_carry.node_near then
+		-- a sleep zone's own position can lie outside the playable area: the nearest checked AI node
+		local _, np = revival_system_carry.node_near(pos, nil)
+		if np then
+			pos = np
+		end
+	end
+	actor:set_actor_position(pos)
+	if h then
+		actor:set_actor_direction(h)
+	end
+end
+
+local function do_go()
+	local q = go_req
+	go_req = nil
+	local actor = db.actor
+	if not (q and actor and actor:alive()) or busy() then
+		return true
+	end
+	if actor:get_attached_vehicle() then
+		actor:detach_vehicle()
+	end
+	local pos = vector():set(q.x, q.y, q.z)
+	if q.level == level.name() then
+		place_actor(pos, q.h, q.exact)
+		return true
+	end
+	local gg = game_graph()
+	if not (gg and q.gvid and gg:valid_vertex_id(q.gvid)) then
+		err("go to %s: no game vertex", tostring(q.level))
+		return true
+	end
+	go_pending = { v = GO_VERSION, level = q.level, x = q.x, y = q.y, z = q.z, h = q.h, exact = q.exact and true or false }
+	ChangeLevel(pos, gg:vertex(q.gvid):level_vertex_id(), q.gvid, vector():set(0, 0, 0))
+	return true
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- buttons. MCM calls exec(unpack(v.functor_ui), self): only the table's FIRST value survives (a Lua call list
+-- truncates unpack when another argument follows), so a button's own data goes in a closure, never as extra
+-- functor_ui entries (the old addon's first build crashed on "Rename tab" that way).
+------------------------------------------------------------------------------------------------------------------
+local function need(ui)
+	local P = api()
+	if not P then
+		msg(ui, tr(ST .. "missing"))
+		return nil
+	end
+	if not in_game() then
+		msg(ui, tr(ST .. "need_game"))
+		return nil
+	end
+	if busy() then
+		msg(ui, tr(ST .. "busy"))
+		return nil
+	end
+	return P
+end
+
+local function on_add(ui)
+	local P = need(ui)
+	if not P then
+		return
+	end
+	local actor = db.actor
+	local name = P.clean_text(read_input("name"))
+	local fac = ui and ui.GetValue and ui:GetValue(PAGE_NEW, "faction", { type = "list", val = 0, def = "auto",
+		curr = { function() return "auto" end } })
+	fac = type(fac) == "string" and fac ~= "" and fac or "auto"
+	local lname = level.name()
+	if name == "" then
+		name = tr(ST .. "default_name", #P.records() + 1)
+	end
+	local id = P.add(name, fac, lname, actor:position(), heading())
+	if not id then
+		msg(ui, tr(ST .. "write_fail", P.user_file()))
+		return
+	end
+	msg(ui, tr(ST .. "added", name, P.map_name(lname)), true)
+end
+
+local function on_set(id, ui)
+	local P = need(ui)
+	if not P then
+		return
+	end
+	local r = P.record(id)
+	local loc = r and P.locate(r)
+	local lname = level.name()
+	if not loc or loc.level ~= lname then
+		msg(ui, tr(ST .. "wrong_map", loc and P.map_name(loc.level) or "?"))
+		return
+	end
+	local pos = db.actor:position()
+	if not P.set_point(id, lname, pos, heading()) then
+		msg(ui, tr(ST .. "write_fail", P.user_file()))
+		return
+	end
+	msg(ui, tr(ST .. "point_set", pos.x, pos.y, pos.z), true)
+end
+
+local function on_go(id, ui)
+	local P = need(ui)
+	if not P then
+		return
+	end
+	local r = P.record(id)
+	local loc = r and P.locate(r)
+	if not loc then
+		msg(ui, tr(ST .. "not_here"))
+		return
+	end
+	refresh_on_ok = false
+	go_req = { level = loc.level, x = loc.pos.x, y = loc.pos.y, z = loc.pos.z, h = loc.h, gvid = loc.gvid,
+		exact = loc.exact }
+	if ui and ui.owner and ui.On_Cancel then
+		ui:On_Cancel()  -- back to the main menu (MCM is opened from it)
+	end
+	exec_console_cmd("main_menu off")
+	RemoveTimeEvent("revival_system_places", "go")
+	CreateTimeEvent("revival_system_places", "go", 0, do_go)
+end
+
+local function on_toggle(id, ui)
+	local P = api()
+	if not P then
+		msg(ui, tr(ST .. "missing"))
+		return
+	end
+	if not P.record(id) then
+		return
+	end
+	if not P.remove_or_toggle(id) then
+		msg(ui, tr(ST .. "write_fail", P.user_file()))
+		return
+	end
+	msg(ui, tr(ST .. "saved"), true)
+end
+
+local function on_reset(id, ui)
+	local P = api()
+	if not P then
+		return
+	end
+	if not P.reset(id) then
+		msg(ui, tr(ST .. "write_fail", P.user_file()))
+		return
+	end
+	msg(ui, tr(ST .. "saved"), true)
+end
+
+local function on_rename(lname, ui)
+	local P = api()
+	if not P then
+		return
+	end
+	local name = P.clean_text(read_input("tab_name"))
+	if name == game.translate_string(lname) then
+		name = ""
+	end
+	if not P.set_map_name(lname, name) then
+		msg(ui, tr(ST .. "write_fail", P.user_file()))
+		return
+	end
+	msg(ui, tr(ST .. "saved"), true)
+end
+
+local function on_export(ui)
+	local P = api()
+	if not P then
+		msg(ui, tr(ST .. "missing"))
+		return
+	end
+	local dir = P.export(read_input("export_name"))
+	if not dir then
+		msg(ui, tr(ST .. "write_fail", P.user_dir()))
+		return
+	end
+	msg(ui, tr(ST .. "exported", dir))
+end
+
+local function on_reload(ui)
+	local P = api()
+	if not P then
+		return
+	end
+	P.reload()
+	msg(ui, tr(ST .. "reloaded"), true)
+end
+
+local function hook_input(anchor, handlers, attrs, flags)
+	if flags and flags.opt and handlers and handlers.ctrl then
+		inputs[flags.opt] = handlers.ctrl
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- MCM tree
+------------------------------------------------------------------------------------------------------------------
+local function old_addon_note(gr)
+	if old_addon() then
+		gr[#gr + 1] = { id = "old_addon", type = "desc", text = ST .. "old_addon", clr = CLR_WARN }
+	end
+end
+
+local function page_new(P, game_on)
+	local content = {}
+	for i = 1, #FACTIONS do
+		content[i] = { FACTIONS[i], FACTIONS[i] }
+	end
+	local gr = {
+		{ id = "hdr", type = "title", text = "ui_mcm_" .. HINT .. "_new_hdr", align = "l", clr = CLR_TITLE },
+	}
+	old_addon_note(gr)
+	gr[#gr + 1] = { id = "desc", type = "desc", text = "ui_mcm_" .. HINT .. "_new_desc" }
+	if game_on then
+		gr[#gr + 1] = { id = "name", type = "input", val = 0, def = "", curr = { function() return "" end },
+			ui_hook_functor = { hook_input } }
+		gr[#gr + 1] = { id = "faction", type = "list", val = 0, def = "auto", content = content,
+			curr = { function() return "auto" end } }
+		gr[#gr + 1] = { id = "add", type = "button", functor_ui = { on_add } }
+	else
+		gr[#gr + 1] = { id = "need_game", type = "desc", text = ST .. "need_game" }
+	end
+	gr[#gr + 1] = { id = "line1", type = "line" }
+	gr[#gr + 1] = { id = "hdr_share", type = "title", text = "ui_mcm_" .. HINT .. "_share_hdr", align = "l",
+		clr = CLR_TITLE }
+	gr[#gr + 1] = { id = "share_desc", type = "desc", text = tr("ui_mcm_" .. HINT .. "_share_desc",
+		P.user_file(), P.user_dir() .. "export\\") }
+	gr[#gr + 1] = { id = "export_name", type = "input", val = 0, def = "my_list",
+		curr = { function() return "my_list" end }, ui_hook_functor = { hook_input } }
+	gr[#gr + 1] = { id = "export", type = "button", functor_ui = { on_export } }
+	gr[#gr + 1] = { id = "reload", type = "button", functor_ui = { on_reload } }
+	return { id = "new", sh = true, text = "ui_mcm_" .. HINT .. "_new_tab", gr = gr }
+end
+
+local function place_rows(P, gr, r, loc)
+	local id = r.id
+	local name = r.name and game.translate_string(r.name) or smart_name(loc.zone or loc.pos, loc.lid) or id
+	if r.off then
+		name = name .. " " .. tr(ST .. "state_off")
+	elseif r.builtin and r.changed then
+		name = name .. " " .. tr(ST .. "state_changed")
+	end
+	local p = loc.pos
+	local point = loc.exact and tr(ST .. "point_exact", p.x, p.y, p.z)
+		or tr(ST .. "point_zone", p.x, p.y, p.z)
+	local line = tr(ST .. "row", P.map_name(loc.level), owners_label(r.owners), point)
+	gr[#gr + 1] = { id = "t_" .. id, type = "title", text = name, align = "l", clr = r.off and CLR_OFF or CLR_TITLE }
+	gr[#gr + 1] = { id = "d_" .. id, type = "desc", text = line }
+	gr[#gr + 1] = { id = "go_" .. id, type = "button", hint = HINT .. "_btn_go", functor_ui = { function(ui) on_go(id, ui) end } }
+	gr[#gr + 1] = { id = "set_" .. id, type = "button", hint = HINT .. "_btn_set", functor_ui = { function(ui) on_set(id, ui) end } }
+	local hint = not r.builtin and "_btn_delete" or (r.off and "_btn_on" or "_btn_off")
+	gr[#gr + 1] = { id = "off_" .. id, type = "button", hint = HINT .. hint, functor_ui = { function(ui) on_toggle(id, ui) end } }
+	if r.builtin and r.changed then
+		gr[#gr + 1] = { id = "reset_" .. id, type = "button", hint = HINT .. "_btn_reset", functor_ui = { function(ui) on_reset(id, ui) end } }
+	end
+	gr[#gr + 1] = { id = "l_" .. id, type = "line" }
+end
+
+-- game_on false (main menu): only the tabs already shown in this game, without their places (see shown_maps)
+local function map_pages(P, game_on)
+	local by_map, maps = {}, {}
+	if game_on then
+		for _, r in ipairs(P.records()) do
+			local loc = P.locate(r)
+			if loc then
+				local l = by_map[loc.level]
+				if not l then
+					l = {}
+					by_map[loc.level] = l
+					maps[#maps + 1] = loc.level
+				end
+				l[#l + 1] = { r = r, loc = loc }
+			end
+		end
+	end
+	for lname in pairs(shown_maps) do
+		if not by_map[lname] then
+			by_map[lname] = {}
+			maps[#maps + 1] = lname
+		end
+	end
+	table.sort(maps, function(a, b)
+		return P.map_name(a) < P.map_name(b)
+	end)
+	local pages = {}
+	for _, lname in ipairs(maps) do
+		shown_maps[lname] = true
+		local shown = P.map_name(lname)
+		local gr = {
+			{ id = "hdr", type = "title", text = shown .. " (" .. lname .. ")", align = "l", clr = CLR_TITLE },
+			{ id = "tab_name", type = "input", val = 0, def = shown, hint = HINT .. "_tab_name",
+				curr = { function() return P.map_name(lname) end }, ui_hook_functor = { hook_input } },
+			{ id = "rename", type = "button", hint = HINT .. "_rename", functor_ui = { function(ui) on_rename(lname, ui) end } },
+			{ id = "line0", type = "line" },
+		}
+		for _, e in ipairs(by_map[lname]) do
+			place_rows(P, gr, e.r, e.loc)
+		end
+		if not game_on then
+			gr[#gr + 1] = { id = "need_game", type = "desc", text = ST .. "map_need_game" }
+		elseif #by_map[lname] == 0 then
+			gr[#gr + 1] = { id = "empty", type = "desc", text = ST .. "empty" }
+		end
+		pages[#pages + 1] = { id = "m_" .. lname, sh = true, text = shown, gr = gr }
+	end
+	return pages
+end
+
+-- The "Sleep places" tab of Revival System's MCM page (called from revival_system_mcm.on_mcm_load). Not a page but
+-- a group, so MCM shows its pages as a third row of tabs. Never empty, and its page set never shrinks while the
+-- scripts live (see shown_maps).
+function mcm_tab()
+	inputs = {}
+	local tab = { id = TAB_ID, text = "ui_mcm_revival_system_tab_places" }
+	local P = api()
+	if not P then
+		tab.gr = { { id = "new", sh = true, text = "ui_mcm_" .. HINT .. "_new_tab", gr = {
+			{ id = "desc", type = "desc", text = ST .. "missing" },
+		} } }
+		return tab
+	end
+	local game_on = in_game()
+	menu_without_game = not game_on
+	local gr = { page_new(P, game_on) }
+	for _, page in ipairs(map_pages(P, game_on)) do
+		gr[#gr + 1] = page
+	end
+	tab.gr = gr
+	return tab
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- callbacks
+------------------------------------------------------------------------------------------------------------------
+local function actor_on_first_update()
+	go_req = nil
+	local p = go_pending
+	go_pending = nil
+	if p and p.level == level.name() and p.x and p.y and p.z then
+		place_actor(vector():set(p.x, p.y, p.z), p.h, p.exact)
+	end
+	-- MCM was opened in the main menu before this game was loaded: our tab has no maps yet
+	if menu_without_game and ui_mcm and ui_mcm.reload then
+		menu_without_game = false
+		ui_mcm.reload()
+	end
+end
+
+local function save_state(m_data)
+	m_data[GO_KEY] = go_pending
+end
+
+local function load_state(m_data)
+	local p = m_data[GO_KEY]
+	m_data[GO_KEY] = nil
+	if p == nil and not old_addon() then
+		-- a "Go to" over a level change saved by the old addon (only when that addon is gone: else it finishes it)
+		p = m_data[GO_KEY_OLD]
+		m_data[GO_KEY_OLD] = nil
+	end
+	go_pending = type(p) == "table" and p.v == GO_VERSION and p or nil
+end
+
+function on_game_start()
+	if old_addon() then
+		printf("%s ! the old addon \"Revival System - Sleep Place Editor\" is still installed: remove it, the editor is now the tab \"Sleep places\" of Revival System's MCM page", TAG)
+	end
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

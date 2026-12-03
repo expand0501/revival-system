@@ -1,10 +1,10 @@
--- Revival System 1.1.0 by Expand: the list of sleep places (where the rescuers carry the player).
+-- Revival System 1.2.0 by Expand: the list of sleep places (where the rescuers carry the player).
 --
 -- Sources, later ones win per place id:
 --   1. [revival_system_places] of configs\misc\revival_system_bases.ltx (the 24 vanilla sleep zones), plus lists other
 --      players share as small mods (DLTX: mod_revival_system_bases_<name>.ltx with ![revival_system_places]);
---   2. the player's own list, <appdata>\revival_system\places.ltx (written by the Sleep Place Editor addon, the same
---      for every playthrough).
+--   2. the player's own list, <appdata>\revival_system\places.ltx (written by the Sleep Place Editor, MCM tab "Sleep
+--      places", revival_system_editor.script; the same for every playthrough).
 -- One line per place:  id = map | x, y, z | heading | owners | name | off
 --   id      : the story id of a sleep zone (a built-in place: map and position come from that object when empty),
 --             or any other id (a place added by a player: map and position required).
@@ -24,7 +24,7 @@
 local sfind, sformat, sgsub, smatch, sgmatch, ssub = string.find, string.format, string.gsub, string.match,
 	string.gmatch, string.sub
 
-API = 1  -- the editor addon checks this
+API = 1  -- the old separate editor addon (1.0.0) checks this; the merged editor needs no check
 
 local TAG      = "[RevivalSystem]"
 local LTX      = "misc\\revival_system_bases.ltx"
