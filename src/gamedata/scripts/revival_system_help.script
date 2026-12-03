@@ -29,6 +29,7 @@
 	* Cost: for every other NPC, evaluate() is one comparison of two numbers (target_id is nil outside rescues).
 --]]
 
+local NO_NODE = revival_system_log.NO_NODE  -- level vertex id of "no AI node"
 local EVA_ID = 197120   -- planner ids: unused by vanilla, GAMMA and the installed mods (checked 0.6.0)
 local ACT_ID = 197120
 local ARRIVE = 2.5      -- m: close enough, kneel (same as ARRIVE_DIST of the core, 0.6.5)
@@ -371,7 +372,7 @@ function action_revival_help:find_spot(actor, apos)
 	self.dir_x, self.dir_z = dx * k, dz * k
 	self.spot_vid = false
 	local base = target_vid or actor:level_vertex_id()
-	if k == 0 or not base or base >= 4294967295 then
+	if k == 0 or not base or base >= NO_NODE then
 		return
 	end
 	local bp = level.vertex_position(base)
@@ -390,7 +391,7 @@ function action_revival_help:find_spot(actor, apos)
 		px, pz = self.cam_x + self.dir_x * g, self.cam_z + self.dir_z * g
 		local x, z = px - bp.x, pz - bp.z
 		vid = level.vertex_in_direction(base, way:set(x, 0, z), (x * x + z * z) ^ 0.5)
-		if not vid or vid >= 4294967295 or vid == base then
+		if not vid or vid >= NO_NODE or vid == base then
 			return
 		end
 		local p = level.vertex_position(vid)
@@ -444,10 +445,10 @@ function action_revival_help:move_to(npc, actor, state, look, vid_to)
 		npc:set_path_type(game_object.level_path)
 	end
 	local vid = vid_to or target_vid
-	if not vid or vid >= 4294967295 then
+	if not vid or vid >= NO_NODE then
 		vid = actor:level_vertex_id()
 	end
-	if vid and vid < 4294967295 and vid ~= self.vid then
+	if vid and vid < NO_NODE and vid ~= self.vid then
 		self.vid = vid
 		self.dest = utils_obj.send_to_nearest_accessible_vertex(npc, vid, "revival_system_help")
 		sent_vid = self.dest
@@ -531,7 +532,7 @@ function action_revival_help:execute()
 	local apos = actor:position()
 	if mode == "stay" then
 		local own = npc:level_vertex_id()
-		if not self.stay_vid and own and own < 4294967295 then
+		if not self.stay_vid and own and own < NO_NODE then
 			self.stay_vid = own
 			npc:set_desired_position()
 			if npc:path_type() ~= game_object.level_path then

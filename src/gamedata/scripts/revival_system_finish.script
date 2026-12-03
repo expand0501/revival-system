@@ -1,0 +1,595 @@
+-- Revival System 1.7.1 by Expand
+-- Enemies forget the downed player (blinding), and the finishing: the nearest enemy finishes the player off
+-- (a stalker's shot, a mutant's attack) when the rescue is lost (0.6.2 / 0.6.3 / 0.6.13).
+--
+-- Split out of aaa_revival_system.script in 1.4.0 (the code itself unchanged): the core binds this part in its
+-- on_game_start (bind) and hands it every new knockdown state (set_seq). Log tag: [RevivalSystem].
+
+local NO_NODE = revival_system_log.NO_NODE  -- level vertex id of "no AI node"
+local min, max = math.min, math.max
+
+-- the savior's run and the finisher's way to the player (the rescue part reads them too: revival_system_finish.RUN_BASE)
+RUN_BASE      = 10000  -- ms: the savior's run may take this long plus the distance at RUN_SPEED
+RUN_SPEED     = 3      -- m/s: slow estimate of a run (paths are longer than the straight line)
+RUN_MAX       = 60000  -- ms: longest run
+RUN_STUCK     = 8000   -- ms without getting 1 m closer (and no enemy) = stuck, give up
+local RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK = RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK
+local FINISH = {             -- finishing
+	aim_max  = 14000, -- ms from reaching the player to the shot order (voice line cap 12 s + state change)
+	fire_max = 3000,  -- ms after the shot order: dead even without a seen shot (the engine's kill-wounded also
+	                  -- hits "virtually" when it can't shoot, stalker_kill_wounded_actions.cpp)
+	watch    = 0.1,   -- s: watch interval (the death after_shot later, the fade, fire_max; the shot itself wakes it at once)
+	after_shot = 500, -- ms from the shot to the death, so the shot is heard (0.6.18); black from the shot on (0.6.35)
+	bite     = 1000,  -- ms a mutant is on the player within reach before its last attack (0.6.3)
+	bite_min = 500,   -- ms from its attack sound (0.6.36) to the death: the sound's length within these two
+	bite_max = 1500,
+	nudge    = 1000,  -- ms: a mutant that hasn't picked the player by then gets a light touch from him,
+	nudge_rep = 8000, -- ms: again this much later (its attack memory keeps the player 15 s)
+	feel     = 45,    -- m: farther away it keeps the player in its attack memory only by the touch (or by sight)
+	-- 0.6.46: mutants that "attack on the move" (aom_enabled: boar, dog, cat, snork, bloodsucker) strike while they run
+	-- past and circle aom_far_radius (8-15 m) away for aom_prepare_time in between
+	aom_stuck = 16000, -- ms without getting closer (others: RUN_STUCK)
+	aom_more  = 15000, -- ms more time than others
+	reach    = 3.0,   -- m: mutant within reach of the player (center to center)
+	reach_big = 4.5,  -- m: the same for big mutants (pseudogiant, chimera)
+}
+
+local cfg = {}   -- the core's settings table (bind)
+local seq = nil  -- the core's running knockdown, nil = none (set_seq)
+local die, start_blackout = nil, nil  -- the core's real death and blackout (bind)
+local fx = nil   -- revival_system_fx (bind)
+local hooked = false  -- on_bullet registered (from the finisher's aim to his shot)
+local no_attack, big = nil, nil  -- mutant classes that can't come and bite / big ones (can_attack)
+local snd = nil  -- the finisher's shot or attack sound (kept: a collected sound object stops)
+
+
+
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
+function bind(core)
+	cfg, die, start_blackout = core.cfg, core.die, core.start_blackout
+	fx = revival_system_fx
+end
+
+-- the core's knockdown state (its seq), nil when none runs
+function set_seq(s)
+	seq = s
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- enemies forget the player while he is down
+------------------------------------------------------------------------------------------------------------------
+function blind(id)
+	local f = seq.finish
+	if seq.blind[id] or (f and f.mutant and not f.done and f.id == id) then  -- not the mutant sent to attack
+		return
+	end
+	local o = level.object_by_id(id)
+	local actor = db.actor
+	if actor and o and o:alive() and (IsStalker(o) or IsMonster(o)) then
+		o:enable_memory_object(actor, false)
+		-- 0.6.14 (Expand: enemies kept shooting for 2-3 s after the fall): the line above only keeps the player from
+		-- being picked as a new enemy; an enemy already picked stays selected while he is in sight
+		-- (CEnemyManager::need_update). memory_remove_links drops him from every memory and the selection at once
+		-- (CMemoryManager::remove_links), as G.A.M.M.A.'s disguise does; on_enemy_eval keeps him from coming back.
+		if o.memory_remove_links then
+			o:memory_remove_links(actor)
+		end
+		seq.blind[id] = true
+	end
+end
+
+function unblind_all()
+	if not (seq and seq.blind and db.actor) then
+		return
+	end
+	for id in pairs(seq.blind) do
+		local o = level.object_by_id(id)
+		if o and o:alive() then
+			o:enable_memory_object(db.actor, true)
+		end
+	end
+	seq.blind = {}
+end
+
+-- Enemies that still target the player are made to forget him again, every tick while he is down (0.6.16, Expand:
+-- they still shot for 2-3 s). The modded exes cache an NPC's "is he my enemy" answer for 200 +-97 ms
+-- (enemy_manager.cpp CEnemyManager::useful, g_enemy_manager_useful_cache_time): one who sees the player again
+-- within that time after memory_remove_links picks him again, and keeps him while he is in sight
+-- (CEnemyManager::need_update). The next tick's removal comes after the cache ran out: on_enemy_eval answers then.
+function reblind(actor)
+	local n = 0
+	for id in pairs(seq.blind) do
+		local o = level.object_by_id(id)
+		local e = o and o:alive() and o:best_enemy()
+		if e and e:id() == AC_ID and o.memory_remove_links then
+			o:memory_remove_links(actor)
+			n = n + 1
+		end
+	end
+	if n > 0 and (seq.reblinds or 0) < 10 then
+		seq.reblinds = (seq.reblinds or 0) + n
+		log("%d enemies still targeted you: made them forget you again", n)
+	end
+end
+
+function on_enemy_eval(obj, enemy, flags)
+	if seq and enemy and enemy:id() == AC_ID then
+		flags.override = true
+		-- the mutant sent to finish the player off (0.6.3) may see him as its enemy
+		local f = seq.finish
+		flags.result = (f and f.mutant and not f.done and obj and obj:id() == f.id) and true or false
+	elseif seq and enemy and obj and revival_system_fight.ignore_wounded(obj:id(), enemy:id()) then
+		flags.override = true  -- a wounded hostile rescuer is out of the fight (0.6.46)
+		flags.result = false
+	end
+end
+
+-- The finishing shot (0.6.35): the engine sends bullet_on_init in the call that plays the shot sound. Registered only
+-- from the finisher's aim to his shot; it only notes the shot and wakes watch for the next update.
+local function on_bullet(b)
+	local f = seq and seq.finish
+	if f and not f.shot and b and b.parent_id == f.id and revival_system_help.finish_phase() == "fire" then
+		f.shot = true
+		f.t_fire = f.t_fire or time_global()
+		ResetTimeEvent("revival_system_finish", "watch", 0)
+	end
+end
+
+function unhook_shot()
+	if hooked then
+		hooked = false
+		UnregisterScriptCallback("bullet_on_init", on_bullet)
+	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- Finishing (Expand 0.6.2 / 0.6.3): exposed by the disguise system with no rescuer left, or a lost fight with every
+-- rescuer dead (MCM), the nearest enemy finishes the player off:
+-- * a stalker with a gun walks up and shoots the player the way the game's kill-wounded does
+--   (revival_system_help.script, mode "finish"). Death at the shot (bullet_on_init), or FINISH.fire_max after
+--   the shot order.
+-- * a mutant (lost fight only, MCM) may see the player again (memory on, on_enemy_eval lets it through) and its own
+--   AI attacks him. Attack sound + black screen, then death, once on him within reach for FINISH.bite (hits on the downed player can't be
+--   seen: runtime god mode).
+-- Every way it can't be done (gone, stuck, too slow, no shot order) falls back to the plain death after the
+-- blackout. A debug test plays it all and then wakes up as every failed test does.
+------------------------------------------------------------------------------------------------------------------
+-- mutants that can't come and bite (fly / psy phantoms); built on first use (clsid is an engine table)
+local function can_attack(o)
+	if not no_attack then
+		no_attack = { [clsid.poltergeist_s] = true, [clsid.psy_dog_phantom_s] = true }
+		big = { [clsid.gigant_s] = true, [clsid.chimera_s] = true }
+	end
+	return not no_attack[o:clsid()]
+end
+
+local function reach_of(o)
+	return big and big[o:clsid()] and FINISH.reach_big or FINISH.reach
+end
+
+-- who may finish the player off for why: "exposed" = stalkers only; else MCM "finish_lost" (stalkers) and
+-- "finish_mutants" (mutants). Returns stalkers, mutants (1.7.0: one place for start and pick)
+local function finishers(why)
+	local stalkers = why == "exposed" or cfg.finish_lost and true or false
+	local mutants = why ~= "exposed" and cfg.finish_mutants and true or false
+	return stalkers, mutants
+end
+
+-- The nearest enemy that can finish the player off: id, object, squared distance (nil = none). why: "lost"
+-- (every rescuer dead), "exposed" (disguise seen through, stalkers only), "alone" (nobody came to help, 0.6.12:
+-- only enemies not busy fighting someone else, and not one that already failed to, 0.6.13).
+function pick(why, actor)
+	local s = seq
+	local stalkers, mutants = finishers(why)
+	if not (stalkers or mutants) then
+		return nil
+	end
+	local vid = actor:level_vertex_id()
+	if stalkers and (not vid or vid >= NO_NODE) then
+		stalkers = false  -- no AI node under the player: a stalker can't walk up
+		if not mutants then
+			return nil
+		end
+	end
+	local free = why == "alone"
+	local tried = free and s.fin_tried or nil
+	local apos = actor:position()
+	local best, best_o, best_d2
+	for i = 1, #s.enemies do
+		local id = s.enemies[i]
+		local o = level.object_by_id(id)
+		-- only someone hostile to the player now (0.6.45; the list holds only such NPCs, checked again to be safe)
+		if o and o:alive() and o:relation(actor) == game_object.enemy and not get_object_story_id(id)
+		and not (free and o:best_enemy()) and not (tried and tried[id]) then
+			local ok = false
+			if IsStalker(o) then
+				if stalkers and not o:wounded() and character_community(o) ~= "zombied" then
+					local w = o:best_weapon()
+					ok = w and IsWeapon(w) and not IsMelee(w) and true or false
+				end
+			elseif mutants and IsMonster(o) then
+				ok = can_attack(o)
+			end
+			if ok then
+				local d2 = o:position():distance_to_sqr(apos)
+				if not best_d2 or d2 < best_d2 then
+					best, best_o, best_d2 = id, o, d2
+				end
+			end
+		end
+	end
+	return best, best_o, best_d2
+end
+
+function start(now, why)
+	local s = seq
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	local stalkers, mutants = finishers(why)
+	if not (stalkers or mutants) then
+		return
+	end
+	if now < (s.see_at or 0) then
+		s.fin_wait = why  -- the tick starts it once the player can see (0.6.5)
+		return
+	end
+	s.fin_wait = nil
+	local best, best_o, best_d2 = pick(why, actor)
+	if not best then
+		log("finish: no enemy that can finish you (%s)", why)
+		return
+	end
+	local vid = actor:level_vertex_id()
+	local d = math.sqrt(best_d2)
+	local limit = min(RUN_MAX, RUN_BASE + d / RUN_SPEED * 1000)
+	local mutant = not IsStalker(best_o)
+	s.finish = { id = best, t_end = now + limit, best = d, t_best = now, t0 = now, mutant = mutant }
+	if mutant then
+		s.finish.aom = (ini_sys:r_float_ex(best_o:section(), "aom_enabled") or 0) > 0
+		if s.finish.aom then
+			limit = limit + FINISH.aom_more
+			s.finish.t_end = now + limit
+		end
+		s.blind[best] = nil
+		best_o:enable_memory_object(actor, true)
+		log("finish: mutant %d (%s) comes to attack you (%.0f m, time limit %.0f s%s)", best, best_o:section(), d,
+			limit / 1000, s.finish.aom and ", attacks on the move" or "")
+	else
+		revival_system_help.set_target(best, vid, "finish")
+		log("finish: %d comes to finish you off (%.0f m, time limit %.0f s)", best, d, limit / 1000)
+	end
+end
+
+-- lost fight with every rescuer dead: the winners come to finish the player off (MCM, 0.6.3)
+function lost(now)
+	if seq.outcome == "lost" and not seq.finish and not seq.fin_wait and revival_system_fight.rescuers_alive() == 0 then
+		start(now, "lost")
+	end
+end
+
+-- A mutant that hasn't picked the player: one hit of no strength from him tells it where he is (hit memory).
+-- 0.6.46: with a bone (CBaseMonster::HitSignal ignores a hit without one, so the touch never worked before).
+local function nudge(o, actor)
+	local p, ap = o:position(), actor:position()
+	local dir = vector():set(p.x - ap.x, 0, p.z - ap.z)
+	if dir:magnitude() < 0.01 then
+		dir = vector():set(0, 0, 1)
+	end
+	local h = hit()
+	h.type = hit.strike
+	h.power = 0.0001
+	h.impulse = 0
+	h.draftsman = actor
+	h.direction = dir:normalize()
+	h.bone = "bip01_spine"
+	o:hit(h)
+	log("finish: mutant %d is not after you: a touch shows it where you are", o:id())
+end
+
+-- he can't do it: the plain death after the blackout (tick)
+local function stop(fmt, ...)
+	local f = seq.finish
+	revival_system_help.clear()
+	unhook_shot()
+	f.done = true
+	if f.mutant then
+		blind(f.id)  -- forgets the player again
+	end
+	log("finish: " .. fmt .. ": plain death instead", ...)
+end
+
+-- Help came before the shot (0.6.13): the finisher is called off (a mutant forgets the player again) and the
+-- fight starts as usual. Called from wait_scan, so only for an "alone" finish.
+function cancel(why)
+	local f = seq.finish
+	if not f then
+		return
+	end
+	RemoveTimeEvent("revival_system_finish", "watch")
+	unhook_shot()
+	revival_system_help.clear()
+	seq.finish = nil
+	seq.outcome = nil
+	if f.mutant then
+		blind(f.id)
+	end
+	log("finish: %s, %d is called off", why, f.id)
+end
+
+-- An "alone" finisher couldn't do it while help may still come (0.6.13): that enemy isn't picked again; the next
+-- free one may come, or the wait goes on.
+function retry()
+	local f = seq.finish
+	seq.fin_tried = seq.fin_tried or {}
+	seq.fin_tried[f.id] = true
+	seq.finish = nil
+	seq.outcome = nil
+	log("finish: %d is not picked again, still waiting for help", f.id)
+end
+
+-- the shot: real death credited to him (a debug test wakes up instead). Returns the time event result.
+local function kill(fmt, ...)
+	local f = seq.finish
+	revival_system_help.clear()
+	unhook_shot()
+	f.done = true
+	log("finish: " .. fmt, ...)
+	if seq.debug then
+		if f.mutant then
+			blind(f.id)
+		end
+		start_blackout()  -- a test never kills: the failed-test wake-up
+		return true       -- remove this event
+	end
+	seq.killer = f.id
+	die()                 -- cleanup() removed this event
+	return false
+end
+
+-- the shot is heard now: the screen goes black with it (0.2 s fade), the death follows FINISH.after_shot later
+-- (a mutant's attack sound: the same, the death after "wait" ms)
+local function shot(f, now, msg, wait)
+	unhook_shot()
+	f.t_kill = now + (wait or FINISH.after_shot)
+	f.kill_msg = msg
+	f.black = true
+	f.t_black = now
+	level.remove_pp_effector(fx.SHOT_PP)
+	level.add_pp_effector(fx.BLINK.death_pp, fx.SHOT_PP, false)
+	log("finish: %s, black screen", f.mutant and "attack sound" or "shot")
+end
+
+local shot_sound  -- below
+
+-- from his aim on (0.6.35: before that from the tick after the shot order, so a quick first shot was missed)
+local function watch()
+	local s = seq
+	local f = s and s.finish
+	if not (f and not f.done and s.stage == "knock") then
+		unhook_shot()
+		return true
+	end
+	ResetTimeEvent("revival_system_finish", "watch", FINISH.watch)
+	local now = time_global()
+	-- the shot is out: the death waits FINISH.after_shot, because die() mutes every sound at once (0.6.18)
+	if f.t_kill then
+		if now >= f.t_kill then
+			return kill("%s", f.kill_msg)
+		end
+		if f.t_black and now - f.t_black >= fx.BLINK.death_text * 1000 then
+			fx.show_black()  -- the fade is over: no tracers over the black until the death
+		end
+		return false
+	end
+	if f.shot then
+		shot(f, now, string.format("shot by %d (bullet)", f.id))
+		return false
+	end
+	local o = level.object_by_id(f.id)
+	if not (o and o:alive()) then
+		stop("%d is gone before the shot", f.id)
+		return true
+	end
+	-- 1.7.0: the shot comes from bullet_on_init only (the 100 ms magazine read before 0.6.35's bullet hook is gone);
+	-- no bullet within fire_max after the shot order: the weapon's shot sound and the death anyway
+	if not (f.t_fire or revival_system_help.finish_phase() == "fire") then
+		return false
+	end
+	if not f.t_fire then
+		f.t_fire = now
+		log("finish: %d fires (aimed %.1f s)", f.id, f.t_aim and (now - f.t_aim) / 1000 or 0)
+	end
+	if now - f.t_fire >= FINISH.fire_max then
+		local w = o:active_item()
+		local ammo = w and IsWeapon(w) and w:get_ammo_in_magazine() or nil
+		local snd = shot_sound(o, w)
+		local msg = string.format("%d fired no seen shot in %.0f s (weapon %s, ammo %s, state %s): dead anyway, shot sound %s",
+			f.id, FINISH.fire_max / 1000, w and w:section() or "none", tostring(ammo),
+			tostring(state_mgr.get_state(o)), snd or "none")
+		if not snd then
+			return kill("%s", msg)
+		end
+		shot(f, now, msg)
+	end
+	return false
+end
+
+-- The engine didn't fire (0.6.18: a bandit's shot order gave no shot, so the death was silent). Its own
+-- kill-wounded hits "virtually" then; here the player at least hears the shot: the weapon's own shot sound
+-- (snd_shoot, or snd_silncer_shot with a silencer; a layered sound section plays its first layer) at the
+-- shooter's position. Returns the sound path played, nil if none.
+shot_sound = function(o, w)
+	if not (o and w and IsWeapon(w)) then
+		return nil
+	end
+	local ini = ini_sys
+	local sec = w:section()
+	local key = "snd_shoot"
+	if w.weapon_is_silencer and w:weapon_is_silencer() and ini:line_exist(sec, "snd_silncer_shot") then
+		key = "snd_silncer_shot"
+	end
+	local v = ini:r_string_ex(sec, key)
+	v = v and v:match("^%s*([^,%s]+)")
+	if v and ini:section_exist(v) then
+		v = ini:r_string_ex(v, "snd_1_layer")
+		v = v and v:match("^%s*([^,%s]+)")
+	end
+	if not (v and getFS():exist("$game_sounds$", v .. ".ogg")) then
+		err("finish: no shot sound for %s (%s)", sec, tostring(v))
+		return nil
+	end
+	local pos = o:position()
+	snd = sound_object(v)  -- kept: a collected sound object stops
+	snd:play_at_pos(o, vector():set(pos.x, pos.y + 1.4, pos.z), 0, sound_object.s3d)
+	return v
+end
+
+-- The mutant's attack sound (0.6.36): the death mutes the engine's own one, so it is played here from the mutant's
+-- section: sound_attack_hit, else sound_aggressive. Values are prefixes, the engine adds nothing or 0..31
+-- (CSoundPlayer). Once per finishing. Returns the ms until the death and the sound path, nil if it has none.
+local function bite_sound(o)
+	local fs, sec, list = getFS(), o:section(), {}
+	for _, key in ipairs({ "sound_attack_hit", "sound_aggressive" }) do
+		local v = ini_sys:r_string_ex(sec, key) or ""
+		for prefix in v:gmatch("[^,%s]+") do
+			for i = -1, 31 do
+				local path = i < 0 and prefix or prefix .. i
+				if fs:exist("$game_sounds$", path .. ".ogg") then
+					list[#list + 1] = path
+				end
+			end
+		end
+		if #list > 0 then
+			break
+		end
+	end
+	if #list == 0 then
+		err("finish: no attack sound for %s", sec)
+		return nil
+	end
+	local path = list[math.random(#list)]
+	local pos = o:position()
+	-- louder by what the knockdown has dimmed the world, as the thump
+	local vol = min(3.0, (seq.vol or 1) / max(level.get_snd_volume() or 1, 0.05))
+	snd = sound_object(path)  -- kept: a collected sound object stops
+	snd:play_no_feedback(o, sound_object.s3d, 0, vector():set(pos.x, pos.y + 0.6, pos.z), vol, 1.0)
+	return max(FINISH.bite_min, min(FINISH.bite_max, snd:length() or 0)), path
+end
+
+-- mutant: every tick (500 ms) until it has been on the player within reach for FINISH.bite, or (0.6.46) strikes while
+-- running past him (aom), or was within reach and left again.
+-- best_enemy is the engine's choice of enemy; what it really attacks is get_enemy (its own attack memory).
+local function update_mutant(now, f, o, actor)
+	local d = o:position():distance_to(actor:position())
+	local e, ge = o:best_enemy(), o:get_enemy()
+	local knows = ge and ge:id() == AC_ID
+	local on_me = knows or (e and e:id() == AC_ID)
+	if cfg.debug and now >= (f.t_log or 0) then
+		f.t_log = now + 1000
+		log("finish: mutant %d %.1f m away, enemy %s, attacks %s, sees you %s, under script %s", f.id, d,
+			tostring(e and e:id() or nil), tostring(ge and ge:id() or nil), tostring(o:see(actor) and true or false),
+			tostring(o:get_script() and true or false))
+	end
+	local near = d <= reach_of(o)
+	if on_me and (near or f.t_reach) then
+		f.t_reach = f.t_reach or now
+		if not near or (f.aom and knows) or now - f.t_reach >= FINISH.bite then
+			local wait, snd = bite_sound(o)
+			if not wait then
+				kill("attacked by mutant %d (no attack sound)", f.id)
+				return
+			end
+			f.t_fire = now  -- too late to be called off (wait_scan)
+			shot(f, now, string.format("attacked by mutant %d (sound %s)", f.id, snd), wait)
+			CreateTimeEvent("revival_system_finish", "watch", 0, watch)  -- the death, when f.t_kill is reached
+		end
+		return
+	end
+	f.t_reach = nil
+	if (not knows or d > FINISH.feel) and now - (f.t_nudge or f.t0) >= (f.t_nudge and FINISH.nudge_rep or FINISH.nudge) then
+		f.t_nudge = now
+		nudge(o, actor)
+	end
+	if d < f.best - 1 or ((e or ge) and not on_me) then  -- closer, or busy with someone else: not stuck
+		f.best = min(f.best, d)
+		f.t_best = now
+	end
+	local stuck = f.aom and FINISH.aom_stuck or RUN_STUCK
+	if now - f.t_best >= stuck then
+		stop("mutant %d made no progress for %.0f s (%.0f m away)", f.id, stuck / 1000, d)
+	elseif now >= f.t_end then
+		stop("mutant %d did not reach you in time (%.0f m away)", f.id, d)
+	end
+end
+
+-- he is there and aims (at least 1 s, two ticks): the shot check starts, once per finisher
+local function watch_start(f)
+	if f.watched then
+		return
+	end
+	f.watched = true
+	hooked = true
+	RegisterScriptCallback("bullet_on_init", on_bullet)
+	CreateTimeEvent("revival_system_finish", "watch", 0, watch)
+end
+
+-- stalker: every tick (500 ms); from his aim on watch looks for the shot
+function update(now)
+	local f = seq.finish
+	if f.t_kill or f.shot then
+		return  -- the shot is out: watch ends it, nothing here may stop it under the black screen (0.6.35)
+	end
+	local actor = db.actor
+	local o = level.object_by_id(f.id)
+	if not (actor and o and o:alive()) then
+		stop("%d is gone", f.id)
+		return
+	end
+	if o:relation(actor) ~= game_object.enemy then  -- 0.6.45
+		stop("%d is not hostile to you any more", f.id)
+		return
+	end
+	if f.mutant then
+		update_mutant(now, f, o, actor)
+		return
+	end
+	if revival_system_help.end_post_combat(f.id) then  -- 0.6.28: else he idles 20-25 s in the combat planner
+		log("finish: %d was in the post-combat wait: ended", f.id)
+	end
+	local phase = revival_system_help.finish_phase()
+	if phase == "fire" then
+		watch_start(f)
+		return
+	end
+	if phase == "aim" then
+		watch_start(f)
+		f.t_aim = f.t_aim or now
+		if now - f.t_aim >= FINISH.aim_max then
+			stop("%d aimed for %.0f s without the shot order", f.id, FINISH.aim_max / 1000)
+		end
+		return
+	end
+	if phase ~= "approach" then
+		stop("the finish target of %d was cleared", f.id)
+		return
+	end
+	f.t_aim = nil
+	local d = o:position():distance_to(actor:position())
+	if d < f.best - 1 or o:best_enemy() then  -- closer, or busy fighting: not stuck
+		f.best = min(f.best, d)
+		f.t_best = now
+	end
+	if now - f.t_best >= RUN_STUCK or now >= f.t_end then
+		-- which planner action holds him (0.6.18: a merc stood holstered; vanilla "meet" is the suspect)
+		local act = utils_obj and utils_obj.get_current_action_id and utils_obj.get_current_action_id(o)
+		local how = string.format("action %s, state %s", tostring(act), tostring(state_mgr.get_state(o)))
+		if now - f.t_best >= RUN_STUCK then
+			stop("%d made no progress for %.0f s (%.0f m away, %s)", f.id, RUN_STUCK / 1000, d, how)
+		else
+			stop("%d did not reach you in time (%.0f m away, %s)", f.id, d, how)
+		end
+	end
+end

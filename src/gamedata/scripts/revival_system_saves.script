@@ -1,0 +1,213 @@
+-- Revival System 1.7.1 by Expand
+-- Ironman lives through a revival, and no saving while a rescue or the savior's talk runs (saves blocked, the
+-- game's timed autosave held back).
+--
+-- Split out of aaa_revival_system.script in 1.4.0 (the code itself unchanged): the core binds this part in its
+-- on_game_start (bind) and hands it every new knockdown state (set_seq). Log tag: [RevivalSystem].
+
+local max = math.max
+
+local cfg = {}   -- the core's settings table (bind)
+local seq = nil  -- the core's running knockdown, nil = none (set_seq)
+
+
+
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
+function bind(core)
+	cfg = core.cfg
+end
+
+-- the core's knockdown state (its seq), nil when none runs
+function set_seq(s)
+	seq = s
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- Ironman
+-- Vanilla gamemode_ironman (and Sleeping Ironman) counts a death in its own actor_on_before_death by rewriting
+-- death_count in every save file of the playthrough, and deletes them on the last life, even when the death is
+-- cancelled. It does not change the in-memory value, so the mod decides from memory.
+-- 1.6.0 (B6, Expand): that handler is taken over instead of corrected afterwards. It is a local function, reached as an
+-- upvalue of gamemode_ironman.on_game_start, unregistered with the public UnregisterScriptCallback and called by the
+-- mod only for a death that counts: every real death the mod doesn't turn into a knockdown (not Seraphim's or another
+-- mod's cancelled death: Expand), a failed rescue, and a revival that costs a life (counted at the knockdown, so
+-- loading a save while down doesn't dodge it). The mod itself never writes save files then. Not found (another Ironman mod): the old way, vanilla counts every death and the files are
+-- corrected afterwards (adjust_ironman_files).
+------------------------------------------------------------------------------------------------------------------
+local vanilla_count = nil  -- gamemode_ironman's death handler, taken over (nil = not found, the old way)
+
+function ironman_state()
+	local st = alife_storage_manager.get_state()
+	local im = st and st.ironman
+	if im and im.uuid and im.death_count and im.death_limit then
+		return im
+	end
+	return nil
+end
+
+function is_last_life()
+	local im = ironman_state()
+	return im and (im.death_count + 1 >= im.death_limit) or false
+end
+
+-- 1.7.0 (Expand): the last life stops a rescue only when the revival would cost a life (MCM "Revival costs a life");
+-- a free revival doesn't count, so it works on the last life too. Without the taken-over handler (another Ironman mod)
+-- vanilla's own handler has already counted this death and deleted the saves on the last life: no rescue then.
+function last_life_blocks()
+	return is_last_life() and (cfg.ironman_life or vanilla_count == nil) and true or false
+end
+
+-- called from the core's late start (after every on_game_start, so after gamemode_ironman registered its handler);
+-- each save load starts a new script engine, so it runs once per engine. Safe to call again.
+function take_over_count()
+	if vanilla_count then
+		return true
+	end
+	local m = rawget(_G, "gamemode_ironman")
+	local start = type(m) == "table" and rawget(m, "on_game_start")
+	if type(start) ~= "function" or not (debug and debug.getupvalue) then
+		log("ironman: gamemode_ironman not loaded: nothing to take over")
+		return false
+	end
+	for i = 1, 60 do
+		local name, v = debug.getupvalue(start, i)
+		if not name then
+			break
+		end
+		if name == "actor_on_before_death" and type(v) == "function" then
+			UnregisterScriptCallback("actor_on_before_death", v)
+			vanilla_count = v
+			log("ironman: death count taken over from gamemode_ironman")
+			return true
+		end
+	end
+	err("ironman: gamemode_ironman's death handler not found (another Ironman mod?): save files are corrected after a revival instead")
+	return false
+end
+
+-- a real death the mod doesn't turn into a knockdown: counted as vanilla would
+function count_death()
+	if vanilla_count then
+		vanilla_count()
+	end
+end
+
+-- at a real knockdown (not a test): does this revival cost a life? Decided now from MCM; with a cost the save files
+-- count it at once.
+function on_knockdown()
+	if not (seq and ironman_state()) then
+		return
+	end
+	seq.im_cost = cfg.ironman_life and true or false
+	if not vanilla_count then
+		seq.im_files = true  -- the old way: vanilla's own handler has counted it in the files
+	elseif seq.im_cost then
+		vanilla_count()
+		seq.im_files = true
+		log("ironman: this revival costs a life, counted in the save files")
+	end
+end
+
+-- adds delta to death_count in every save file of this playthrough (same method as vanilla); only the old way uses it
+function adjust_ironman_files(uuid, delta)
+	if not USE_MARSHAL then
+		return
+	end
+	local fs = getFS()
+	local flist = fs:file_list_open_ex("$game_saves$", bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*.scoc")
+	if not flist then
+		return
+	end
+	local changed = 0
+	for it = 0, flist:Size() - 1 do
+		local full = flist:GetAt(it):NameFull()
+		local file_name = string.sub(full, 0, #full - #".scoc")
+		local path = fs:update_path("$game_saves$", "") .. file_name .. ".scoc"
+		local f = io.open(path, "rb")
+		if f then
+			local data = f:read("*all")
+			f:close()
+			local decoded = data and alife_storage_manager.decode(data)
+			local d = decoded and decoded.ironman
+			if d and d.uuid == uuid and d.death_count and d.death_limit then
+				d.death_count = max(0, d.death_count + delta)
+				local encoded = marshal.encode(decoded)
+				local w = encoded and io.open(path, "wb")
+				if w then
+					w:write(encoded)
+					w:close()
+					changed = changed + 1
+				end
+			end
+		end
+	end
+	log("ironman: death_count %+d in %d save files", delta, changed)
+end
+
+-- the rescue failed, the core kills the player next (its own kill is not counted by the core's death handler)
+function before_real_death()
+	local im = ironman_state()
+	if not (im and seq) then
+		return
+	end
+	if not vanilla_count then
+		if seq.im_files then
+			adjust_ironman_files(im.uuid, -1)  -- the old way: vanilla's handler counts the kill again
+		end
+	elseif not seq.im_files then
+		vanilla_count()
+		log("ironman: real death counted in the save files")
+	end
+end
+
+-- after a successful revival (or before the carry's level change, which saves the game)
+function settle_ironman()
+	local im = ironman_state()
+	if not (im and seq) then
+		return
+	end
+	local cost = seq.im_cost
+	if cost == nil then
+		cost = cfg.ironman_life and true or false
+	end
+	if cost then
+		if vanilla_count and not seq.im_files then
+			vanilla_count()
+		end
+		im.death_count = im.death_count + 1  -- the save files have it already
+		log("ironman: revival cost a life (%d / %d)", im.death_count, im.death_limit)
+	elseif seq.im_files then
+		adjust_ironman_files(im.uuid, -1)  -- the old way only (taken over: im_files only with a cost)
+	else
+		log("ironman: revival was free, nothing counted")
+	end
+end
+
+function on_before_save_input(flags, typ, text)
+	if seq or revival_system_dialog.active() then  -- the savior's dialog too (0.7.0): a load would lose it
+		flags.ret = true
+		actor_menu.set_msg(1, game.translate_string(seq and "st_revival_system_no_save" or "st_revival_system_no_save_talk"), 4)
+		exec_console_cmd("main_menu off")
+	end
+end
+
+-- The vanilla timed autosave (game_autosave_new.script, "Autosave every X min", saves "<name> - tempsave" through the
+-- console) skips on_before_save_input. 1.3.0: instead of wrapping its function, its time event ("actor",
+-- "autosave_new", checked every 60 s) is pushed 60 s ahead with the public ResetTimeEvent: on every knockdown tick
+-- (500 ms) and, for the savior's dialog after the wake-up, every 30 s by our own event while the dialog is open.
+-- Nothing happens when the event doesn't exist (autosave mod replaced or removed). An overdue save happens at most
+-- 60 s after the rescue / dialog ended, as before.
+local SAVE_HOLD = 30 -- s between two pushes while only the dialog runs (fixed; less than the event's 60 s)
+
+function hold_autosave()
+	ResetTimeEvent("actor", "autosave_new", 60)
+	CreateTimeEvent("revival_system_save", "hold", SAVE_HOLD, function()  -- no-op while it already exists
+		if seq or revival_system_dialog.active() then
+			ResetTimeEvent("actor", "autosave_new", 60)
+			ResetTimeEvent("revival_system_save", "hold", SAVE_HOLD)
+			return false
+		end
+		return true
+	end)
+end

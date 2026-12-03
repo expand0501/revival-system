@@ -47,15 +47,9 @@ local cfg_ltx = nil           -- levels / surfaces / anomaly tables from LTX
 ------------------------------------------------------------------------------------------------------------------
 -- helpers
 ------------------------------------------------------------------------------------------------------------------
-local function log(fmt, ...)
-	if opt.debug then
-		revival_system_log.dbg(string.format(fmt, ...))
-	end
-end
 
-local function err(fmt, ...)
-	revival_system_log.err(string.format(fmt, ...))
-end
+
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function num(k, def)
 	return tonumber(opt[k]) or def
@@ -163,8 +157,8 @@ local function cast(pos, dir, range, pass)
 end
 
 local function hours_since(t)
-	local ok, ct = pcall(utils_data.CTime_from_table, t)
-	if not (ok and ct) then
+	local ct = revival_system_log.ctime(t)
+	if not ct then
 		return nil
 	end
 	return game.get_game_time():diffSec(ct) / 3600
@@ -281,9 +275,9 @@ function factors(rec)
 	local c = read_ltx()
 	local lf = num("decay_" .. (rec.ltype or "normal"), 100) / 100
 	local sf = (rec.surf and rec.surf ~= "unknown") and num("surf_" .. rec.surf, 100) / 100 or 1
-	local cf = 1 + (num("decay_indoor", 50) / 100 - 1) * (tonumber(rec.cover) or 0)
-	local reach = max(FULL_R + 1, num("anom_radius", 15))
-	local amax = num("anom_max", 200) / 100
+	local cf = 1 + (opt.decay_indoor / 100 - 1) * (tonumber(rec.cover) or 0)
+	local reach = max(FULL_R + 1, opt.anom_radius)
+	local amax = opt.anom_max / 100
 	local f = {}
 	for g = 1, #GROUPS do
 		local best = 0
@@ -331,7 +325,7 @@ local function apply(rec, box)
 		return
 	end
 	h = max(0, h - (tonumber(rec.off_h) or 0))  -- hours it was stolen don't count
-	local eff = max(0, h - num("decay_grace", 12))
+	local eff = max(0, h - opt.decay_grace)
 	local dh = max(0, eff - (tonumber(rec.done_h) or 0))
 	rec.done_h = max(tonumber(rec.done_h) or 0, eff)
 	local nem = 0
@@ -346,10 +340,10 @@ local function apply(rec, box)
 		return
 	end
 	local f = factors(rec)
-	local base = num("decay_rate", 2) / 100 * dh / 24
-	local em_all = nem * num("em_loss", 3) / 100
-	local em_dev = nem * num("em_device", 25) / 100
-	local low = min(1, max(0, num("decay_floor", 15) / 100))
+	local base = opt.decay_rate / 100 * dh / 24
+	local em_all = nem * opt.em_loss / 100
+	local em_dev = nem * opt.em_device / 100
+	local low = min(1, max(0, opt.decay_floor / 100))
 	local n, parts = 0, {}
 	box:iterate_inventory_box(function(_, it)
 		if not it then
@@ -520,12 +514,12 @@ function value_now(rec)
 		return nil
 	end
 	if wear > 0 and opt.decay then
-		local dh = max(0, age_h(rec) - max(tonumber(rec.vh) or 0, num("decay_grace", 12)))
+		local dh = max(0, age_h(rec) - max(tonumber(rec.vh) or 0, opt.decay_grace))
 		if dh > 0 then
 			local f = factors(rec)
 			local avg = (f[1] + f[2] + f[4] + f[5]) / 4
-			local low = min(1, max(0, num("decay_floor", 15) / 100))
-			wear = wear * max(low, 1 - num("decay_rate", 2) / 100 * dh / 24 * avg)
+			local low = min(1, max(0, opt.decay_floor / 100))
+			wear = wear * max(low, 1 - opt.decay_rate / 100 * dh / 24 * avg)
 		end
 	end
 	return floor(fixed + wear + 0.5)
@@ -595,8 +589,8 @@ end
 function age_h(rec)
 	local h = hours_since(rec.t0) or 0
 	if rec.stolen then
-		local ok, ct = pcall(utils_data.CTime_from_table, rec.stolen.t)
-		if ok and ct then
+		local ct = revival_system_log.ctime(rec.stolen.t)
+		if ct then
 			h = h - game.get_game_time():diffSec(ct) / 3600
 		end
 	end
@@ -605,7 +599,9 @@ end
 
 -- cfg: the core's settings table (aaa_revival_system.script DEFAULTS / MCM)
 function set_options(cfg)
-	opt = cfg or {}
+	if type(cfg) == "table" then
+		opt = cfg  -- the core's table: every setting typed (1.7.0)
+	end
 end
 
 ------------------------------------------------------------------------------------------------------------------

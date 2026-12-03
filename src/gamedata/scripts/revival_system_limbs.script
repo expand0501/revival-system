@@ -1,0 +1,187 @@
+-- Revival System 1.7.1 by Expand
+-- Body Health System limbs through a knockdown: which limbs the knockdown hits hurt (BHS's recieved_damage wrapped),
+-- their health at the knockdown, and what they get at the wake-up (MCM limb_health / limb_other / limb_bone).
+--
+-- Split out of aaa_revival_system.script in 1.4.0 (the code itself unchanged): the core binds this part in its
+-- on_game_start (bind) and passes it the hit time and window (limbs_now). Log tag: [RevivalSystem].
+
+local min, max, abs = math.min, math.max, math.abs
+
+local cfg = {}  -- the core's settings, every value typed (bind)
+
+
+
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
+function bind(core)
+	cfg = core.cfg
+end
+
+-- Body Health System limbs (0.8.1, Expand): the limbs hurt by the hits that knocked the player down wake up at MCM
+-- "limb_health", every other limb at MCM "limb_other" of what it had when he went down, without its temporary health
+-- (0.8.2: medicine, BHS "timedhp", a part of the limb's health that runs out). Whole points, rounded up.
+-- 1.7.0: BHS's own actor_on_before_death sets every limb to full (verified, zzz_player_injuries.script), and since 1.3.0
+-- the core's death decision runs after it. So snapshot() copies the limbs in a death handler registered at the core's
+-- on_game_start (aaa_ file name: before BHS's zzz_ one), and head_gone / limbs_now read that copy.
+local limb = { t = -100000, hurt = {}, b = {}, fix = {} }
+local SNAP_FRESH = 100  -- ms: a snapshot this old belongs to the death being decided now (same death event)
+local snap = nil        -- { t = time_global(), h = {limb = health}, tm = {limb = temporary health} }
+-- 0.9.10 (Expand): BHS sends 8 % of arm hits and 25 % of leg hits to another limb at random (zzz_player_injuries
+-- actor_on_hit_callback). With MCM "limb_bone" the bone really hit decides which limb the knockdown hurt, and the limb BHS
+-- took the points from gets them back at the wake-up. Bones from the stalker skeleton (as the DOGMA limb fix maps them).
+local LIMB_OF = {
+	[14] = "head", [15] = "head", [16] = "head", [17] = "head", [18] = "head", [19] = "head",
+	[2] = "torso", [11] = "torso", [12] = "torso", [13] = "torso",
+	[20] = "leftarm", [21] = "leftarm", [22] = "leftarm", [23] = "leftarm", [24] = "leftarm", [25] = "leftarm", [26] = "leftarm",
+	[27] = "leftarm", [28] = "leftarm", [29] = "leftarm", [30] = "leftarm", [31] = "leftarm", [32] = "leftarm",
+	[33] = "rightarm", [34] = "rightarm", [35] = "rightarm", [36] = "rightarm",
+	[3] = "leftleg", [4] = "leftleg", [5] = "leftleg", [6] = "leftleg",
+	[7] = "rightleg", [8] = "rightleg", [9] = "rightleg", [10] = "rightleg",
+}
+local LIMB_SAME = 50  -- ms: hits this close together are one (pellets, an explosion; Actor Damage Balancer drops hits for 33 ms)
+
+-- BHS's limbs at the death event, before BHS resets them (1.7.0). Registered early by the core (actor_on_before_death).
+function snapshot()
+	local bhs = zzz_player_injuries
+	if not (bhs and type(bhs.health) == "table") then
+		return
+	end
+	local timed = type(bhs.timedhp) == "table" and bhs.timedhp or {}
+	local h, tm = {}, {}
+	for k, v in pairs(bhs.health) do
+		h[k] = v
+		tm[k] = tonumber(timed[k]) or 0
+	end
+	snap = { t = time_global(), h = h, tm = tm }
+end
+
+-- the snapshot of the death being decided now, or nil (a debug test knockdown has no death event)
+local function fresh_snap()
+	return snap and time_global() - snap.t <= SNAP_FRESH and snap or nil
+end
+
+-- 0.8.3 (Expand): BHS's public recieved_damage (Actor Damage Balancer calls it for every hit) tells which limb a hit hurt,
+-- whatever the order of the callbacks. Hits after the one that took the last health count with it.
+function patch_limbs()
+	local bhs = zzz_player_injuries
+	if limb.patched or not (bhs and type(bhs.health) == "table") then
+		return
+	end
+	local orig = bhs.recieved_damage
+	if type(orig) ~= "function" then
+		err("Body Health System without recieved_damage: hurt limbs unknown (only a head or torso at 0)")
+		return
+	end
+	local L = limb
+	L.patched = true
+	local function after(bone, ...)
+		local now, hp, new = time_global(), db.actor and db.actor.health or 1, true
+		local real = cfg.limb_bone ~= false and LIMB_OF[bone]
+		if real and bhs.health[real] == nil then
+			real = nil
+		end
+		for limb, v in pairs(bhs.health) do
+			if type(L.b[limb]) == "number" and v < L.b[limb] then
+				if new then
+					new = false
+					if now - L.t > LIMB_SAME and hp > 0 then
+						for k in pairs(L.hurt) do L.hurt[k] = nil end
+						for k in pairs(L.fix) do L.fix[k] = nil end
+					end
+					L.t = now
+				end
+				if real and limb ~= real then  -- BHS's random redirect: the bone hit counts, the points come back
+					L.hurt[real] = true
+					L.fix[limb] = (L.fix[limb] or 0) + L.b[limb] - v
+				else
+					L.hurt[limb] = true
+				end
+			end
+		end
+		return ...
+	end
+	bhs.recieved_damage = function(amount, bone, ...)
+		for limb, v in pairs(bhs.health) do
+			L.b[limb] = v
+		end
+		return after(bone, orig(amount, bone, ...))
+	end
+end
+
+-- at the knockdown: { h = {limb = health}, t = {limb = temporary health}, hurt = {limb = true} } (plain data, saved for
+-- a carry to another level) or nil without BHS
+-- hit_t, hit_window: time of the last hit on the player and how fresh it counts (the core's)
+function limbs_now(hit_t, hit_window)
+	local bhs = zzz_player_injuries
+	if not (bhs and type(bhs.health) == "table" and type(bhs.maxhp) == "table") then
+		return nil
+	end
+	local L = limb
+	local fresh = time_global() - L.t <= hit_window and abs(hit_t - L.t) <= LIMB_SAME
+	local timed = type(bhs.timedhp) == "table" and bhs.timedhp or {}
+	local health = bhs.health
+	local s = fresh_snap()  -- a real death: BHS has reset the limbs by now, the copy from before that counts
+	if s then
+		health, timed = s.h, s.tm
+		log("limbs: values from before Body Health System's death reset")
+	end
+	local r = { h = {}, t = {}, hurt = {} }
+	for limb, mx in pairs(bhs.maxhp) do
+		local v = health[limb]
+		if type(v) == "number" and fresh and type(L.fix[limb]) == "number" then
+			v = v + L.fix[limb]  -- points BHS's redirect took (0.9.10)
+		end
+		if type(mx) == "number" and type(v) == "number" then
+			-- head or torso at 0 would kill him again at once (BHS PartialDamage)
+			if (fresh and L.hurt[limb]) or (v <= 0 and (limb == "head" or limb == "torso")) then
+				r.hurt[limb] = true
+			end
+			r.h[limb] = max(0, min(mx, v))
+			r.t[limb] = tonumber(timed[limb]) or 0
+		end
+	end
+	return r
+end
+
+function restore_limbs(actor, limbs)
+	local bhs = zzz_player_injuries
+	if not (bhs and type(bhs.health) == "table" and type(bhs.maxhp) == "table") then
+		return
+	end
+	local timed = type(bhs.timedhp) == "table" and bhs.timedhp or nil
+	local k = max(5, min(100, cfg.limb_health)) / 100
+	local k2 = max(5, min(100, cfg.limb_other)) / 100
+	local txt = {}
+	for limb, mx in pairs(bhs.maxhp) do
+		if type(mx) == "number" and bhs.health[limb] ~= nil then
+			local v = limbs and not limbs.hurt[limb] and limbs.h[limb] or nil
+			if v then
+				v = math.ceil(max(0, v - (limbs.t[limb] or 0)) * k2 - 0.001)
+				if limb == "head" or limb == "torso" then
+					v = max(1, v)  -- 0 would kill him again
+				end
+			else
+				v = max(1, math.ceil(mx * k - 0.001))
+			end
+			bhs.health[limb] = v
+			save_var(actor, "health." .. limb, v)
+			if timed and timed[limb] ~= nil then
+				timed[limb] = 0
+				save_var(actor, "timedhp." .. limb, 0)
+			end
+			txt[#txt + 1] = string.format("%s %s/%s%s", limb, tostring(v), tostring(mx), limbs and limbs.hurt[limb] and " (hurt)" or "")
+		end
+	end
+	log("limbs after waking: %s", table.concat(txt, ", "))
+end
+
+-- Body Health System's head at 0 (MCM "Destroyed head = death", 0.6.16, Expand). BHS kills the player itself when
+-- the head (or torso) limb reaches 0 (zzz_player_injuries PartialDamage: actor.health = -1) and its own
+-- actor_on_before_death sets every limb back to full, before the core's death decision (1.3.0+): the snapshot taken
+-- before BHS's handler decides (1.7.0); without one (no death event) the live value.
+function head_gone()
+	local s = fresh_snap()
+	local bhs = zzz_player_injuries
+	local h = s and s.h.head or (bhs and type(bhs.health) == "table" and bhs.health.head)
+	return type(h) == "number" and h <= 0
+end

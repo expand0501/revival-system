@@ -1,0 +1,558 @@
+-- Revival System 1.7.1 by Expand
+-- Screen and sound effects of a knockdown: fall and wake-up camera, blinks, heartbeat, pale and dimmed screen,
+-- the full black layer, and the engine's explosion deafening (world volume).
+--
+-- Split out of aaa_revival_system.script in 1.4.0 (the code itself unchanged): the core binds this part in its
+-- on_game_start (bind) and hands it every new knockdown state (set_seq). Log tag: [RevivalSystem].
+
+local floor, min, max, abs, deg, asin = math.floor, math.min, math.max, math.abs, math.deg, math.asin
+
+-- ids and values the core and the other parts use too (revival_system_fx.PP_ID, ...), local copies below
+PP_ID    = 97102  -- post-process id (knockdown / blackout / wake-up use the same one)
+SHOT_PP  = 97109  -- post-process id: black from the finishing shot on (0.6.35)
+BLACK_ID = 97107  -- black screen over the calculated rest of a real fight (MCM "calc_black" s, 0.6.4)
+DIM_ID   = 97108  -- run-out dimming while down (black_infinite.ppe, 0.6.8)
+FADE     = 1500   -- ms: that black screen fades in (revival_system_calc.ppe) and out
+local PP_ID, SHOT_PP, BLACK_ID, DIM_ID, FADE = PP_ID, SHOT_PP, BLACK_ID, DIM_ID, FADE
+local CAM_ID_WAKE   = 97101  -- camera effector id of the wake-up animation
+local CAM_ID_FALL   = 97103  -- fall + lying (holds the lying pose until removed)
+local CAM_ID_BREATH = 97104  -- breathing while lying (cyclic, on top of the fall)
+local PP_PALE       = 97105  -- pale screen while down (revival_system_pale.ppe, scaled by MCM "pale")
+local PALE_SPEED    = 0.7    -- fade speed of the pale screen (engine factor units per second)
+local PP_DARK       = 97106  -- blinks while down (revival_system_blink.ppe, scaled by MCM "dark", 0.6.26)
+local CAM_DIR       = "camera_effects\\revival_system\\"
+local PITCH_STEP, PITCH_MAX, CROUCH_BELOW = 15, 75, 1.3  -- camera file choice (start pitch, stance), as Sleep Animation
+
+-- First existing file wins. GAMMA replaces the vanilla heartbeat with a near-empty file (Desman Horror Overhaul
+-- fixes) and "No Tinnitus Sound Effects" silences the ringing, so base GAMMA mods' own sounds come first:
+-- G.A.M.M.A. Actor Damage Balancer (one heartbeat, played looped), Perk-Based Artefacts (heartbeat loop) and
+-- Body Health System (ringing).
+local SND_HEART    = { "grok_adb\\heartbeat", "perk_based_artefacts\\heartbeat_loop", "affects\\heartbeat" }
+local SND_TINNITUS = { "bhs\\tinnitusx", "affects\\tinnitus3a" }
+local HEART_VOL    = 0.8
+local TINNITUS_VOL = 0.6
+-- The world volume factor (psSoundVFactor) also scales our sounds: compensated up to this. The engine clamps the
+-- final gain to 1 (SoundRender_TargetA.cpp), so a big factor can't get louder than the sound itself (0.6.26: was 3,
+-- which let the heartbeat drop with the world sound while the eyes were shut).
+local HEART_MAX    = 20.0
+local VOL_OPEN     = 0.6   -- world volume factor with eyes open (muffled), lower as the time runs out (END_VOL)
+BLACK_VOL = 0.05  -- world volume factor during the blackout (the core uses it too)
+local BLACK_VOL = BLACK_VOL
+
+-- 0.6.26 (Expand): slow blinks while down instead of the 12 s darkness loop. Each blink plays
+-- revival_system_blink.ppe once (BLINK_* in tools\build_revival_fx.py: same close / hold / open times and smoothstep
+-- shape as lid_at below). While the eyes are shut the screen gets a bit darker and paler and the world sound a bit
+-- quieter (by the share of the time on the ground gone); the heartbeat slows down continuously.
+-- The core and the finishing read BLINK.death_pp / death_text (revival_system_fx.BLINK).
+BLINK = {
+	close = 1000, hold = 600, open = 1600,  -- ms: eyes closing, shut, opening (0.6.27: 2x slower, Expand)
+	len = 3200,                             -- ms: close + hold + open
+	gap_min = 6000, gap_max = 10000,        -- ms from the start of one blink to the next (0.6.27: 2x longer)
+	first = 250,       -- ms after the knockdown screen starts: the first blink (eyes shut when the head hits the ground)
+	vol = 0.3,         -- world volume with the eyes shut, x the open level
+	step = 0.033,      -- s between volume updates while a blink runs (only then, ~3.2 s every 6-10 s)
+	loop_step = 0.2,   -- s between heartbeat speed updates for a looped heartbeat file
+	dim0 = 0.1,        -- run-out dimming after the first blink (END_DIM at the end), x MCM "dark"
+	pale0 = 0.5,       -- pale screen at the fall, x MCM "pale"; full by the end of the time
+	fx_speed = 8,      -- pp factor speed of those steps (engine: exponential, ~95 % in 0.37 s, while the eyes are shut)
+	beat_file = "grok_adb\\heartbeat",  -- one beat (0.59 s): played beat by beat, the gap grows smoothly
+	beat_from = 620, beat_to = 950,     -- ms from one beat to the next at the fall / at the end of the time
+	death_pp = "revival_system_death.ppe",  -- 0.2 s fade to black when finished off (DEATH_LID)
+	death_text = 0.2,  -- s: the black layer goes up this long after the black screen starts (the 0.2 s fade is over)
+	reason_delay = 0.8,  -- s: the death reason appears this long after the black screen starts (1.7.1, Expand; was 0.2)
+	reason_fade = 200,   -- ms: the death reason fades in (1.7.1, Expand)
+}
+local BLINK = BLINK
+
+-- The time on the ground runs out (0.6.7, Expand): from END_FROM of it (0.6.8: from the fall, Expand) the screen dims
+-- (black_infinite.ppe up to END_DIM), the world sound fades (x (1 - END_VOL)) and the heartbeat slows down (to
+-- END_FREQ of its speed).
+local END_FROM, END_DIM, END_VOL, END_FREQ = 0, 0.4, 0.5, 0.75
+local THUMP_VOL = 1.0  -- volume of the body hitting the ground (compensated for the muffled world volume)
+-- body hitting the ground (vanilla names; G.A.M.M.A.'s Oleh's Miscellaneous Sound Improvements replaces 01-04)
+local SND_THUMP = { "material\\dead-body\\collide\\hithard01hl", "material\\dead-body\\collide\\hithard02hl",
+	"material\\dead-body\\collide\\hithard03hl", "material\\dead-body\\collide\\hithard04hl" }
+
+local cfg = {}   -- the core's settings table (bind)
+local seq = nil  -- the core's running knockdown, nil = none (set_seq)
+local snd_heart = nil
+-- full-screen black layer over the whole HUD (show_black)
+local black_wnd = nil
+
+
+
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
+function bind(core)
+	cfg = core.cfg
+end
+
+-- the core's knockdown state (its seq), nil when none runs
+function set_seq(s)
+	seq = s
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- effects
+------------------------------------------------------------------------------------------------------------------
+local function find_sound(list)
+	local fs = getFS()
+	for i = 1, #list do
+		if fs:exist("$game_sounds$", list[i] .. ".ogg") then
+			return list[i]
+		end
+	end
+	return nil
+end
+
+-- eyelid of the running blink at time now (ms): 0 = open, 1 = shut; same curve as revival_system_blink.ppe
+function lid_at(now)
+	local t = seq and seq.blink_t and now - seq.blink_t
+	if not t or t < 0 or t >= BLINK.len then
+		return 0
+	end
+	local x
+	if t < BLINK.close then
+		x = t / BLINK.close
+		return x * x * (3 - 2 * x)
+	end
+	t = t - BLINK.close
+	if t < BLINK.hold then
+		return 1
+	end
+	x = (t - BLINK.hold) / BLINK.open
+	return 1 - x * x * (3 - 2 * x)
+end
+
+function set_world_volume(k)
+	if not seq then
+		return
+	end
+	local v = max(0, min(1, seq.vol * k))
+	level.set_snd_volume(v)
+	if snd_heart and snd_heart:playing() then
+		snd_heart.volume = min(HEART_MAX, HEART_VOL / max(v, 0.05))
+	end
+end
+
+function start_sounds()
+	local ring = find_sound(SND_TINNITUS)
+	if ring then
+		sound_object(ring):play_no_feedback(db.actor, sound_object.s2d, 0, vector():set(0, 0, 0), TINNITUS_VOL, 1.0)
+	else
+		err("no ringing sound found (%s)", table.concat(SND_TINNITUS, ", "))
+	end
+	local heart = find_sound(SND_HEART)
+	if heart then
+		snd_heart = sound_object(heart)
+		if heart == BLINK.beat_file then
+			seq.beat_next = time_global()  -- one beat at a time (blink_event), the first one now
+		else
+			snd_heart:play(db.actor, 0, sound_object.s2d + sound_object.looped)
+			snd_heart.volume = HEART_VOL
+		end
+	else
+		err("no heartbeat sound found (%s)", table.concat(SND_HEART, ", "))
+	end
+	log("sounds: heartbeat %s (playing %s), ringing %s, world volume %.2f, effects volume %s",
+		tostring(heart), tostring(snd_heart and snd_heart:playing()), tostring(ring), level.get_snd_volume() or -1,
+		tostring(get_console_cmd(2, "snd_volume_eff")))
+end
+
+-- Pale screen: a constant full desaturation effect at a strength of MCM "pale" %, fading in after the fall and
+-- out after the wake-up (the engine fades a removed effect at the same speed).
+function start_pale()
+	local k = min(1, cfg.pale / 100)
+	if k <= 0 then
+		return
+	end
+	level.add_pp_effector("revival_system_pale.ppe", PP_PALE, true)
+	level.set_pp_effector_factor(PP_PALE, 0.001)
+	level.set_pp_effector_factor(PP_PALE, k * BLINK.pale0, PALE_SPEED)  -- paler with each blink (blink_shut)
+	seq.pale = true
+end
+
+function stop_pale()
+	if seq and seq.pale then
+		seq.pale = false
+		level.remove_pp_effector(PP_PALE)
+	end
+end
+
+-- One blink (0.6.26): revival_system_blink.ppe played once at a strength of MCM "dark" % (shut eyes = black at
+-- 100 %). A new one replaces the finished one on the same id (CCameraManager::AddPPEffector). The engine drops an
+-- effect whose factor is ~0, so 0 % adds nothing. Removing it fades it out (engine), which blends into the blackout.
+local function start_dark()
+	local k = min(1, cfg.dark / 100)
+	if k <= 0 then
+		return
+	end
+	level.add_pp_effector("revival_system_blink.ppe", PP_DARK, false)
+	level.set_pp_effector_factor(PP_DARK, k)
+	seq.dark = true
+end
+
+local function stop_dark()
+	if seq and seq.dark then
+		seq.dark = false
+		level.remove_pp_effector(PP_DARK)
+	end
+end
+
+function stop_sounds()
+	if snd_heart then
+		if snd_heart:playing() then
+			snd_heart:stop()
+		end
+		snd_heart = nil
+	end
+end
+
+-- wake-up animation tag, read before any camera change (same choice as Sleep Animation)
+function camera_tag()
+	local dir = device().cam_dir
+	local pitch = deg(asin(max(-1, min(1, dir.y))))
+	local bucket = floor(pitch / PITCH_STEP + 0.5) * PITCH_STEP
+	bucket = max(-PITCH_MAX, min(PITCH_MAX, bucket))
+	local eye = device().cam_pos.y - db.actor:position().y
+	local stance = eye < CROUCH_BELOW and "c" or "s"
+	return stance .. "_" .. (bucket < 0 and "m" or "p") .. abs(bucket)
+end
+
+-- Collapse to the ground and lie there: one camera file per stance and start pitch (seq.tag), holding the lying pose
+-- until removed, plus a cyclic breathing file on top. Played by the engine, no per-frame script work. The wake-up
+-- file starts from the same lying pose. (The first test builds drove the custom camera from script; its smoothing
+-- made the fall look like a slow slide.)
+-- Speed (seq.fall_k, MCM "Fall speed" of the cause): the modded exes' add_cam_effector takes a playback speed as
+-- 8th argument (cam_fov 0 and power 0 = unchanged, hud affect true = the engine default). Its lifetime stays the
+-- file's length (an hour), so the lying pose is reached at any speed. An exe without that argument raises a Lua
+-- error: then the fall plays at normal speed (seq.fall_k = 1) and the speed is not tried again.
+local cam_speed_ok = true
+
+function start_fall()
+	local anm = CAM_DIR .. "fall_" .. seq.tag .. ".anm"
+	local ok = false
+	if seq.fall_k ~= 1 and cam_speed_ok then
+		local e
+		ok, e = pcall(level.add_cam_effector, anm, CAM_ID_FALL, false, "", 0, true, 0, seq.fall_k)
+		if not ok then
+			cam_speed_ok = false
+			err("can't change the speed of the fall camera, it plays at normal speed (%s)", tostring(e))
+		end
+	end
+	if not ok then
+		seq.fall_k = 1
+		level.add_cam_effector(anm, CAM_ID_FALL, false, "")
+	end
+	level.add_cam_effector(CAM_DIR .. "breath.anm", CAM_ID_BREATH, true, "")
+end
+
+-- The time on the ground runs out (0.6.7, Expand): from END_FROM of it (0.6.8: from the fall) to its end the
+-- screen dims, the world sound fades and the heartbeat slows down (then they stay). Returns 0 .. 1, continuous.
+-- 0.6.26: the screen and the world sound change in steps while the eyes are shut (blink_shut); the heartbeat
+-- follows this value smoothly (the gap between beats in blink_event, or the speed of a looped file here).
+function ending(now)
+	local s = seq
+	local q = min(1, max(0, ((now - s.t_start) / (s.t_limit or 30000) - END_FROM) / (1 - END_FROM)))
+	s.q_heart = q
+	if not s.beat_next and snd_heart and snd_heart:playing() then
+		snd_heart.frequency = 1 - (1 - END_FREQ) * q
+	end
+	return q
+end
+
+-- The eyes are shut (0.6.26): the screen gets a bit darker (black_infinite.ppe on dim_id, scaled by MCM "dark")
+-- and paler (MCM "pale"), and the world sound a bit quieter (knock_vol), by the share of the time gone. The
+-- pp factors glide there (fx_speed) while the eyes stay shut.
+local function blink_shut(now)
+	local s = seq
+	local q = ending(now)
+	s.q_prev, s.q_blink, s.t_shut = s.q_blink or 0, q, now
+	local k = min(1, max(0, cfg.dark / 100))
+	if k > 0 then
+		local id = DIM_ID
+		if not s.dim then
+			s.dim = true
+			level.add_pp_effector("black_infinite.ppe", id, true)
+			level.set_pp_effector_factor(id, 0.001)
+		end
+		level.set_pp_effector_factor(id, max(0.001, (BLINK.dim0 + (END_DIM - BLINK.dim0) * q) * k), BLINK.fx_speed)
+	end
+	if s.pale then
+		local p = min(1, cfg.pale / 100)
+		level.set_pp_effector_factor(PP_PALE, max(0.001, p * (BLINK.pale0 + (1 - BLINK.pale0) * q)), BLINK.fx_speed)
+	end
+end
+
+-- World volume factor while down: muffled open level, lower after each blink (stepped while the eyes are shut),
+-- dipping with the eyelid, toward BLACK_VOL under the calculation black screen.
+function knock_vol(now)
+	local s = seq
+	local q = s.q_blink or 0
+	if s.t_shut and now - s.t_shut < BLINK.hold then
+		q = s.q_prev + (q - s.q_prev) * (now - s.t_shut) / BLINK.hold
+	end
+	local v = VOL_OPEN * (1 - END_VOL * q) * (1 - (1 - BLINK.vol) * lid_at(now))
+	local kb = s.cb and min(1, (now - s.cb.t) / FADE)
+		or s.cb_out and max(0, 1 - (now - s.cb_out) / FADE) or 0
+	if kb > 0 then
+		v = v + (BLACK_VOL - v) * kb
+	end
+	return v
+end
+
+-- Blinks and heartbeat (0.6.26), one time event: every BLINK.step s while a blink runs (smooth sound), otherwise it
+-- sleeps until the next blink or beat. Blinks only in the knockdown stage; beats until stop_sounds().
+function blink_event()
+	local s = seq
+	local actor = db.actor
+	if not (s and actor) then
+		return true
+	end
+	local now = time_global()
+	local wait = 1
+	if s.stage == "knock" then
+		if s.blink_next and now >= s.blink_next then
+			s.blink_t = now
+			s.blink_next = now + math.random(BLINK.gap_min, BLINK.gap_max)
+			s.shut_done = false
+			start_dark()
+		end
+		if s.blink_t and not s.shut_done and now - s.blink_t >= BLINK.close then
+			s.shut_done = true
+			blink_shut(now)
+		end
+		s.vol_k = knock_vol(now)
+		set_world_volume(s.vol_k)
+		if s.blink_t and now - s.blink_t < BLINK.len + BLINK.step * 1000 then
+			wait = BLINK.step
+		elseif s.blink_next then
+			wait = (s.blink_next - now) / 1000
+		end
+		if not s.beat_next then
+			ending(now)  -- a looped heartbeat file: its speed
+			wait = min(wait, BLINK.loop_step)
+		end
+	end
+	if s.beat_next and snd_heart then
+		if now >= s.beat_next then
+			if s.stage == "knock" then
+				ending(now)
+			end
+			snd_heart:play(actor, 0, sound_object.s2d)
+			local v = level.get_snd_volume() or 1
+			snd_heart.volume = min(HEART_MAX, HEART_VOL / max(v, 0.05))
+			local gap = BLINK.beat_from + (BLINK.beat_to - BLINK.beat_from) * (s.q_heart or 0)
+			s.beat_next = s.beat_next + gap
+			if s.beat_next <= now then
+				s.beat_next = now + gap  -- far behind (pause, slow frame): no burst of beats
+			end
+		end
+		wait = min(wait, (s.beat_next - now) / 1000)
+	elseif s.stage ~= "knock" then
+		return true  -- no heartbeat left to play and no blinks
+	end
+	ResetTimeEvent("revival_system_blink", "fx", max(0, wait))
+	return false
+end
+
+-- the head hits the ground: a thump (time event at the impact of the fall)
+function thump()
+	local list = {}
+	local fs = getFS()
+	for i = 1, #SND_THUMP do
+		if fs:exist("$game_sounds$", SND_THUMP[i] .. ".ogg") then
+			list[#list + 1] = SND_THUMP[i]
+		end
+	end
+	local actor = db.actor
+	if #list == 0 or not (seq and actor) then
+		if #list == 0 then
+			err("no thump sound found")
+		end
+		return true
+	end
+	local cur = level.get_snd_volume() or 1
+	local vol = min(3.0, THUMP_VOL * (seq.vol or 1) / max(cur, 0.05))  -- 3: same loudness as before 0.6.26
+	sound_object(list[math.random(#list)]):play_no_feedback(actor, sound_object.s2d, 0, vector():set(0, 0, 0), vol, 1.0)
+	return true
+end
+
+-- Knockdown screen: blur (cyclic, 12 s) and the blinks (blink_event). The first blink shuts the eyes at the impact of a
+-- normal-speed fall, so a slower fall starts all this seq.lag ms later (time event).
+function start_fx()
+	if seq and seq.stage == "knock" then
+		level.remove_pp_effector(PP_ID)
+		level.add_pp_effector("revival_system_knockdown.ppe", PP_ID, true)
+		seq.blink_next = time_global() + BLINK.first
+		ResetTimeEvent("revival_system_blink", "fx", 0)  -- wake the blink / heartbeat event to plan the first blink
+	end
+	return true
+end
+
+local function stop_fall()
+	level.remove_cam_effector(CAM_ID_FALL)
+	level.remove_cam_effector(CAM_ID_BREATH)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- full black layer
+-- Post-process black (the blackout .ppe) does not cover the UI, and custom statics / HUD dialogs that other mods
+-- create while the player is carried (Body Health System re-creates its bars one by one after a level change) were
+-- seen through it. CUIGameCustom::Render draws the HUD dialogs last (DoRenderDialogs), so a full-screen black dialog
+-- added with AddDialogToRender covers everything. Kept referenced while added, always removed (hide_black) before
+-- the reference is dropped.
+-- 0.6.38: also the black of a real death (0.6.39: and of the blackout and the calculation, once fully black).
+-- The engine draws tracers after the post-process (CLevel::OnRender:
+-- BulletManager().Render()), so bullets were seen flying over a .ppe black; the HUD comes after them. Text of custom
+-- statics is drawn at once (CUILines::Draw flushes its font), under this layer: the death reason is part of it.
+------------------------------------------------------------------------------------------------------------------
+class "RevivalSystemBlack" (CUIScriptWnd)
+function RevivalSystemBlack:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("revival_system_black.xml")
+	self.img = xml:InitStatic("black", self)
+	self.reason = xml:InitStatic("reason", self)
+end
+
+function show_black()
+	if black_wnd then
+		return
+	end
+	local hud = get_hud()
+	if not hud then
+		return
+	end
+	black_wnd = RevivalSystemBlack()
+	hud:AddDialogToRender(black_wnd)
+end
+
+function hide_black()
+	if not black_wnd then
+		return
+	end
+	local hud = get_hud()
+	if hud then
+		hud:RemoveDialogToRender(black_wnd)
+	end
+	black_wnd = nil
+end
+
+function music_volume()
+	return level.get_music_volume and level.get_music_volume() or nil
+end
+
+-- Explosion deafening (1.1.0, the "sound stays muffled after a revival" report): an explosion hit on the player starts
+-- the engine's SndShockEffector (Actor.cpp CActor::Hit, before the script before-hit callback). It keeps the world
+-- volume (psSoundVFactor, the one level.get/set_snd_volume use), sets it to 10 % of that, raises it back and writes
+-- the kept value back when it ends (ActorEffector.cpp; at most 6 s: power clamped to 1.5 x 4 s). Read during the
+-- effect, the volume is the muffled one; a knockdown or a death that saved it gave it back as "normal".
+local SHOCK_MS = 7000          -- fixed: longer than the engine's 6 s cap
+local shock_until = 0          -- time_global() until a deafening seen before a knockdown may still run
+local shock_vol = nil          -- the world volume before it (the value the engine writes back)
+local shock_down_until = 0     -- one started while the player was down may run until then
+
+-- from actor_on_before_hit (the engine has already started the effect for this hit)
+function note_shock(shit, down)
+	if not (shit and shit.type == hit.explosion) then
+		return
+	end
+	local now = time_global()
+	if down then
+		-- it keeps our dimmed knockdown volume and writes it back when it ends: set ours again after that
+		shock_down_until = now + SHOCK_MS
+		return
+	end
+	local cur = level.get_snd_volume() or 1
+	-- a fresh effect has just set kept x 0.1; a higher value = none started by this hit (no hit sound played)
+	if cur <= 0.1001 then
+		if now > shock_until or not shock_vol then
+			shock_vol = min(1, cur * 10)
+		end
+		shock_until = now + SHOCK_MS
+	end
+end
+
+-- the world volume to treat as normal now (the kept one while a deafening may still run)
+function real_volume()
+	local cur = level.get_snd_volume() or 1
+	if shock_vol and time_global() <= shock_until then
+		return max(cur, shock_vol)
+	end
+	return cur
+end
+
+-- after the wake-up: a deafening started while down writes the dimmed volume back when it ends; set vol once after
+function after_shock(vol)
+	local wait = shock_down_until - time_global()
+	if wait <= 0 then
+		return
+	end
+	RemoveTimeEvent("revival_system_fx", "shock")
+	CreateTimeEvent("revival_system_fx", "shock", (wait + 500) / 1000, function()
+		local a = db.actor
+		if a and a:alive() and not seq then
+			level.set_snd_volume(vol or 1)
+			log("explosion deafening from the knockdown over: world volume set to %.2f again", vol or 1)
+		end
+		return true
+	end)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- steps of the core (1.4.0: written out there before)
+------------------------------------------------------------------------------------------------------------------
+-- the black layer is up (the give-up hint is not shown then)
+function black_shown()
+	return black_wnd ~= nil
+end
+
+-- the death reason's line on the black layer (nil when the layer is not up)
+function black_reason()
+	return black_wnd and black_wnd.reason and black_wnd.reason:TextControl()
+end
+
+-- the heartbeat file plays no more (checked once, SND_CHECK ms after the fall)
+function heart_stopped()
+	return snd_heart ~= nil and not snd_heart:playing()
+end
+
+-- a new knockdown: no deafening from a knockdown before it is waited for
+function shock_reset()
+	shock_down_until = 0
+end
+
+-- the knockdown's camera and screen effects end (the core's cleanup); a death keeps the shot's black
+function clear(dying)
+	stop_fall()
+	level.remove_cam_effector(CAM_ID_WAKE)
+	level.remove_pp_effector(PP_ID)
+	level.remove_pp_effector(BLACK_ID)
+	level.remove_pp_effector(DIM_ID)
+	stop_dark()
+	stop_pale()
+	if not dying then
+		level.remove_pp_effector(SHOT_PP)  -- a death keeps it: no gap in the black
+	end
+end
+
+-- the blackout's screen (the core's start_blackout)
+function blackout()
+	level.remove_pp_effector(PP_ID)
+	level.remove_pp_effector(BLACK_ID)
+	level.remove_pp_effector(DIM_ID)
+	stop_dark()
+	level.add_pp_effector("revival_system_blackout.ppe", PP_ID, false)
+end
+
+-- under the black screen: wake-up animation first (starts from the lying pose), then drop the lying one (start_wake)
+function wake_camera(tag)
+	local anm = CAM_DIR .. "wake_" .. (tag or "s_p0") .. ".anm"
+	level.add_cam_effector(anm, CAM_ID_WAKE, false, "aaa_revival_system.on_wake_anim_end")
+	stop_fall()
+	level.remove_pp_effector(PP_ID)
+	level.remove_pp_effector(SHOT_PP)  -- debug test that ended with the shot
+	level.add_pp_effector("revival_system_wake.ppe", PP_ID, false)
+	log("wake-up (%s)", anm)
+end

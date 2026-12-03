@@ -1,4 +1,4 @@
--- Revival System 1.3.1 by Expand
+-- Revival System 1.7.1 by Expand
 -- The carry as a journey (0.9.0, Expand): the Zone map with the way the rescuers take, and calculated ambushes on it.
 -- Adapted from The Long Road Ahead by Damage_Zedd (MIT License, see LICENSE_The_Long_Road_Ahead.txt; used with the author's
 -- permission): the idea, the pawn and the bootprints, the level bounds, the ambush range and the sneaking chance.
@@ -23,7 +23,7 @@ local atan2, exp, ln = math.atan2, math.exp, math.log
 
 local SAFE      = 100    -- m around the start and the place: no ambush
 local ZOOM      = 4.5    -- screen units per map unit
-local ENEMIES   = -1000  -- relation at or below = hostile (game_relations.ENEMIES)
+local ENEMIES   = revival_system_log.ENEMIES  -- relation at or below = hostile
 local ROUNDS    = 200
 local KEEP      = 0.35   -- a surviving rescuer keeps this much health (MIN_HEALTH_R of the fight script)
 local STEP      = 18     -- screen units between bootprints
@@ -298,22 +298,28 @@ end
 
 -- The survival roll on the way (0.9.6, Expand): the chance to be alive falls as F ^ part of the way; dead when it drops below the
 -- number drawn at the start. The same odds as one roll at F. j.rate = -ln F, higher after a delay.
--- The red bar (0.9.7, Expand) always falls and is empty exactly at that death. j.B / (what may still be lost) times the rate
--- is how fast; who survives loses at least LIFE_MIN + LIFE_ADD * (1 - F) of the start value over the whole way, without emptying it.
--- 0.9.10 (Expand): the bar starts at the survival chance (j.B0 = F: cause x waiting + medicine).
+-- The red bar (0.9.7, Expand) always falls and is empty exactly at that death; who survives ends the way at
+-- B0 x (1 - LIFE_MIN - LIFE_ADD x (1 - F)), never empty. 0.9.10 (Expand): the bar starts at the survival chance (j.B0 = F:
+-- cause x waiting + medicine). 1.7.0: a straight fall to that target (the death point, else the end of the way), worked
+-- out again every step, so a delay (higher rate) bends the line there; the roll itself is unchanged.
 local LIFE_MIN, LIFE_ADD = 0.2, 0.6
 
 local function condition(w, j, dp, now)
+	local left = max(0, ln(j.S) - ln(j.u))  -- rate x way still to go to the death, before this step
 	local S = j.S * exp(-j.rate * dp)
-	local L = -ln(j.u)
-	local left = max(1e-6, L + ln(j.S))  -- before this step
 	j.S = S
-	local B = j.B
-	local fall = B * min(1, j.rate * dp / left)
-	if L + ln(S) > j.rate * (1 - j.d / j.len) then  -- no death ahead at this rate
-		fall = max(fall, j.B0 * (LIFE_MIN + LIFE_ADD * (1 - j.F)) * dp)
+	local to_end = max(1e-6, 1 - j.d / j.len + dp)  -- share of the way left before this step
+	local span, target
+	if j.rate > 0 and left / j.rate <= to_end then
+		span, target = left / j.rate, 0
+	else
+		span, target = to_end, j.B0 * (1 - LIFE_MIN - LIFE_ADD * (1 - j.F))
 	end
-	B = max(0.01, B - fall)
+	local B = j.B
+	if B > target then
+		B = B - (B - target) * min(1, dp / max(1e-6, span))
+	end
+	B = max(0.01, B)
 	j.B = B
 	if S < j.u and j.state ~= "event" then
 		j.B = 0
@@ -595,36 +601,6 @@ local function carriers(sav_id)
 	return t
 end
 
-local function any_alive(list)
-	local c, n = nil, 0
-	for i = 1, #list do
-		if list[i].hp > 0 then
-			n = n + 1
-			if random(n) == 1 then
-				c = list[i]
-			end
-		end
-	end
-	return c
-end
-
-local function volley(from, to)
-	for i = 1, #from do
-		local t = from[i].hp > 0 and any_alive(to)
-		if t then
-			t.dmg = t.dmg + revival_system_fight.hit_of(from[i].power)
-			t.killer = from[i]
-		end
-	end
-end
-
-local function take(list)
-	for i = 1, #list do
-		local f = list[i]
-		f.hp, f.dmg = f.hp - f.dmg, 0
-	end
-end
-
 local function kill_online(ob, killer)
 	local k = killer and level.object_by_id(killer.id)
 	ob:kill(k and k:alive() and k or ob)
@@ -643,37 +619,35 @@ local function fight(e)
 	if not mem or #mem == 0 then
 		return nil
 	end
+	local fight_lib = revival_system_fight
 	local R, E = {}, {}
 	for i = 1, #ours do
 		local ob = ours[i]
 		local id = ob:id()
 		local se = sim:object(id)
 		if se then
-			local p = revival_system_fight.power_se(se) * J.boost
-			local hp = p * max(0.1, ob.health)
+			local p = fight_lib.power_se(se) * J.boost
+			local f = fight_lib.fighter(p, p * max(0.1, ob.health), true)
 			if ob.invulnerable and ob:invulnerable() then
-				hp = 1e9
+				f.hp, f.hp0 = 1e9, 1e9
 			end
-			R[#R + 1] = { id = id, obj = ob, se = se, power = p, hp = hp, hp0 = hp, dmg = 0 }
+			f.id, f.obj, f.se = id, ob, se
+			R[#R + 1] = f
 		end
 	end
 	for i = 1, #mem do
 		local se = mem[i]
 		local ob = level.object_by_id(se.id)
 		if not (ob and ob.invulnerable and ob:invulnerable()) then
-			local p = revival_system_fight.power_se(se)
-			E[#E + 1] = { id = se.id, se = se, power = p, hp = p * max(0.1, ob and ob.health or 1), dmg = 0 }
+			local p = fight_lib.power_se(se)
+			local f = fight_lib.fighter(p, p * max(0.1, ob and ob.health or 1))
+			f.id, f.se = se.id, se
+			E[#E + 1] = f
 		end
 	end
-	for _ = 1, ROUNDS do
-		if not any_alive(R) or not any_alive(E) then
-			break
-		end
-		volley(R, E)
-		volley(E, R)
-		take(R)
-		take(E)
-	end
+	-- the calculated fight of the rescue (1.7.0: was a copy here), everybody against everybody
+	fight_lib.versus(R, E)
+	fight_lib.simulate(R, E, ROUNDS)
 	local killed, fell, best = 0, 0, nil
 	for i = 1, #E do
 		local f = E[i]

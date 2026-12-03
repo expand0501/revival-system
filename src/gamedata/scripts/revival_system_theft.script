@@ -30,19 +30,9 @@ local opt = {}
 local next_check = 0
 local last_t = nil          -- game time of the last hourly work (CTime), nil = start counting now
 
-local function log(fmt, ...)
-	if opt.debug then
-		revival_system_log.dbg(string.format(fmt, ...))
-	end
-end
 
-local function err(fmt, ...)
-	revival_system_log.err(string.format(fmt, ...))
-end
 
-local function num(k, def)
-	return tonumber(opt[k]) or def
-end
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function news(title, text)
 	local actor = db.actor
@@ -64,8 +54,8 @@ local function level_of(gv)
 end
 
 local function hours_since(t)
-	local ok, ct = pcall(utils_data.CTime_from_table, t)
-	if not (ok and ct) then
+	local ct = revival_system_log.ctime(t)
+	if not ct then
 		return 0
 	end
 	return max(0, game.get_game_time():diffSec(ct) / 3600)
@@ -167,8 +157,8 @@ local function steal(rec, se_box, thief, g)
 	if ch then
 		if rec.ltype ~= "underground" then
 			local nem = max(0, em - (tonumber(rec.em) or em))
-			local low = min(1, max(0, num("decay_floor", 15) / 100))
-			local loss = nem * (num("em_loss", 3) + num("em_device", 25)) / 100
+			local low = min(1, max(0, opt.decay_floor / 100))
+			local loss = nem * (opt.em_loss + opt.em_device) / 100
 			if loss > 0 and ch > low then
 				ch = max(low, ch - loss)
 			end
@@ -196,13 +186,13 @@ local function roll(rec, hours)
 		return
 	end
 	local age = revival_system_stash.age_h(rec)
-	if age < num("theft_grace", 0) then
+	if age < opt.theft_grace then
 		return
 	end
 	-- 1.1.0: a savior who was not paid comes first (MCM theft_savior, % per game day)
 	local g = rec.grudge
 	if g then
-		local ps = min(1, max(0, num("theft_savior", 50) / 100))
+		local ps = min(1, max(0, opt.theft_savior / 100))
 		local sv = ps > 0 and savior_of(g)
 		if sv then
 			local p = 1 - (1 - ps) ^ (hours / 24)
@@ -214,7 +204,7 @@ local function roll(rec, hours)
 			log("theft: stash %d, %.1f h: savior %s roll %.3f vs %.3f, kept", rec.id, hours, tostring(g.name), r, p)
 		end
 	end
-	local p_day = min(1, max(0, num("theft_chance", 10) / 100))
+	local p_day = min(1, max(0, opt.theft_chance / 100))
 	if p_day <= 0 then
 		return
 	end
@@ -288,7 +278,7 @@ local function follow(rec, hours)
 		end
 	end
 	if st.signal then
-		local life = num("beacon_hours", 48)
+		local life = opt.beacon_hours
 		if life > 0 then
 			st.charge = max(0, (tonumber(st.charge) or 0) - hours / life)
 		end
@@ -393,7 +383,9 @@ end
 -- public
 ------------------------------------------------------------------------------------------------------------------
 function set_options(cfg)
-	opt = cfg or {}
+	if type(cfg) == "table" then
+		opt = cfg  -- the core's table: every setting typed (1.7.0)
+	end
 end
 
 -- 1.1.0 buy-back: the box of a stolen stash lies at the thief's feet (online object o), visible again

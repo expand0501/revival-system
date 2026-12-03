@@ -12,7 +12,8 @@ Labels: **verified** = read in code, **inference** = reasoned, **unknown** = mus
 | `scripts/revival_system_fight.script` | Rescuer/enemy selection, calculated fight, real-fight boost and timeout. |
 | `scripts/revival_system_carry.script` | Base choice, backpack + item split, teleport, time skip, bed placement. |
 | `scripts/revival_system_dialog.script` | Dialog text functions, price, debt, goodwill. |
-| `scripts/revival_system_ironman.script` | Ironman life bookkeeping. |
+| `scripts/revival_system_saves.script` | 1.4.0: Ironman life bookkeeping, save block, autosave hold (planned as `revival_system_ironman.script`; in the core until 1.4.0). |
+| `scripts/revival_system_fx.script`, `_hud`, `_limbs`, `_finish`, `_rescue` | 1.4.0: parts split out of the core (effects, HUD, BHS limbs, finishing, rescue on the spot); see `CLAUDE.md` "Files". |
 | `scripts/revival_system_mcm.script` | MCM menu (`revival_system`); defaults table in the core script. |
 | `scripts/modxml_revival_system.script` | DXML: adds our dialog to `gameplay\dialogs.xml`. |
 | `configs/misc/revival_system_bases.ltx` | Base and safe-spot table (2.6). |

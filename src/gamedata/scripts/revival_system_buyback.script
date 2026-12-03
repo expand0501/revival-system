@@ -22,22 +22,13 @@ local DIALOG = "revival_system_buyback"
 local CH_BASE, CH_GW, CH_RANK = 0.15, 0.45, 0.05  -- chance = base + gw x share + rank x steps (fixed, Expand 2026-12-03)
 local CH_MIN, CH_MAX = 0.05, 0.90
 local BARGAIN_UP, THREAT_UP = 0.10, 0.25         -- price after a failed bargain / threat (fixed)
-local REL_DIV = 6000                              -- goodwill factor 1 - goodwill / REL_DIV, 0.75-1.25 (as the rescue price)
-local THREAT_GW = 100                             -- fallback of MCM buy_threat_gw
 
 local opt = {}
 local armed = {}      -- [npc id] = true: our buy-back dialog is his start dialog now
 local steps = nil     -- rank thresholds of game_relations.ltx "rating" (read once)
 
-local function log(fmt, ...)
-	if opt.debug then
-		revival_system_log.dbg(string.format(fmt, ...))
-	end
-end
 
-local function num(k, def)
-	return tonumber(opt[k]) or def
-end
+local log = revival_system_log.log  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function tr(id)
 	return game.translate_string("st_revival_system_buy_" .. id)
@@ -127,13 +118,11 @@ local function price_of(rec, st, o)
 	end
 	local p
 	if st.savior then
-		p = (tonumber(st.sum) or 0) * (1 + num("buy_savior_extra", 25) / 100)
+		p = (tonumber(st.sum) or 0) * (1 + opt.buy_savior_extra / 100)
 	else
-		local comm = revival_system_dialog.community_of(o)
-		local gw = relation_registry.community_goodwill(comm, AC_ID) or 0
-		local rel = max(0.75, min(1.25, 1 - gw / REL_DIV))
+		local rel = revival_system_dialog.price_factor(revival_system_dialog.community_of(o))  -- as the rescue price
 		local val = tonumber(st.val) or revival_system_stash.value_now(rec) or 0
-		p = val * num("buy_greed", 50) / 100 * rel
+		p = val * opt.buy_greed / 100 * rel
 	end
 	st.price = round100(p)
 	log("buy-back: %s asks %d RU for stash %d (%s)", tostring(st.name), st.price, rec.id,
@@ -231,7 +220,7 @@ function on_bargain(a, b)
 	local c = chance_bargain(o)
 	local roll = math.random()
 	if roll < c then
-		st.bargain, st.price = "ok", round100(p * (1 - num("buy_bargain_cut", 25) / 100))
+		st.bargain, st.price = "ok", round100(p * (1 - opt.buy_bargain_cut / 100))
 	else
 		st.bargain, st.price = "fail", round100(p * (1 + BARGAIN_UP))
 	end
@@ -247,13 +236,13 @@ function on_threat(a, b)
 	local c = chance_threat(o)
 	local roll = math.random()
 	local comm = revival_system_dialog.community_of(o)
-	revival_system_dialog.lose_goodwill_with(comm, num("buy_threat_gw", THREAT_GW) * num("pay_goodwill", 100) / 100, "threatened a thief")
+	revival_system_dialog.lose_goodwill(comm, opt.buy_threat_gw * opt.pay_goodwill / 100, "threatened a thief")
 	if roll < c then
-		st.threat, st.price = "ok", round100(p * (1 - num("buy_threat_cut", 50) / 100))
+		st.threat, st.price = "ok", round100(p * (1 - opt.buy_threat_cut / 100))
 	else
 		st.threat, st.price = "fail", round100(p * (1 + THREAT_UP))
 		local neutral = o:relation(db.actor) == game_object.neutral
-		if neutral and not st.savior and math.random() < num("buy_threat_hostile", 50) / 100 then
+		if neutral and not st.savior and math.random() < opt.buy_threat_hostile / 100 then
 			st.turned = true
 		end
 	end
@@ -323,7 +312,9 @@ function update(list)
 end
 
 function set_options(cfg)
-	opt = cfg or {}
+	if type(cfg) == "table" then
+		opt = cfg  -- the core's table: every setting typed (1.7.0)
+	end
 end
 
 local function reset()

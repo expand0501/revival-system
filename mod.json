@@ -1,6 +1,6 @@
 {
   "name": "Revival System",
-  "version": "1.3.1",
+  "version": "1.7.1",
   "zip": "Revival_System_by_Expand_{version}",
   "versionFiles": [
     "src/README_EN.txt",
@@ -27,6 +27,12 @@
     "src/gamedata/scripts/modxml_revival_system.script",
     "src/01 Full limb fix/gamedata/scripts/revival_system_limb_fix.script",
     "src/fomod/info.xml",
-    "src/fomod/ModuleConfig.xml"
+    "src/fomod/ModuleConfig.xml",
+    "src/gamedata/scripts/revival_system_fx.script",
+    "src/gamedata/scripts/revival_system_hud.script",
+    "src/gamedata/scripts/revival_system_limbs.script",
+    "src/gamedata/scripts/revival_system_saves.script",
+    "src/gamedata/scripts/revival_system_finish.script",
+    "src/gamedata/scripts/revival_system_rescue.script"
   ]
 }

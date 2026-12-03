@@ -27,7 +27,7 @@ for it.
 - **Stash beacon**: a new device (traders, crafting). Left in the backpack, it marks the thief on your map.
 - **The rescuer's story and price**: he tells you what happened, then you pay, take a debt (a PDA task with a
   deadline) or refuse (goodwill loss). Companions and quick revivals are free.
-- **Never rescued**: deaths by emission or psi storm, the last Ironman life, a revive artefact on your belt.
+- **Never rescued**: deaths by emission or psi storm, the last Ironman life (when "Revival costs a life" is on), a revive artefact on your belt.
 - Everything is set in MCM (7 tabs, presets); works without MCM with the defaults.
 - Optional integrations, detected at runtime: Body Health System, Mags Redux / Mags Reloaded, G.A.M.M.A. disguise,
   Dynamic Dialog UI, Faction Identification UI.
@@ -100,7 +100,7 @@ use it commercially and keep the same license. The parts from The Long Road Ahea
 - **Маячок тайника**: новый прибор (торговцы, крафт). Оставленный в рюкзаке, он отмечает вора на карте.
 - **Рассказ спасателя и цена**: он рассказывает, что случилось, а вы платите, берёте долг (задание в КПК со сроком)
   или отказываетесь (теряете репутацию). Спутники и быстрое спасение бесплатны.
-- **Никогда не спасают**: смерть от выброса или пси-шторма, последняя жизнь в режиме Ironman, артефакт-воскреситель
+- **Никогда не спасают**: смерть от выброса или пси-шторма, последняя жизнь в режиме Ironman (если включено «Спасение стоит жизни»), артефакт-воскреситель
   на поясе.
 - Всё настраивается в MCM (7 вкладок, пресеты); без MCM работает с настройками по умолчанию.
 - Необязательная поддержка модов (проверяется в игре): Body Health System, Mags Redux / Mags Reloaded, маскировка

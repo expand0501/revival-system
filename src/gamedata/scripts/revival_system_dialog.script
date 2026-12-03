@@ -1,4 +1,4 @@
--- Revival System 1.3.1 by Expand
+-- Revival System 1.7.1 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
@@ -17,7 +17,7 @@ local KILL_MIN, KILL_MAX, KILL_POWER = 500, 3000, 27000  -- RU per enemy killed,
 local CARRY_FEE, CARRY_STEP = 1000, 10  -- RU per CARRY_STEP game minutes carried
 local CAP = 30000
 local LOSS_REFUSE, LOSS_UNPAID = 200, 400
-local ENEMIES = -1000             -- attitude at or below = hostile (game_relations.ENEMIES)
+local ENEMIES = revival_system_log.ENEMIES  -- attitude at or below = hostile
 local GW_MAX_DEFAULT = 3000       -- community goodwill upper limit when game_relations.ltx can't be read
 local OPEN_DELAY, OPEN_MAX, REOPEN = 800, 15000, 3  -- ms after the wake-up, ms to get it open, times
 
@@ -26,17 +26,10 @@ local debts = {}     -- [slot] = { id, sec, sname, name, comm, sum, loss, t (CTi
 local cache = {}     -- [slot] = { t = CTime, hour, title, descr }; not saved
 local armed = {}     -- [npc id] = true: our debt dialog is his start dialog now
 
-local debug = false  -- MCM "Debug", set by the core
 
-local function log(fmt, ...)
-	if debug then
-		revival_system_log.dbg(string.format(fmt, ...))
-	end
-end
 
-local function err(fmt, ...)
-	revival_system_log.err(string.format(fmt, ...))
-end
+
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function tr(id)
 	return game.translate_string("st_revival_system_" .. id)
@@ -46,10 +39,6 @@ end
 local cancel = false
 function set_cancel(on)
 	cancel = on and true or false
-end
-
-function set_debug(on)
-	debug = on and true or false
 end
 
 -- 0.9.15 (Expand): the camera turns to the savior's face while his talk after the wake-up is open, like Dynamic Dialog UI
@@ -101,8 +90,8 @@ function kill_fee(power)
 	return KILL_MIN + (KILL_MAX - KILL_MIN) * max(0, min(1, (tonumber(power) or 0) / KILL_POWER))
 end
 
--- the rescuer's faction for goodwill (traders and the like have no player relation)
-local function faction_of(o)
+-- the rescuer's faction for goodwill (traders and the like have no player relation); also used by the buy-back
+function community_of(o)
 	local c = character_community(o)
 	if c == nil or c == "" or c == "trader" or c == "monster" or c == "actor" then
 		return "stalker"
@@ -110,16 +99,25 @@ local function faction_of(o)
 	return c
 end
 
+local function round100(x)
+	return floor(x / 100 + 0.5) * 100
+end
+
+-- price factor by goodwill with faction comm: 0.75 (best) .. 1.25 (worst); the rescue price and the buy-back price
+function price_factor(comm)
+	local goodwill = relation_registry.community_goodwill(comm, AC_ID) or 0
+	return max(0.75, min(1.25, 1 - goodwill / 6000))
+end
+
 -- d: kills_fee (RU), minutes (carried), pct (MCM price, %). Returns the price and the rounded parts for the log.
 local function price_of(d, o, comm)
 	local base = o:relation(db.actor) == game_object.friend and BASE_FRIEND or BASE_NEUTRAL
-	local goodwill = relation_registry.community_goodwill(comm, AC_ID) or 0
-	local rel = max(0.75, min(1.25, 1 - goodwill / 6000))
+	local rel = price_factor(comm)
 	local pct = max(0, tonumber(d.pct) or 100) / 100
 	local carry = floor((tonumber(d.minutes) or 0) / CARRY_STEP) * CARRY_FEE
 	local sum = (base + (tonumber(d.kills_fee) or 0) + carry) * rel * pct
 	sum = max(100, min(CAP * pct, sum))
-	return floor(sum / 100 + 0.5) * 100, base, carry, rel
+	return round100(sum), base, carry, rel
 end
 
 -- highest community goodwill the game allows ([action_points] community_goodwill_limits, read once)
@@ -133,26 +131,30 @@ local function goodwill_max()
 	return gw_max
 end
 
--- 0.9.11 (Expand): extra share for a debt, 0 at the highest goodwill with his faction, `top` (MCM, 0.5 by default) at the lowest
--- goodwill at which he is still not hostile to the player. That limit is where his whole attitude (general_goodwill:
--- faction goodwill + faction relation + personal + rank / reputation) would reach the hostile line with everything else unchanged.
-local function debt_markup(o, comm, top)
-	top = max(0, tonumber(top) or 0)
-	if top <= 0 then
-		return 0, 0, 0
-	end
+-- goodwill with his faction as a share 0..1: 0 at the lowest goodwill at which he is still not hostile to the player, 1 at
+-- the top limit. That low limit is where his whole attitude (general_goodwill: faction goodwill + faction relation +
+-- personal + rank / reputation) would reach the hostile line with everything else unchanged. Also returns the goodwill
+-- and that low limit. Used by the debt surcharge and the buy-back chances.
+function goodwill_share(o, comm)
 	local g = relation_registry.community_goodwill(comm, AC_ID) or 0
 	local att = o:general_goodwill(db.actor) or g
 	local hi = goodwill_max()
 	local lo = g - (att - ENEMIES) + 1  -- goodwill at which his attitude would be one point above hostile
 	if hi <= lo then
-		return 0, g, lo
+		return 1, g, lo
 	end
-	return top * max(0, min(1, (hi - g) / (hi - lo))), g, lo
+	return max(0, min(1, (g - lo) / (hi - lo))), g, lo
 end
 
-local function round100(x)
-	return floor(x / 100 + 0.5) * 100
+-- 0.9.11 (Expand): extra share for a debt, 0 at the highest goodwill with his faction, `top` (MCM, 0.5 by default) at the
+-- lowest goodwill at which he is still not hostile (goodwill share 0). Returns the share, the goodwill and the low limit.
+local function debt_markup(o, comm, top)
+	top = max(0, tonumber(top) or 0)
+	if top <= 0 then
+		return 0, 0, 0
+	end
+	local share, g, lo = goodwill_share(o, comm)
+	return top * (1 - share), g, lo
 end
 
 local function is_companion(o)
@@ -166,7 +168,7 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- goodwill
 ------------------------------------------------------------------------------------------------------------------
-local function lose_goodwill(comm, amount, why)
+function lose_goodwill(comm, amount, why)
 	amount = floor(tonumber(amount) or 0)
 	if amount <= 0 or not comm then
 		return
@@ -230,8 +232,8 @@ local function hours_left(slot)
 		cache[slot] = c
 	end
 	if not c.t then
-		local ok, t = pcall(utils_data.CTime_from_table, r.t)
-		if not (ok and t) then
+		local t = revival_system_log.ctime(r.t)
+		if not t then
 			err("debt %d: saved time unreadable, starts again now", slot)
 			t = game.get_game_time()
 			r.t = utils_data.CTime_to_table(t)
@@ -419,7 +421,7 @@ function begin(d)
 	if not (db.actor and o and IsStalker(o) and o:alive() and o:section() == d.sec) then
 		return false
 	end
-	d.comm = faction_of(o)
+	d.comm = community_of(o)
 	d.companion = is_companion(o)
 	-- 0.9.11 (Expand): a quick revival is talked about, never paid; 0.9.15: nor with payment off in MCM (d.nopay)
 	d.free = d.companion or d.quick or d.nopay and true or false
@@ -534,7 +536,7 @@ function on_free()
 	end
 end
 
-local function take_money(npc, sum)
+function pay_to(npc, sum)
 	local actor = db.actor
 	if not (npc and actor) or actor:money() < sum then
 		return false
@@ -545,7 +547,7 @@ end
 
 function on_pay(a, b)
 	local npc = a and b and dialogs.who_is_npc(a, b)
-	if cur and not cur.answer and take_money(npc, cur.price) then
+	if cur and not cur.answer and pay_to(npc, cur.price) then
 		cur.answer = "paid"
 		log("payment: %d RU paid", cur.price)
 	end
@@ -656,7 +658,7 @@ end
 
 function on_pay_debt(a, b)
 	local r, slot, npc = talk_debt(a, type(b) == "userdata" and b or nil)
-	if r and take_money(npc, r.sum) then
+	if r and pay_to(npc, r.sum) then
 		r.done = "complete"
 		log("payment: debt %d to %s paid, %d RU", slot, r.name, r.sum)
 	end
@@ -677,33 +679,8 @@ function text_debt_pay(npc)
 end
 
 ------------------------------------------------------------------------------------------------------------------
--- shared with revival_system_buyback.script (1.1.0)
+-- shared with revival_system_buyback.script (1.1.0; also community_of, price_factor, goodwill_share, pay_to, lose_goodwill)
 ------------------------------------------------------------------------------------------------------------------
-function community_of(o)
-	return faction_of(o)
-end
-
--- goodwill with his faction as a share 0..1: 0 at the lowest goodwill at which he is still not hostile to the player
--- (same limit as the debt surcharge), 1 at the top limit. Also returns the goodwill and that low limit.
-function goodwill_share(o, comm)
-	local g = relation_registry.community_goodwill(comm, AC_ID) or 0
-	local att = o:general_goodwill(db.actor) or g
-	local hi = goodwill_max()
-	local lo = g - (att - ENEMIES) + 1
-	if hi <= lo then
-		return 1, g, lo
-	end
-	return max(0, min(1, (g - lo) / (hi - lo))), g, lo
-end
-
-function pay_to(npc, sum)
-	return take_money(npc, sum)
-end
-
-function lose_goodwill_with(comm, amount, why)
-	lose_goodwill(comm, amount, why)
-end
-
 -- his own start dialog again (meet scheme / profile), unless our debt dialog is due
 function restore_start_dialog(o)
 	if not o then

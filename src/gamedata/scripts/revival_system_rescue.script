@@ -1,0 +1,735 @@
+-- Revival System 1.7.1 by Expand
+-- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
+-- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
+--
+-- Split out of aaa_revival_system.script in 1.4.0 (the code itself unchanged): the core binds this part in its
+-- on_game_start (bind) and hands it every new knockdown state (set_seq). Log tag: [RevivalSystem].
+
+local NO_NODE = revival_system_log.NO_NODE  -- level vertex id of "no AI node"
+local min, max = math.min, math.max
+
+-- values the core reads too (revival_system_rescue.NOTICE_BEFORE, RESCUERS_BOOST), local copies below
+NOTICE_BEFORE  = 3000  -- ms: "seen or heard" also counts a stalker who noticed the player this long before the fall
+RESCUERS_BOOST = 2     -- "Rescuers boost" on: x2 damage dealt, half damage taken (the carry's ambushes too)
+local NOTICE_BEFORE, BOOST = NOTICE_BEFORE, RESCUERS_BOOST
+local RESCUE_R_MAX  = 150    -- m: rescuer search radius with MCM "Only if seen or heard" (Expand: max radius)
+local ARRIVE_DIST   = 2.5    -- m: the savior has arrived
+local CALC_AT       = 2000   -- ms: calculated fight is settled now (while the screen is dark after the impact)
+-- the savior kneels next to the player (0.6.4): at least KNEEL_MIN ms and until his "heal wounded" line ends,
+-- KNEEL_MAX ms
+local KNEEL_MIN, KNEEL_MAX = 3000, 8000
+local WOUNDED_MAX = 2000  -- ms every rescuer left lies wounded: the rescue is lost (0.6.58)
+local RUN_GAIN = 5000     -- ms: past his time limit the savior's run goes on while he got 1 m closer within this (0.6.59),
+local RUN_MORE = 30000    --   ms more at most
+local NEAR_MAX = 3000     -- ms the savior may take for the last steps from ARRIVE_DIST to his kneeling spot (0.6.58)
+
+local cfg, FAILED = {}, {}  -- the core's settings (every value typed), outcomes that end in a death (bind)
+local seq = nil  -- the core's running knockdown, nil = none (set_seq)
+local cooldown_active = nil  -- the core's quick revival cooldown (bind)
+local fx, fin = nil, nil     -- revival_system_fx, revival_system_finish (bind)
+local RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK  -- from revival_system_finish (bind)
+
+
+local log = revival_system_log.log  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
+function bind(core)
+	cfg, FAILED, cooldown_active = core.cfg, core.FAILED, core.cooldown_active
+	fx, fin = revival_system_fx, revival_system_finish
+	RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK = fin.RUN_BASE, fin.RUN_SPEED, fin.RUN_MAX, fin.RUN_STUCK
+end
+
+-- the core's knockdown state (its seq), nil when none runs
+function set_seq(s)
+	seq = s
+end
+
+function scan_enemies()
+	local found = revival_system_fight.enemies_near(db.actor:position(), cfg.radius, {})
+	local real = (seq.fight == "real")
+	for id in pairs(found) do
+		fin.blind(id)
+		if real and revival_system_fight.add_enemy(id) then
+			log("enemy %d joined the fight", id)
+		end
+	end
+end
+
+-- Disguise: rescuers who turned hostile (the G.A.M.M.A. disguise system exposed the player) are enemies now and
+-- don't help. Returns true when no rescuer is left (the caller ends the rescue: the exposing side finishes the
+-- player off, Expand 0.6.2).
+function check_disguise()
+	local turned = revival_system_fight.drop_hostile()
+	if #turned == 0 then
+		return false
+	end
+	local gone = {}
+	for i = 1, #turned do
+		gone[turned[i]] = true
+		fin.blind(turned[i])
+		seq.enemies[#seq.enemies + 1] = turned[i]
+	end
+	local left = {}
+	for i = 1, #seq.rescuers do
+		if not gone[seq.rescuers[i]] then
+			left[#left + 1] = seq.rescuers[i]
+		end
+	end
+	seq.rescuers = left
+	log("disguise: %d rescuer(s) turned hostile, %d rescuer(s) left", #turned, revival_system_fight.rescuers_alive())
+	if seq.savior and gone[seq.savior] then
+		if revival_system_help.target() == seq.savior then
+			revival_system_help.clear()
+		end
+		seq.savior = revival_system_fight.pick_savior(db.actor:position())
+		seq.help = nil
+		seq.help_done = nil
+		seq.t_arrive = nil
+	end
+	return revival_system_fight.rescuers_alive() == 0
+end
+
+function rescue_opts(since)
+	if not cfg.seen_heard then
+		return nil
+	end
+	return { since = since, rescue_radius = RESCUE_R_MAX, found_r = cfg.found_radius }
+end
+
+-- Who rescued the player (0.6.41): name and section kept for the message and the wake-up (he may be offline then).
+-- A dead savior is replaced by another living rescuer, if there is one.
+function keep_savior()
+	local s = seq
+	s.sav_name, s.sav_sec = nil, nil
+	local actor = db.actor
+	local o = s.savior and level.object_by_id(s.savior)
+	if actor and not (o and IsStalker(o) and o:alive()) then
+		s.savior = revival_system_fight.pick_savior(actor:position())
+		o = s.savior and level.object_by_id(s.savior)
+	end
+	if o and IsStalker(o) and o:alive() then
+		s.sav_name, s.sav_sec = o:character_name(), o:section()
+	end
+end
+
+-- Every tick (500 ms) of the black phase before the wake-up, until the savior stands next to the player.
+function place_savior(now)
+	local s = seq
+	if not s.sav_sec or s.placed or FAILED[s.outcome] or now - s.t_stage < 500 then
+		return
+	end
+	local r, why = revival_system_carry.place_savior(s.savior, s.sav_sec, s.sent)
+	if r == "here" or r == "moved" then
+		s.placed, s.stay = true, true
+		revival_system_help.set_target(s.savior, nil, "stay")
+		log("wake-up: savior %d %s", s.savior, r == "here" and "stands in front of you" or "moved in front of you")
+	elseif r == "sent" then
+		s.sent = true
+		log("wake-up: savior %d teleported to you, waiting until he is online", s.savior)
+	elseif why ~= s.place_why then
+		s.place_why = why
+		log("wake-up: savior %d not placed (%s)", s.savior, tostring(why))
+	end
+end
+
+-- what the rescuers killed, for the savior's story and price (plain data, saved for a carry to another level, 0.7.0)
+function make_bill(kills)
+	local b = { names = {}, more = 0, mutants = 0, fee = 0 }
+	for _, k in pairs(kills or {}) do
+		b.fee = b.fee + revival_system_dialog.kill_fee(k.power)
+		if not k.stalker then
+			b.mutants = b.mutants + 1
+		elseif #b.names < 4 and k.name and k.name ~= "" then
+			b.names[#b.names + 1] = k.name
+		else
+			b.more = b.more + 1
+		end
+	end
+	return b
+end
+
+-- the fight is over: outcome "none" (no enemy fought) / "won" / "lost" (all rescuers dead). The survival roll
+-- (outcome "luck" when it fails) comes after the blackout, when the carry time is known.
+function end_fight(won)
+	local nk, nl, kills = revival_system_fight.finish()
+	seq.kills, seq.lost = nk, nl
+	seq.bill = make_bill(kills)
+	local outcome
+	if not won then
+		outcome = "lost"
+	elseif seq.fight == "none" then
+		outcome = "none"
+	else
+		outcome = "won"
+	end
+	seq.outcome = outcome
+	seq.fight = "done"
+	local actor = db.actor
+	local savior = actor and revival_system_fight.pick_savior(actor:position())
+	if savior then
+		seq.savior = savior
+	end
+	log("fight over: %s, enemies killed %d, rescuers lost %d, savior %s", outcome, nk, nl, tostring(seq.savior))
+end
+
+-- The real fight turns into a calculated one (time limit, no hits): with MCM "calc_black" the screen goes black
+-- first, the calculation runs once it is fully black (update_fight), and the player comes to again afterwards
+-- (update_calc_black) to see what follows: the savior coming to kneel, or the winners coming to finish him off.
+local function calc_rest(now, fmt, ...)
+	-- 0.6.32: no rescuer met any enemy: there is no fight to calculate, they just come to help
+	local n, txt, nr = revival_system_fight.contacts()
+	log("fighters: %s", txt)
+	if n + nr == 0 then
+		log("no enemy is in contact with a rescuer: no fight")
+		seq.fight = "none"
+		end_fight(true)
+		return
+	end
+	local secs = cfg.calc_black
+	if secs <= 0 then
+		log(fmt, ...)
+		end_fight(revival_system_fight.resolve())
+		return
+	end
+	log(fmt .. " (under a black screen)", ...)
+	seq.cb = { t = now, hold = secs * 1000 }
+	local id = fx.BLACK_ID
+	level.remove_pp_effector(id)
+	-- 0.6.39: linear 1.5 s fade in the file; a factor (exponential in the engine) was only ~63 % black by then
+	level.add_pp_effector("revival_system_calc.ppe", id, false)
+	RemoveTimeEvent("revival_system_calc", "layer")
+	CreateTimeEvent("revival_system_calc", "layer", fx.FADE / 1000, function()
+		if seq and seq.cb then
+			fx.show_black()  -- no tracers over the black
+		end
+		return true
+	end)
+end
+
+-- every tick while the calculation black screen is up (after the calculation): fades out when the hold is over.
+-- Returns true while it still holds (help, finishing and the blackout wait).
+function update_calc_black(now)
+	local cb = seq.cb
+	if now - cb.t < fx.FADE + cb.hold then
+		return true
+	end
+	fx.hide_black()
+	level.remove_pp_effector(fx.BLACK_ID)  -- the engine fades a removed effect out (1 s)
+	seq.cb = nil
+	seq.cb_out = now
+	seq.see_at = now + fx.FADE  -- the savior / finisher start when the black has faded out
+	log("calculation done: you come to again")
+	return false
+end
+
+-- called every tick (500 ms) on the ground until the fight is over
+function update_fight(now)
+	local f = seq.fight
+	if f == "calc" then
+		if now - seq.t_fight >= CALC_AT + seq.lag then
+			end_fight(revival_system_fight.resolve())
+		end
+	elseif f == "real" and seq.cb then
+		if now - seq.cb.t >= fx.FADE then  -- fully black: the calculated deaths can't be seen
+			end_fight(revival_system_fight.resolve())
+		end
+	elseif f == "real" then
+		local r, e, rv = revival_system_fight.status()
+		if r == 0 then
+			end_fight(false)
+		elseif e == 0 and (rv == 0 or revival_system_fight.free_rescuer()) then
+			-- 0.6.45 (Expand): rescuers still fighting each other keep the fight open until the timers below; nobody
+			-- has to wait for them when another rescuer is free to come
+			if rv > 0 then
+				log("rescuers still fight each other (%d pairs), another one is free", rv)
+			end
+			end_fight(true)
+		else
+			local last = max(seq.t_fight, revival_system_fight.last_hit() or 0)
+			if now - seq.t_start >= seq.t_limit then
+				calc_rest(now, "time on the ground is up (%d rescuers, %d enemies left): calculating the rest", r, e)
+			elseif cfg.stall_calc and now - last >= max(1, cfg.stall_time) * 1000 then
+				calc_rest(now, "no hits in the fight for %.0f s (%d rescuers, %d enemies): calculating the rest",
+					(now - last) / 1000, r, e)
+			end
+		end
+	end
+end
+
+-- rescuers found (at the knockdown or while waiting): set up the fight with everyone near now
+function begin_fight(sides, now)
+	seq.rescuers, seq.enemies, seq.savior = sides.rescuers, sides.enemies, sides.savior
+	seq.t_fight = now
+	for i = 1, #sides.enemies do
+		fin.blind(sides.enemies[i])
+	end
+	local fighting = revival_system_fight.start(sides, cfg.rescuers_boost and BOOST or 1)
+	if fighting == 0 then
+		seq.fight = "none"
+		end_fight(true)
+	elseif cfg.fight_mode == "calc" then
+		seq.fight = "calc"
+	else
+		seq.fight = "real"
+		revival_system_fight.begin_real()
+	end
+	return fighting
+end
+
+-- "Always go down": nobody could help at the knockdown. Every scan looks for rescuers again (a neutral's help roll
+-- is made once per stalker); none by the end of the wait time = real death.
+function wait_scan(now)
+	local actor = db.actor
+	if not actor then
+		return
+	end
+	local sides = revival_system_fight.pick_sides(actor:position(), cfg.radius, cfg.neutral_chance, seq.killer,
+		seq.rolled, true, rescue_opts(seq.t_start - NOTICE_BEFORE))
+	if not sides then
+		return
+	end
+	local f = seq.finish
+	if #sides.rescuers > 0 then
+		if f and f.t_fire then
+			return  -- too late: the finisher already fires
+		end
+		if f then
+			fin.cancel("rescuers came")
+		end
+		local fighting = begin_fight(sides, now)
+		log("rescuers came after %.1f s: %d rescuers, %d enemies (%d fight), fight %s, savior %s",
+			(now - seq.t_start) / 1000, #sides.rescuers, #sides.enemies, fighting, tostring(seq.fight),
+			tostring(seq.savior))
+		return
+	end
+	seq.enemies = sides.enemies
+	for i = 1, #sides.enemies do
+		fin.blind(sides.enemies[i])  -- skips the mutant sent to attack
+	end
+	-- nobody to help and enemies that aren't fighting anyone: the nearest of them comes to finish the player off as
+	-- soon as he can see (Expand, 0.6.13). The scans go on meanwhile: help that comes before the shot calls him off.
+	if not f and #sides.enemies > 0 and now >= (seq.see_at or 0) and fin.pick("alone", actor) then
+		seq.outcome = "alone"  -- die() needs it if the shot comes
+		log("nobody came in %.1f s and an enemy is free: he comes to finish you", (now - seq.t_start) / 1000)
+		fin.start(now, "alone")
+		f = seq.finish
+		if not f then
+			seq.outcome = nil
+		end
+	end
+	if now >= seq.wait_end then
+		seq.outcome = "alone"
+		seq.fight = "done"  -- a finisher on his way goes on (tick), no more interruptions
+		if f then
+			log("time on the ground is up: %d goes on finishing you", f.id)
+		else
+			log("nobody came in %d s", seq.wait_s)
+		end
+	end
+end
+
+-- The savior runs to the player once the fight is won (revival_system_help.script). Every way out clears the run
+-- target: arrival (he kneels until the blackout / quick revival, which clear it), death of the savior (one other
+-- rescuer takes over), no progress for RUN_STUCK, the time limit, and cleanup().
+
+-- the savior is next to the player: he kneels (help scheme) and says the game's "heal wounded" line
+-- (theme wounded_medkit, as xr_help_wounded does; silent for communities without it)
+local function savior_arrived(now, id)
+	local s = seq
+	s.t_arrive = now
+	s.help_done = true
+	revival_system_help.arrived()
+	-- 0.6.58 (Expand): danger stays ignored while he kneels too (grenades excepted); clear() at the blackout or the quick
+	-- revival ends it. Saviors who had arrived walked off in "raid" (danger) when it ended here.
+	if revival_system_help.target() == id then
+		revival_system_help.ignore_danger(true)
+	end
+	if xr_sound and xr_sound.set_sound_play then
+		xr_sound.set_sound_play(id, "wounded_medkit")
+	end
+end
+
+-- the kneeling is over: KNEEL_MIN and the line ended, KNEEL_MAX, savior gone, or nobody arrived
+function kneel_over(now)
+	local s = seq
+	local t = s.t_arrive
+	if not t or now - t >= KNEEL_MAX then
+		return true
+	end
+	local o = s.savior and level.object_by_id(s.savior)
+	if not (o and o:alive()) then
+		return true
+	end
+	if now - t < KNEEL_MIN then
+		return false
+	end
+	-- is he still speaking? (set_sound_play returns no sound object for NPC themes, see revival_system_help.script)
+	local talking = (o:active_sound_count() or 0) > 0
+	if cfg.debug and not s.kneel_logged then
+		s.kneel_logged = true
+		local e = o:best_enemy()
+		local bd = o:best_danger()
+		local dev = device()
+		log("run: savior %d state %s, %.1f m away (camera %.2f m, spot missed by %s), voice line %s, enemy %s, danger type %s, action %s, wounded %s", s.savior,
+			tostring(state_mgr.get_state(o)), o:position():distance_to(db.actor:position()),
+			dev and o:position():distance_to(dev.cam_pos) or -1, revival_system_help.spot_error(), talking and "still playing" or "over or none", tostring(e and e:id() or nil), tostring(bd and bd:type() or nil),
+			tostring(utils_obj and utils_obj.get_current_action_id and utils_obj.get_current_action_id(o)),
+			tostring(IsWounded(o) and true or false))
+	end
+	return not talking
+end
+
+-- a story NPC (not sent on runs: his scripts own him), unless he is the player's companion
+local function story_npc(id, o)
+	return get_object_story_id(id) and not o:has_info("npcx_is_companion") and true or false
+end
+
+local function start_help(now, tries)
+	local s = seq
+	local actor = db.actor
+	s.help = nil
+	local o = s.savior and level.object_by_id(s.savior)
+	if actor and not (o and IsStalker(o) and o:alive()) then  -- 0.6.47: dead before his run: someone else comes
+		local nxt = revival_system_fight.pick_savior(actor:position(), s.savior)
+		if nxt then
+			log("run: savior %s is dead or gone, %d runs instead", tostring(s.savior), nxt)
+			s.savior = nxt
+			o = level.object_by_id(nxt)
+		end
+	end
+	if not (actor and o and IsStalker(o) and o:alive()) then
+		s.help_done = true
+		log("run: no savior who could run to you")
+		return
+	end
+	local d = o:position():distance_to(actor:position())
+	local vid = actor:level_vertex_id()
+	local story = story_npc(s.savior, o)
+	local node = vid and vid < NO_NODE
+	if d <= ARRIVE_DIST and (story or not node) then
+		savior_arrived(now, s.savior)
+		log("run: savior %d is already next to you", s.savior)
+		return
+	end
+	if story then
+		s.help_done = true
+		log("run: savior %d is a story NPC, not sent", s.savior)
+		return
+	end
+	if not node then
+		s.help_done = true
+		log("run: you are not on an AI node, savior not sent")
+		return
+	end
+	if cfg.debug then  -- 0.6.53: what he does before the run
+		log("run: savior %d before the run: state %s, %s", s.savior, tostring(state_mgr.get_state(o)),
+			revival_system_help.lock_text(o))
+	end
+	revival_system_help.set_target(s.savior, vid)
+	revival_system_help.ignore_danger(true)  -- grenades excepted, until he is here or the run ends (0.6.47)
+	local limit = min(RUN_MAX, RUN_BASE + d / RUN_SPEED * 1000)
+	s.help = { id = s.savior, t_end = now + limit, best = d, t_best = now, gain = d, t_gain = now, tries = tries or 0 }
+	log("run: savior %d runs to you (%.0f m, time limit %.0f s)", s.savior, d, limit / 1000)
+end
+
+local function stop_help(fmt, ...)
+	revival_system_help.clear()
+	seq.help_done = true
+	seq.help = nil
+	log("run: " .. fmt, ...)
+end
+
+-- a rescuer who is only offline and alive (he still counts: he can come)
+local function offline_alive(rescuers)
+	local sim = alife()
+	for i = 1, #rescuers do
+		local id = rescuers[i]
+		if not level.object_by_id(id) then  -- online ones are counted by the fight script
+			local se = sim and sim:object(id)
+			if se and IsStalker(nil, se:clsid()) and se:alive() then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- the rescue is lost (outcome "lost" / "wounded"): no run, no quick revival
+local function rescue_lost(outcome)
+	local s = seq
+	revival_system_help.clear()
+	s.help, s.help_done, s.quick = nil, true, nil
+	s.outcome = outcome
+end
+
+-- Every rescuer died after the fight (0.6.42, Expand: his only rescuer was killed on the way to him, he was carried to
+-- a base all the same): the rescue is lost. Someone only offline still counts as alive. Returns true when lost.
+function rescuers_lost(now)
+	local s = seq
+	if FAILED[s.outcome] or #s.rescuers == 0 or revival_system_fight.rescuers_alive() > 0 or offline_alive(s.rescuers) then
+		return false
+	end
+	rescue_lost("lost")
+	s.lost = math.max(s.lost or 0, #s.rescuers)
+	log("every rescuer died after the fight: the rescue is lost")
+	return true
+end
+
+-- Every rescuer left lies wounded (0.6.58, Expand: a wounded last rescuer counts as lost), for WOUNDED_MAX: the
+-- rescue is lost. Before the blackout only. Someone offline still counts as able to come. Returns true when lost.
+function rescuers_wounded(now)
+	local s = seq
+	if FAILED[s.outcome] or #s.rescuers == 0 then
+		return false
+	end
+	local n, up = revival_system_fight.rescuers_alive()
+	if n == 0 or up > 0 or offline_alive(s.rescuers) then
+		s.t_wounded = nil
+		return false
+	end
+	s.t_wounded = s.t_wounded or now
+	if now - s.t_wounded < WOUNDED_MAX then
+		return false
+	end
+	rescue_lost("wounded")
+	log("every rescuer left is wounded (%d): the rescue is lost", n)
+	return true
+end
+
+-- The savior can't come (wounded, stuck, too late, busy with a hostile rescuer, gone): one free rescuer takes over, once
+-- per run (0.6.45). any_up: else anyone not wounded (the savior is gone, 0.6.46). Returns true when he does.
+local function takeover(now, actor, why, any_up)
+	local s = seq
+	local h = s.help
+	if h.tries >= 1 or not actor then
+		return false
+	end
+	local pos = actor:position()
+	local nxt = revival_system_fight.pick_savior(pos, h.id, true)
+		or any_up and revival_system_fight.pick_savior(pos, h.id, "up")
+	if not nxt then
+		return false
+	end
+	log("run: savior %d %s, %d takes over", h.id, why, nxt)
+	revival_system_help.clear()
+	s.savior = nxt
+	start_help(now, h.tries + 1)
+	return true
+end
+
+-- The savior fights another rescuer (0.6.45, Expand) or an enemy he met on his run (0.6.46) and nobody else is free: the
+-- fight is open again (once), so the real fight or the calculation settles it and the winner comes.
+local function reopen_fight(now, who, id)
+	local s = seq
+	log("run: savior %d fights %s %d: the fight is open again", s.help.id, who, id)
+	revival_system_help.clear()
+	s.reopened = true
+	s.help, s.help_done, s.early, s.outcome = nil, nil, nil, nil
+	s.t_fight = now
+	if cfg.fight_mode == "calc" then
+		s.fight = "calc"
+	else
+		s.fight = "real"
+		revival_system_fight.begin_real()
+	end
+end
+
+-- MCM "Debug": what keeps the savior, every 2 s of his run (0.6.45)
+local function log_run(now, h, o, d)
+	if not cfg.debug or now < (h.t_log or 0) then
+		return
+	end
+	h.t_log = now + 2000
+	local e = o:best_enemy()
+	local act = utils_obj and utils_obj.get_current_action_id and utils_obj.get_current_action_id(o)
+	local danger = xr_danger and xr_danger.has_danger and xr_danger.has_danger(o)
+	local bd = o:best_danger()  -- 0.6.47: what raised it (danger_object type and its object)
+	local bo = bd and bd:object()
+	log("run: savior %d %.0f m away, enemy %s, wounded %s, danger %s (type %s, from %s), action %s, state %s, health %.2f",
+		h.id, d, tostring(e and e:id() or nil), tostring(IsWounded(o) and true or false),
+		tostring(danger and true or false), tostring(bd and bd:type() or nil), tostring(bo and bo:id() or nil), tostring(act), tostring(state_mgr.get_state(o)), o.health)
+	log("run: savior %d node %s, sent to %s, path complete %s, movement %s / %s, path type %s", h.id,
+		tostring(o:level_vertex_id()), tostring(revival_system_help.sent_vertex()), tostring(o:path_completed()),
+		tostring(o:movement_type()), tostring(o:target_movement_type()), tostring(o:path_type()))  -- 0.6.50
+	log("run: savior %d state manager: %s", h.id, revival_system_help.lock_text(o))  -- 0.6.52
+end
+
+function update_help(now)
+	local s = seq
+	local h = s.help
+	if not h then
+		start_help(now, 0)
+		return
+	end
+	local actor = db.actor
+	local o = level.object_by_id(h.id)
+	if not (actor and o and o:alive()) then
+		-- 0.6.46: someone free first, else anyone not wounded
+		if not takeover(now, actor, "is gone", true) then
+			stop_help("savior %d is gone, nobody else runs", h.id)
+		end
+		return
+	end
+	if revival_system_help.end_post_combat(h.id) then
+		log("run: savior %d was in the post-combat wait: ended", h.id)
+	end
+	if revival_system_help.end_maneuver(h.id) then
+		log("run: savior %d was in an AlifeTactics maneuver: ended", h.id)
+	end
+	local ended = revival_system_help.take_ended()
+	if ended then
+		log("run: savior %d was in an animation (%s): ended", h.id, ended)  -- 0.6.54
+	end
+	local d = o:position():distance_to(actor:position())
+	-- 0.6.59 (Expand): a savior who is still coming may finish his run (test 2026-11-25: 66 m with a detour, given up 5 m away)
+	if d < h.gain - 1 then  -- unlike t_best not renewed by a fight
+		h.gain, h.t_gain = d, now
+	end
+	local late = now >= h.t_end
+	if late and now - h.t_gain < RUN_GAIN and now < h.t_end + RUN_MORE then
+		late = false
+		if not h.over then
+			h.over = true
+			log("run: savior %d is still coming at his time limit (%.0f m away)", h.id, d)
+		end
+	end
+	-- 0.6.58 (Expand): he goes on to a spot in front of the camera (revival_system_help) and has arrived when he kneels
+	if d <= ARRIVE_DIST then
+		h.t_near = h.t_near or now
+	end
+	if h.t_near and d <= ARRIVE_DIST * 1.2
+		and (revival_system_help.kneels() or now - h.t_near >= NEAR_MAX or late) then
+		savior_arrived(now, h.id)  -- the run target stays set: he kneels next to the player until the blackout
+		log("run: savior %d arrived %.1f s after you fell", h.id, (now - s.t_start) / 1000)
+		return
+	end
+	log_run(now, h, o, d)
+	if IsWounded(o) and takeover(now, actor, "is wounded") then
+		return
+	end
+	local rival = revival_system_fight.rival_of(h.id)
+	if rival then
+		if takeover(now, actor, "fights another rescuer") then
+			return
+		end
+		if not s.reopened then
+			reopen_fight(now, "rescuer", rival)
+			return
+		end
+	end
+	-- 0.6.46 (automatic test: the savior met an enemy on his run and fought him until the time was over)
+	local enemy, other
+	if not rival then
+		enemy, other = revival_system_fight.enemy_of(h.id)
+	end
+	if not (enemy or other) then
+		h.t_enemy = nil
+	else
+		h.t_enemy = h.t_enemy or now
+		if now - h.t_enemy >= 2000 then  -- not a short look
+			if takeover(now, actor, "fights an enemy") then
+				return
+			end
+			if enemy and not s.reopened then
+				reopen_fight(now, "enemy", enemy)
+				return
+			end
+		end
+	end
+	if d < h.best - 1 or o:best_enemy() then  -- closer, or busy fighting: not stuck
+		h.best = min(h.best, d)
+		h.t_best = now
+	elseif cfg.debug and now - h.t_best >= 2000 and now >= (h.t_stand or 0) and o:target_movement_type() == move.stand then
+		h.t_stand = now + 2000  -- 0.6.53: stands although he should run
+		log("run: savior %d stands for %.0f s (%s)", h.id, (now - h.t_best) / 1000, revival_system_help.lock_text(o))
+	end
+	if (now - h.t_best >= RUN_STUCK or late) and takeover(now, actor, "did not get to you") then
+		return
+	end
+	if now - h.t_best >= RUN_STUCK then
+		stop_help("savior %d made no progress for %.0f s (%.0f m away): the rescue goes on without him", h.id,
+			RUN_STUCK / 1000, d)
+	elseif late then
+		stop_help("savior %d did not arrive in time (%.0f m away): the rescue goes on without him", h.id, d)
+	end
+end
+
+-- Real fight still open (0.6.34, Expand: a companion told to wait stood on his point until the no-hits time was over,
+-- because enemies far away keep the fight open): the savior runs at once when he has no enemy and is in contact with
+-- none. Combat, danger and wounds win as always (help scheme's evaluator). Once he is here and no rescuer is in
+-- contact with any enemy, there is no fight: it ends without the calculation. The rescue itself goes on only after
+-- the fight, as before (start_help). Called every tick of the real fight.
+function early_run(now)
+	local s = seq
+	local actor = db.actor
+	if not actor or now < (s.see_at or 0) then
+		return
+	end
+	local apos = actor:position()
+	local id = revival_system_fight.pick_savior(apos)
+	local o = id and level.object_by_id(id)
+	local vid = actor:level_vertex_id()
+	local ok = o and IsStalker(o) and o:alive() and vid and vid < NO_NODE
+		and not story_npc(id, o)
+		and not o:best_enemy() and not revival_system_fight.rescuer_in_contact(id)
+	if not ok then
+		if s.early then
+			log("early run: savior %d called off (enemy near, gone or another savior)", s.early)
+			revival_system_help.clear()
+			s.early = nil
+		end
+		return
+	end
+	local d = o:position():distance_to(apos)
+	if s.early ~= id then
+		s.early, s.early_d, s.early_t = id, d, now
+		revival_system_help.set_target(id, vid)
+		log("early run: savior %d is in no fight, runs to you now (%.0f m, %.1f s after you fell)", id, d,
+			(now - s.t_start) / 1000)
+	elseif s.early_d and s.early_d - d >= 1 then
+		log("early run: savior %d started moving after %.1f s", id, (now - s.early_t) / 1000)
+		s.early_d = nil
+	end
+	revival_system_help.end_post_combat(id)
+	revival_system_help.end_maneuver(id)
+	if d <= ARRIVE_DIST then
+		local n = revival_system_fight.contacts()
+		if n == 0 then
+			log("early run: savior %d is here and no enemy is in contact with a rescuer: no fight", id)
+			s.fight = "none"
+			end_fight(true)
+		end
+	end
+end
+
+-- Once, before the blackout of a successful rescue: medicine for the cause, and the quick revival roll
+-- (chance of the cause x (1 - arrival time / MCM quick window)). Needs medicine, the cause's MCM switch, no
+-- cooldown and a savior who reached the player.
+function decide()
+	local s = seq
+	s.decided = true
+	local list = revival_system_meds.list_of(s.cause, s.why)
+	s.meds = revival_system_meds.find(list, s.savior, s.meds_state)
+	local why
+	if not s.meds then
+		why = "no medicine for " .. list
+	elseif not cfg["quick_" .. s.cause] then
+		why = "off for this cause"
+	elseif cooldown_active() then
+		why = "cooldown"
+	elseif not s.t_arrive then
+		why = "the savior did not reach you"
+	end
+	if why then
+		log("quick revival: no (%s); medicine %s", why, s.meds and (s.meds.sec .. ", " .. s.meds.src) or "none")
+		return
+	end
+	local secs = (s.t_arrive - s.t_start) / 1000
+	local base = max(0, min(100, cfg["survive_" .. s.cause] or 100))
+	local low = min(base, max(0, cfg.quick_min))
+	local limit = max(1, (s.t_limit or 30000) / 1000)
+	local chance = base - (base - low) * min(1, secs / limit)  -- straight line, then stays at the lowest
+	local roll = math.random(100)
+	s.quick = roll <= chance
+	log("quick revival: arrived after %.1f s of %.0f s, chance %.0f %% (%d .. %d %%), roll %d: %s (medicine %s, %s)",
+		secs, limit, chance, base, low, roll, s.quick and "yes" or "no", s.meds.sec, s.meds.src)
+end

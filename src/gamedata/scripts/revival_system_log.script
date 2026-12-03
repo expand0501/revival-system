@@ -1,11 +1,11 @@
--- Revival System 1.3.1 by Expand
+-- Revival System 1.7.1 by Expand
 -- The mod's own debug log (0.6.9, Expand: easier to follow than the shared xray log).
 -- MCM "Debug" on: every debug line goes to appdata\logs\revival_system.log (next to the xray logs), flushed at once
 -- so it can be read while the game runs and survives a crash. One header per game launch; a file above MAX_SIZE is
 -- started anew. Errors always go to the xray log, and to this file too once it is open.
 -- Only used while debugging (lines are written one by one), never in normal play.
 
-local VERSION  = "1.3.1"
+local VERSION  = "1.7.1"
 local TAG      = "[RevivalSystem]"
 local NAME     = "revival_system.log"
 local MAX_SIZE = 2 * 1024 * 1024  -- bytes: an older file this big is replaced at the next launch
@@ -63,4 +63,35 @@ function err(text)
 	if file then
 		put("! " .. text)
 	end
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- shared by the parts (1.7.0, code review: these were copies in many files)
+------------------------------------------------------------------------------------------------------------------
+NO_NODE = 4294967295  -- level vertex id of "no AI node"
+ENEMIES = -1000       -- relation / attitude at or below = hostile (game_relations.ENEMIES)
+CAUSES  = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
+
+local debug_on = false  -- MCM "Debug" (the core's push_settings)
+
+function set_debug(on)
+	debug_on = on and true or false
+end
+
+-- a formatted debug line, only with MCM "Debug" on (dbg itself: the callers check)
+function log(fmt, ...)
+	if debug_on then
+		dbg(sformat(fmt, ...))
+	end
+end
+
+-- a formatted error line
+function errf(fmt, ...)
+	err(sformat(fmt, ...))
+end
+
+-- a CTime from a saved table (utils_data.CTime_to_table), nil when it can't be read
+function ctime(t)
+	local ok, ct = pcall(utils_data.CTime_from_table, t)
+	return ok and ct or nil
 end

@@ -264,7 +264,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - Sound fix (from session "Звук заглушен после возрождения", 2026-12-02): **verified** cause there: an explosion hit starts the
   engine's SndShockEffector before the script hit callback; it keeps psSoundVFactor, sets 10 % and writes the kept value back at
   its end (at most 6 s). The knockdown (and the two death-screen paths) saved the muffled volume as normal. Fix in
-  `aaa_revival_system.script` (`aft.note_shock` / `aft.real_volume` / `aft.after_shock`): a fresh effect is seen in
+  `revival_system_fx.script` (`note_shock` / `real_volume` / `after_shock`; in the core before 1.4.0): a fresh effect is seen in
   `actor_on_before_hit` (volume <= 0.1 right after an explosion hit) and its kept value (x10, max 1) is used for 7 s (fixed);
   an effect started while down sets our volume once more 0.5 s after it can have ended. Not tested in game yet (needs a real
   grenade knockdown, revival suite).
@@ -293,7 +293,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ### Ironman
 - MCM: does a revival cost an Ironman life (vanilla spare lives: new-game loadout + granted over time).
-- On the last life there is no revival: real death.
+- Last life (Expand, 2026-12-03, 1.7.0): with "Revival costs a life" on, no revival (real death: no spare life to pay with); with it off the free revival works on the last life too. Fallback without the taken-over count: the last life always blocks (vanilla has deleted the saves already). (A free rescue on the last life with the cost on was tried and reverted the same day.)
 
 ### 0.6.0 decisions (Expand, 2026-11-20, after testing 0.5.5)
 - MCM tabs Main / Causes / Rescue / Items; per cause: rescue switch, fall speed, survival chance, quick revival.
@@ -331,7 +331,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - **verified** (1.3.1, run 20261203-153314) In GAMMA, Perk-Based Artefacts' death handler never runs: G.A.M.M.A. Actor
   Damage Balancer replaces `perk_based_artefacts.actor_on_before_death` with an empty function and fires the artefact
   death functions (only Seraphim's) from its own hit handler on a lethal hit; the engine's death follows ~10 ms later.
-  The mod wraps those functions (`aft.wrap_revive_artefacts`) and cancels a death within 12 s after one fired, with no
+  The mod wraps those functions (`wrap_revive_artefacts` in the core) and cancels a death within 12 s after one fired, with no
   rescue. Deaths that aren't lethal hits through ADB never fire Seraphim: normal rescue.
 - **verified** Vanilla `gamemode_ironman.script` counts the death in `actor_on_before_death` by rewriting
   `death_count` in every save file of the playthrough, and deletes the saves when the limit is reached, even if
@@ -344,6 +344,12 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
   event (next tick or at wake-up) make files and memory agree with the MCM "costs a life" option: costs → memory
   `death_count + 1`; free → write the files back to `death_count - 1`. Invictus allows 1 spare life, so it stays
   reachable. (Rejected: cancelling the lethal hit in `actor_on_before_hit`, too unreliable.)
+  1.6.0 (B6, Expand 2026-12-03: keep the option, no file rewriting): the handler is taken over instead
+  (`revival_system_saves.take_over_count`: upvalue `actor_on_before_death` of `gamemode_ironman.on_game_start`,
+  `UnregisterScriptCallback`; the mod calls it for every real death it doesn't turn into a knockdown (not for Seraphim or a death
+  another mod cancelled: Expand), before its own kill
+  after a failed rescue, and at the knockdown when the revival costs a life). The file rewrite stays only as the
+  fallback when the handler isn't found. Untested in game (needs an Ironman save).
 - **verified** G.A.M.M.A.'s ballistics (`grok_bo.script`, G.A.M.M.A. Close Quarter Combat) applies bullet damage to
   stalkers itself (`npc:set_health_ex(npc.health - life_remove)`) and sets `shit.power = 0.0001`; it recomputes the
   power from the weapon, so changing `shit.power` before it does nothing. The real-fight boost therefore measures
@@ -385,9 +391,10 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - **verified** Status icons (`actor_status.HUD`, a dialog added with `AddDialogToRender`) hide themselves through
   `main_hud_shown()` (`_HUD_STATE` from `show_indicators(false)`), but "G_FLAT's Status Icons Always Shown" (enabled
   in `v31.1 - radiation rework`) replaces `actor_status.main_hud_shown` with `return true`. `DoRenderDialogs` skips
-  hidden dialogs, so since 0.1.4 the window itself is hidden while down. Same for G.A.M.M.A. Minimalist HUD's radiation bar
+  hidden dialogs, so since 0.1.4 the window itself was hidden while down. Same for G.A.M.M.A. Minimalist HUD's radiation bar
   (`ui_sidhud_mcm.HUD`: its Update always calls `self.dialog:Show(true)`), since 0.1.5 (`HUD_WINDOWS`), and Identification UI
-  (`factionID_hud_mcm.HUD`) since 0.2.2; disguise meter = custom static `bar_disguise`. "Cur: 92" top left = Simple FPS Monitor.
+  (`factionID_hud_mcm.HUD`) since 0.2.2. 1.5.0 (B5, Expand): `HUD_WINDOWS` removed (back in 1.7.1, Expand 2026-12-03); those mods may hide themselves on the
+  callbacks `revival_system_on_down` / `revival_system_on_up` (`revival_system_hud.script` `send_down` / `send_up`); disguise meter = custom static `bar_disguise`. "Cur: 92" top left = Simple FPS Monitor.
 - **verified** `show_indicators(false)` in `start_sequence` also turns on the engine's runtime god mode
   (`AF_GODMODE_RT`, see `reference\notes.md` "Damage and hits"): while down no hit reaches the player. Every path
   that ends the knockdown must call `show_indicators(true)` (`restore_ui`, `restore_death_ui`), or the player stays
@@ -467,8 +474,26 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
   Quark Engine v1.5.2 on top of modded exes 2026.11.21, not GAMMA's default exes: autotest results are Quark results.
 
 ## Files (log tag `[RevivalSystem]`)
-- `src/gamedata/scripts/aaa_revival_system.script`: core (death catch, cause, Ironman, knockdown, wake-up, MCM
-  defaults table `DEFAULTS`). Early file name on purpose (runs before GAMMA's damage balancer).
+- `src/gamedata/scripts/aaa_revival_system.script`: core (death catch, cause, knockdown sequence `seq`, carry start,
+  wake-up, callbacks, save/load, MCM defaults table `DEFAULTS`, public functions). Early file name on purpose (runs
+  before GAMMA's damage balancer). 1.4.0 split the rest into the six parts below. The core owns `seq` and hands every
+  new value to the parts' `set_seq`; in its `on_game_start` it calls each part's `bind(core)` with
+  `{cfg, DEFAULTS, FAILED, die, start_blackout, cooldown_active}`. Parts never call each other at load time. The
+  1.3.x module tables are gone: `aft.*` / `GU.*` / `fin.*` names in the history below now live as plain functions in
+  these files (e.g. `aft.kneel_over` -> `revival_system_rescue.kneel_over`, `fin.update_mutant` -> local in
+  `revival_system_finish`, `aft.fx` -> `revival_system_fx.blink_event`, `aft.why` -> core `why_of`).
+- `src/gamedata/scripts/revival_system_fx.script` (1.4.0): screen and sound effects (fall / wake camera, blinks,
+  heartbeat, pale and dim screen, black layer, explosion deafening). Exports `PP_ID`, `SHOT_PP`, `BLACK_ID`, `DIM_ID`,
+  `FADE`, `BLACK_VOL`, `BLINK`.
+- `src/gamedata/scripts/revival_system_hud.script` (1.4.0): HUD hiding (BHS statics, news window; callbacks `revival_system_on_down` / `_on_up` since 1.5.0),
+  debug menu, "Give up" key and hint, wake message, death reason, PDA sound mute.
+- `src/gamedata/scripts/revival_system_limbs.script` (1.4.0): Body Health System limbs (`recieved_damage` wrapper,
+  `limbs_now`, `restore_limbs`, `head_gone`).
+- `src/gamedata/scripts/revival_system_saves.script` (1.4.0): Ironman lives, save block, autosave hold.
+- `src/gamedata/scripts/revival_system_finish.script` (1.4.0): blinding enemies, the finishing (shot / mutant attack);
+  exports `RUN_BASE` / `RUN_SPEED` / `RUN_MAX` / `RUN_STUCK`.
+- `src/gamedata/scripts/revival_system_rescue.script` (1.4.0): rescue on the spot (enemies, real / calculated fight,
+  savior's run and kneeling, takeovers, quick revival decision); exports `NOTICE_BEFORE`, `RESCUERS_BOOST`.
 - `src/gamedata/scripts/zzz_revival_system.script` (1.3.0): late file name on purpose; calls `aaa_revival_system.late_start()`
   (death handler after every other mod's, wrappers of other scripts' functions). Fallback: the first update registers it.
 - `src/gamedata/scripts/revival_system_fight.script`: rescuer / enemy / savior selection (fight comes in step 2).
@@ -829,7 +854,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
     turn hostile. The existing price factor (x0.75-1.25 = 1 - goodwill / 6000) stays. 0.9.12: presets set it (25 / 50 / 100 %).
 
 ## Version
-In `mod.json` (1.3.1 built 2026-12-03: load-order split (`zzz_revival_system.script`), autosave via `ResetTimeEvent`, Seraphim through ADB's hit path; run automatically in profile `Claude Test` (runs 20261203-150619, -152421, -154012, -154436, -155213, -160651, see CHANGELOG; all 1.3.1 scenarios PASS, 0 Lua errors; base GAMMA profile `G.A.M.M.A` with the installed zip: runs -164218, -165656, -170222, 10 of 10 PASS), not yet tested by Expand. 1.0.1 built 2026-12-02: wake-end crash fix (ZoneBench, deferred `finish()`), "Give up" key + hint, see CHANGELOG; Run automatically 2026-12-02 02:40 (run 20261202-023952, profile `Claude Test`, save `claude_test`, live link = 1.0.1 code, Modded Exes 2026.11.21): 7 PASS, 0 FAIL, 0 UNCLEAR, 0 Lua errors. `wake_end` (rescue ends through the camera callback, no fallback), `giveup_hold` (hint "G", still down 1 s into the hold, give-up 2.06 s after the press, reason gave_up), `giveup_press`, `giveup_short` (let go after 1 s: nothing, then "alone"), `giveup_off` (unbound: no hint, key does nothing), `giveup_nohint`, `giveup_test` (test knockdown wakes up). Screenshot: hint at the bottom centre at 1920x1080. Not tested: the ZoneBench engine itself, 4:3, a press during the blackout.; 1.0.0 = first public release 2026-11-26; `versionFiles` lists the readmes, both scripts, the text xml files and `tools/strings.py`).
+In `mod.json` (1.7.1, 2026-12-03: `HUD_WINDOWS` back (status icons, Minimalist HUD radiation bar, Identification UI hidden by name while down; Expand, after seeing Identification UI in the 1.7.0 run); death reason on the black screen 0.8 s after it starts, 0.2 s fade-in (Expand); run 20261203-223532 (`Claude Test`): 8 of 8 PASS incl. new `hud_windows`, reason 0.81 s after the death, 0 Lua errors; not tested by Expand. 1.7.0, 2026-12-03: code review: head-death fix (BHS limbs copied before BHS resets them), defaults only in `DEFAULTS` (MCM defs from it, values typed once), one calculated fight `simulate` (rescue + road), shared price / teardown / death-screen / savior helpers; then review items 6-15: bullet-only finisher shot, straight map bar, simpler carry destination, `tick()` stages, old editor addon support removed, `limb_bone` hint, shared helpers in `revival_system_log`, cached BHS static group; Ironman last life blocks the rescue only with "Revival costs a life" on; run automatically 2026-12-03 in profile `Claude Test` (runs 20261203-214130 .. -221110 + reruns, see CHANGELOG): every scenario PASS after runner fixes, 0 Lua errors; not tested by Expand. 1.6.0, 2026-12-03: B6 Ironman count taken over from `gamemode_ironman`, no save file writes; untested. 1.5.0, 2026-12-03: B5 HUD callbacks, `HUD_WINDOWS` removed; run 20261203-180211 (profile `Claude Test`, live link): 9 of 9 PASS incl. `hud_events`, 0 Lua errors. 1.4.0, 2026-12-03: core split into six `revival_system_*` parts, no gameplay change, not built yet; run 20261203-173444 (profile `Claude Test`, live link): 13 of 13 regression scenarios PASS, 0 Lua errors. 1.3.1 built 2026-12-03: load-order split (`zzz_revival_system.script`), autosave via `ResetTimeEvent`, Seraphim through ADB's hit path; run automatically in profile `Claude Test` (runs 20261203-150619, -152421, -154012, -154436, -155213, -160651, see CHANGELOG; all 1.3.1 scenarios PASS, 0 Lua errors; base GAMMA profile `G.A.M.M.A` with the installed zip: runs -164218, -165656, -170222, 10 of 10 PASS), not yet tested by Expand. 1.0.1 built 2026-12-02: wake-end crash fix (ZoneBench, deferred `finish()`), "Give up" key + hint, see CHANGELOG; Run automatically 2026-12-02 02:40 (run 20261202-023952, profile `Claude Test`, save `claude_test`, live link = 1.0.1 code, Modded Exes 2026.11.21): 7 PASS, 0 FAIL, 0 UNCLEAR, 0 Lua errors. `wake_end` (rescue ends through the camera callback, no fallback), `giveup_hold` (hint "G", still down 1 s into the hold, give-up 2.06 s after the press, reason gave_up), `giveup_press`, `giveup_short` (let go after 1 s: nothing, then "alone"), `giveup_off` (unbound: no hint, key does nothing), `giveup_nohint`, `giveup_test` (test knockdown wakes up). Screenshot: hint at the bottom centre at 1920x1080. Not tested: the ZoneBench engine itself, 4:3, a press during the blackout.; 1.0.0 = first public release 2026-11-26; `versionFiles` lists the readmes, both scripts, the text xml files and `tools/strings.py`).
 
 ## Sleep Place Editor merged (1.2.0, Expand 2026-12-03)
 - Expand: the editor becomes a tab of Revival System's MCM page; maps as a third row of tabs (Claude's proposal, chosen
@@ -864,4 +889,12 @@ In `mod.json` (1.3.1 built 2026-12-03: load-order split (`zzz_revival_system.scr
   movement after the placement, not a wrong target), 0 Lua errors, 0 FATAL. With that all 10 `places` scenarios have passed.
 
 ## Open items
+- Modder's review B4-B7 (Expand, 2026-12-03): B5 HUD callbacks done (1.5.0). B6 Ironman: keep MCM "Revival costs a
+  life", vanilla's count taken over (1.6.0; Seraphim and deaths another mod cancelled are not counted). B7 payment: no
+  change (the player's own money never enters the price; the current formula stays). B4 savior walk fallback: skipped (Expand).
+  1.6.0 tests (7 `im_*` scenarios) written, not run: Expand wants all tests later.
+- Code review 2026-12-03: every item done in 1.7.0 (Expand approved 1-5 and 13 first, then "do everything" for 6-15; 12: keep
+  MCM `limb_bone` and the FOMOD "Full limb fix", the hint notes the overlap). Left on purpose: the road's `valid` / `hostile` copies of the carry's (ten lines,
+  a cross-module dependency would cost more), the two progress trackers of the savior's run (they measure different things).
+  1.7.0 tests: run 2026-12-03, all PASS (CHANGELOG).
 - (done 2026-11-26) README.md, LICENSE, public repository `expand0501/revival-system`, release v1.0.0.

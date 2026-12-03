@@ -1,4 +1,4 @@
--- Revival System 1.3.1 by Expand
+-- Revival System 1.7.1 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
@@ -22,7 +22,8 @@
 --   the hit almost powerless, so the boost works on both: the hit power, and the health a hit took (measured by
 --   npc_hit_pre, which the core script registers at game start so it runs before grok_bo, and npc_hit_post, which
 --   is registered when the fight starts so it runs after it). Deaths are recorded from the death callbacks.
--- * Calculated fight (resolve): rounds in which every fighter hits a random opponent, power = stalker rank or mutant
+-- * Calculated fight (resolve -> simulate; 1.7.0: simulate also settles the ambushes on the way, revival_system_road):
+--   rounds in which every fighter hits a random opponent, power = stalker rank or mutant
 --   class (as the game's offline combat, sim_offline_combat.script), scaled by health; rescuers get the boost on health
 --   and damage.
 --   Only pairs in contact fight (0.6.32, CONTACT_* below): an enemy far away that never met the rescuer is left out.
@@ -75,6 +76,12 @@ local function can_rescue(obj)
 		return false
 	end
 	return true
+end
+
+-- how good a savior o is, higher = better: a companion by nearness to pos, anyone else by rank. A companion is
+-- always preferred (pick_sides, pick_savior; 1.7.0: one rule for both)
+local function savior_value(o, comp, pos)
+	return comp and -o:position():distance_to_sqr(pos) or (o:rank() or 0)
 end
 
 -- "Realistic phantoms" of low psy health (base GAMMA "56- Phantoms at low psy health - xcvb", also spawned by Psy Stress
@@ -153,8 +160,20 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 						objs[id] = obj
 						enemies[#enemies + 1] = id
 					end
-				elseif d2 <= r2_res and can_rescue(obj) and get_object_story_id(id) == nil
-				and (since and (d2 <= r2_found or (obj:memory_time(actor) or 0) >= since) or (not since and d2 <= r2_en)) then
+				else
+					if not (d2 <= r2_res and can_rescue(obj) and get_object_story_id(id) == nil) then
+						return false
+					end
+					-- MCM "Saw or heard you": close by, or the player in his memory since the fall; else within radius
+					local noticed
+					if since then
+						noticed = d2 <= r2_found or (obj:memory_time(actor) or 0) >= since
+					else
+						noticed = d2 <= r2_en
+					end
+					if not noticed then
+						return false
+					end
 					objs[id] = obj
 					if rel == REL_FRIEND then
 						friends[#friends + 1] = id
@@ -215,22 +234,15 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 	end
 
 	-- savior: the nearest companion, else the highest rank rescuer
-	local savior, best = nil, -1
-	if #companions > 0 then
-		local best_d
-		for i = 1, #companions do
-			local o = objs[companions[i]]
-			local d = o and o:position():distance_to_sqr(pos)
-			if d and (not best_d or d < best_d) then
-				best_d, savior = d, companions[i]
-			end
-		end
-	else
-		for i = 1, #rescuers do
-			local o = objs[rescuers[i]]
-			local r = o and o:rank() or 0
-			if r > best then
-				best, savior = r, rescuers[i]
+	local savior, s_comp, s_v
+	for i = 1, #rescuers do
+		local id = rescuers[i]
+		local o = objs[id]
+		if o then
+			local c = comp[id] or false
+			local v = savior_value(o, c, pos)
+			if not savior or (c ~= s_comp and c) or (c == s_comp and v > s_v) then
+				savior, s_comp, s_v = id, c, v
 			end
 		end
 	end
@@ -669,11 +681,23 @@ local function mutant_class(obj)
 	return m_class[obj:clsid()] or M_CLASS_DEF
 end
 
-power_of = function(obj)
-	if IsStalker(obj) then
-		return max(MIN_POWER, obj:rank() or 0)
+-- power of a game object or a server object (both have clsid and rank); 1.7.0: one function (was power_of + power_se)
+power_of = function(o)
+	if IsStalker(nil, o:clsid()) then
+		return max(MIN_POWER, o:rank() or 0)
 	end
-	return max(MIN_POWER * 0.2, mutant_class(obj) * M_RANK_MAX)
+	return max(MIN_POWER * 0.2, mutant_class(o) * M_RANK_MAX)
+end
+
+-- public for the fights on the way (revival_system_road.script, 0.9.0); the road calls it through the module (tests
+-- replace it there): se = server object
+function power_se(se)
+	return power_of(se)
+end
+
+-- damage of one hit (as offline combat)
+function hit_of(power)
+	return power * (HIT_BASE + random() * HIT_FACTOR) * HIT_SCALE
 end
 
 -- a random alive opponent of fighter a, or nil
@@ -694,29 +718,94 @@ local function add_opp(a, b)
 	b.opp[#b.opp + 1] = a
 end
 
-local function any_fighting(list)
+-- every fighter of R against every fighter of E (the ambushes on the way: nobody hides there)
+function versus(R, E)
+	for i = 1, #R do
+		for j = 1, #E do
+			add_opp(R[i], E[j])
+		end
+	end
+end
+
+-- someone alive in list still has an alive opponent (no random numbers used)
+local function engaged(list)
 	for i = 1, #list do
-		if list[i].hp > 0 and pick_target(list[i]) then
-			return true
+		local a = list[i]
+		if a.hp > 0 then
+			for j = 1, #a.opp do
+				if a.opp[j].hp > 0 then
+					return true
+				end
+			end
 		end
 	end
 	return false
 end
 
-local function damage_of(a)
-	return a.power * (HIT_BASE + random() * HIT_FACTOR) * HIT_SCALE
+-- fighter for simulate: power, hp (power x health share), opp = its opponents (add_opp); r = a rescuer
+function fighter(power, hp, r)
+	return { power = power, hp = hp, hp0 = hp, r = r, opp = {}, dmg = 0 }
 end
 
--- the same numbers for the fights on the way (revival_system_road.script, 0.9.0): se = server object
-function power_se(se)
-	if IsStalker(nil, se:clsid()) then
-		return max(MIN_POWER, se:rank() or 0)
+-- The calculated fight (1.7.0: one for the rescue on the spot and the ambushes on the way). Each round rescuers R and
+-- enemies E hit a random alive opponent at the same time; a rescuer who picked another rescuer (rivals, 0.6.45) hits
+-- him afterwards, the rivals in a random order. Ends when no side has an alive opponent left, or after `rounds`.
+-- Changes hp of the fighters, sets killer = the fighter who hit last. Returns the number of rescuers alive.
+function simulate(R, E, rounds)
+	for _ = 1, rounds or MAX_ROUNDS do
+		if not (engaged(R) or engaged(E)) then
+			break
+		end
+		local rivals = false
+		for i = 1, #R do
+			local a = R[i]
+			local t = a.hp > 0 and pick_target(a) or nil
+			a.rival = t and t.r and t or nil
+			if a.rival then
+				rivals = true
+			elseif t then
+				t.dmg = t.dmg + hit_of(a.power)
+				t.killer = a
+			end
+		end
+		for i = 1, #E do
+			local a = E[i]
+			local t = a.hp > 0 and pick_target(a)
+			if t then
+				t.dmg = t.dmg + hit_of(a.power)
+				t.killer = a
+			end
+		end
+		for i = 1, #E do
+			local f = E[i]
+			f.hp, f.dmg = f.hp - f.dmg, 0
+		end
+		for i = 1, #R do
+			local f = R[i]
+			f.hp, f.dmg = f.hp - f.dmg, 0
+		end
+		if rivals then
+			for i = #R, 2, -1 do
+				local x = random(i)
+				R[i], R[x] = R[x], R[i]
+			end
+			for i = 1, #R do
+				local a = R[i]
+				local t = a.rival
+				if t and a.hp > 0 and t.hp > 0 then
+					t.hp = t.hp - hit_of(a.power)
+					t.killer = a
+				end
+			end
+		end
 	end
-	return max(MIN_POWER * 0.2, mutant_class(se) * M_RANK_MAX)
-end
-
-function hit_of(power)
-	return power * (HIT_BASE + random() * HIT_FACTOR) * HIT_SCALE
+	local nr = 0
+	for i = 1, #R do
+		if R[i].hp > 0 then
+			nr = nr + 1
+		end
+	end
+	return nr
 end
 
 local function apply_result(list)
@@ -725,8 +814,9 @@ local function apply_result(list)
 		local o = f.obj
 		if o:alive() then
 			if f.hp <= 0 then
-				local k = f.killer and alive_obj(f.killer)
-				record_kill(o, f.killer)
+				local kid = f.killer and f.killer.id
+				local k = kid and alive_obj(kid)
+				record_kill(o, kid)
 				F.calc[f.id] = true
 				o:kill(k or o)
 			elseif f.hp < f.hp0 then
@@ -749,11 +839,10 @@ function resolve()
 	for id, side in pairs(F.side) do
 		local o = alive_obj(id)
 		if o then
-			local p = power_of(o)
 			local is_r = side == "r"
-			local boost = is_r and F.boost or 1
-			local hp = p * max(0.1, o.health) * boost
-			local f = { id = id, obj = o, power = p * boost, hp = hp, hp0 = hp, r = is_r, opp = {}, dmg = 0 }
+			local p = power_of(o) * (is_r and F.boost or 1)
+			local f = fighter(p, p * max(0.1, o.health), is_r)
+			f.id, f.obj = id, o
 			if is_r then R[#R + 1] = f else E[#E + 1] = f end
 		end
 	end
@@ -771,62 +860,13 @@ function resolve()
 			end
 		end
 	end
-	local nr = #R
-	for _ = 1, MAX_ROUNDS do
-		if nr <= 0 or not (any_fighting(E) or any_fighting(R)) then
-			break
-		end
-		-- rescuers and enemies hit at the same time; a rescuer who picked a rival hits him afterwards
-		for i = 1, #R do
-			local a = R[i]
-			local t = a.hp > 0 and pick_target(a) or nil
-			a.rival = t and t.r and t or nil
-			if t and not t.r then
-				t.dmg = t.dmg + damage_of(a)
-				t.killer = a.id
-			end
-		end
-		for i = 1, #E do
-			local a = E[i]
-			local t = a.hp > 0 and pick_target(a)
-			if t then
-				t.dmg = t.dmg + damage_of(a)
-				t.killer = a.id
-			end
-		end
-		for i = 1, #E do
-			local f = E[i]
-			f.hp, f.dmg = f.hp - f.dmg, 0
-		end
-		for i = 1, #R do
-			local f = R[i]
-			if f.hp > 0 and f.dmg > 0 then
-				f.hp = f.hp - f.dmg
-				if f.hp <= 0 then nr = nr - 1 end
-			end
-			f.dmg = 0
-		end
-		-- rivals, in a random order each round
-		for i = #R, 2, -1 do
-			local x = random(i)
-			R[i], R[x] = R[x], R[i]
-		end
-		for i = 1, #R do
-			local a = R[i]
-			local t = a.rival
-			if t and a.hp > 0 and t.hp > 0 then
-				t.hp = t.hp - damage_of(a)
-				t.killer = a.id
-				if t.hp <= 0 then nr = nr - 1 end
-			end
-		end
-	end
+	local nr = simulate(R, E, MAX_ROUNDS)
 
 	-- the dead are really killed by whoever hit them last, the survivors keep their wounds
 	apply_result(E)
 	apply_result(R)
 
-	return nr > 0 and not any_fighting(E)
+	return nr > 0 and not engaged(E)
 end
 
 ------------------------------------------------------------------------------------------------------------------
@@ -878,7 +918,7 @@ function pick_savior(pos, skip, free_only)
 			end
 			if ok then
 				local comp = F.comp[id] and true or false
-				local v = comp and -o:position():distance_to_sqr(pos) or (o:rank() or 0)  -- higher is better
+				local v = savior_value(o, comp, pos)
 				local better
 				if not best then
 					better = true

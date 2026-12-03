@@ -1,4 +1,4 @@
--- Revival System 1.3.1 by Expand: Sleep Place Editor (MCM tab "Sleep places"; was the separate addon
+-- Revival System 1.7.1 by Expand: Sleep Place Editor (MCM tab "Sleep places"; was the separate addon
 -- "Revival System - Sleep Place Editor" 1.0.0, merged in 1.2.0).
 --
 -- revival_system_mcm.script puts mcm_tab() into Revival System's MCM page as the tab "Sleep places", whose own row of
@@ -26,14 +26,11 @@ local PAGE_NEW  = TREE_PATH .. "/new"
 local HINT      = "revival_system_places"       -- string ids ui_mcm_revival_system_places_<x>
 local ST        = "st_revival_system_places_"
 local GO_KEY    = "revival_system_places_go"     -- m_data key of a "Go to" over a level change
-local GO_KEY_OLD = "revival_system_editor_go"    -- the same, written by the old addon (1.0.0)
 local GO_VERSION = 1    -- version field of the saved "Go to" state
 local SMART_R   = 100   -- m: a place without a name is named after the nearest smart terrain this close
-local OLD_ADDON = "revival_system_editor_mcm.script"  -- script of the old separate addon
 
 local CLR_TITLE = { 255, 200, 200, 200 }
 local CLR_OFF   = { 255, 130, 130, 130 }
-local CLR_WARN  = { 255, 230, 160, 90 }
 
 local FACTIONS = { "auto", "none", "stalker", "dolg", "freedom", "csky", "ecolog", "killer", "army", "bandit",
 	"monolith", "renegade", "greh", "isg" }
@@ -62,26 +59,14 @@ local function tr(id, ...)
 	return s
 end
 
--- the sleep place list module (same mod); nil only if its script failed to load
+-- the sleep place list module (same mod); nil only if its script failed to load (1.7.0: no check for the old
+-- separate addon of 1.0.0 any more)
 local function api()
-	local m = rawget(_G, "revival_system_places")
-	if not m then
-		local fs = getFS()
-		if not (fs and fs:exist("$game_scripts$", "revival_system_places.script")) then
-			return nil
-		end
-		m = revival_system_places
-	end
+	local m = revival_system_places
 	if type(m) == "table" and type(m.records) == "function" then
 		return m
 	end
 	return nil
-end
-
--- the old separate addon is still installed (it adds its own MCM entry with the same editor)
-local function old_addon()
-	local fs = getFS()
-	return fs and fs:exist("$game_scripts$", OLD_ADDON) and true or false
 end
 
 local function busy()
@@ -418,12 +403,6 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- MCM tree
 ------------------------------------------------------------------------------------------------------------------
-local function old_addon_note(gr)
-	if old_addon() then
-		gr[#gr + 1] = { id = "old_addon", type = "desc", text = ST .. "old_addon", clr = CLR_WARN }
-	end
-end
-
 local function page_new(P, game_on)
 	local content = {}
 	for i = 1, #FACTIONS do
@@ -432,7 +411,6 @@ local function page_new(P, game_on)
 	local gr = {
 		{ id = "hdr", type = "title", text = "ui_mcm_" .. HINT .. "_new_hdr", align = "l", clr = CLR_TITLE },
 	}
-	old_addon_note(gr)
 	gr[#gr + 1] = { id = "desc", type = "desc", text = "ui_mcm_" .. HINT .. "_new_desc" }
 	if game_on then
 		gr[#gr + 1] = { id = "name", type = "input", val = 0, def = "", curr = { function() return "" end },
@@ -576,18 +554,10 @@ end
 local function load_state(m_data)
 	local p = m_data[GO_KEY]
 	m_data[GO_KEY] = nil
-	if p == nil and not old_addon() then
-		-- a "Go to" over a level change saved by the old addon (only when that addon is gone: else it finishes it)
-		p = m_data[GO_KEY_OLD]
-		m_data[GO_KEY_OLD] = nil
-	end
 	go_pending = type(p) == "table" and p.v == GO_VERSION and p or nil
 end
 
 function on_game_start()
-	if old_addon() then
-		printf("%s ! the old addon \"Revival System - Sleep Place Editor\" is still installed: remove it, the editor is now the tab \"Sleep places\" of Revival System's MCM page", TAG)
-	end
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 	RegisterScriptCallback("save_state", save_state)
 	RegisterScriptCallback("load_state", load_state)

@@ -1,4 +1,4 @@
--- Revival System 1.3.1 by Expand
+-- Revival System 1.7.1 by Expand
 -- Step 4: the rescuers carry the player to a sleep place (off screen, under the black screen of the blackout).
 --
 -- pick()   : the destination. Candidates = the sleep places of revival_system_places.script (built-in ones from
@@ -24,10 +24,10 @@
 local floor, min, max = math.floor, math.min, math.max
 
 local BASES_LTX  = "misc\\revival_system_bases.ltx"
-local ENEMIES    = -1000        -- relation at or below = hostile (game_relations.ENEMIES)
+local ENEMIES    = revival_system_log.ENEMIES  -- relation at or below = hostile
 local NEAR_SMART = 60           -- m: smart terrains this close to a sleep spot count as that base
 local LIVING_R   = 100          -- m: a squad of such a smart terrain counts only when it stands this close
-local BAD_VERTEX = 4294967295
+local BAD_VERTEX = revival_system_log.NO_NODE
 local NODE_R     = 8            -- m: an AI node this close to the target point counts as "at" it
 local START_MIN  = 10           -- min added to every carry (picking the player up, first aid)
 local MAX_MIN    = 24 * 60      -- longest time skip
@@ -35,15 +35,14 @@ local base_more  = 1.3          -- a base less than this many times as far as th
 
 local scorcher = nil  -- level name -> true; read once
 
+local err = revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
 local function log(debug, fmt, ...)
 	if debug then
 		revival_system_log.dbg(string.format(fmt, ...))
 	end
 end
 
-local function err(fmt, ...)
-	revival_system_log.err(string.format(fmt, ...))
-end
 
 local function load_scorcher()
 	if scorcher then
@@ -256,6 +255,10 @@ end
 -- number i ends at "bar" to "gar" number i. No zone, no route: the caller falls back to the straight line.
 local LABS = { x8 = "labx8", x16 = "l08u_brainlab", x18 = "l04u_labx18", x19 = "l10u_bunker", jup_u = "jupiter_underground",
 	agr_u = "l03u_agr_underground", sar = "l12u_sarcofag", s_lab = "l12u_control_monolith", w_lab = "l13u_warlab" }
+local LAB_LEVEL = {}  -- level name -> true
+for _, n in pairs(LABS) do
+	LAB_LEVEL[n] = true
+end
 
 local LAB_WAY = 50  -- m
 
@@ -291,10 +294,7 @@ local function measure(alid, apos, gg, blocked)
 	-- 0.8.3 (Expand): out of a lab the way starts at its exit (the nearest one to the place) on the map outside, plus LAB_WAY: the
 	-- lab's own place on the global map is far from its entrance
 	local aname = sim:level_name(alid)
-	local in_lab = false
-	for _, n in pairs(LABS) do
-		in_lab = in_lab or n == aname
-	end
+	local in_lab = LAB_LEVEL[aname] or false
 	local has_own = false
 	for i = 1, #zones do
 		local z = zones[i]
@@ -422,28 +422,30 @@ end
 -- real(c), if given, sets c.dist to the way on foot (never shorter than the straight one it is sorted by): only for the
 -- places that can still be the nearest
 function best_place(list, usable, real)
-	local first
-	for i = 1, #list do
+	local first, i = nil, 1
+	while list[i] do
 		local c = list[i]
-		while real and c.routed and not c.real do
+		if real and c.routed and not c.real then
 			c.real = true
 			real(c)
-			local k = i  -- farther than thought: back to its place in the list
-			while list[k + 1] and before(list[k + 1], c) do
-				list[k] = list[k + 1]
-				k = k + 1
+			if list[i + 1] and before(list[i + 1], c) then
+				-- farther than thought: sorted again (only c moved, later), position i looked at again (1.7.0: was
+				-- a hand-made insertion)
+				table.sort(list, before)
+				c = nil
 			end
-			list[k] = c
-			c = list[i]
 		end
-		if first and (c.routed ~= first.routed or c.dist >= first.dist * base_more) then
-			break
-		end
-		if (not first or not c.safe) and usable(c) then
-			if not c.safe then
-				return c
+		if c then
+			if first and (c.routed ~= first.routed or c.dist >= first.dist * base_more) then
+				break
 			end
-			first = c
+			if (not first or not c.safe) and usable(c) then
+				if not c.safe then
+					return c
+				end
+				first = c
+			end
+			i = i + 1
 		end
 	end
 	return first
@@ -529,12 +531,12 @@ function pick(savior_id, debug, bases_only)
 		return ok
 	end, function(c)
 		local straight = c.dist
-		local _, d = on_foot(way_to(sim, c, alid, apos, zones), zones.in_lab and not c.same)
-		c.dist = max(straight, d)
+		local way, d = on_foot(way_to(sim, c, alid, apos, zones), zones.in_lab and not c.same)
+		c.way, c.dist = way, max(straight, d)  -- the way kept: not computed again for the chosen place (1.7.0)
 		log(debug, "carry: %s: %.0f m straight, %.0f m on foot", c.sid, straight, c.dist)
 	end)
 	if c then
-		c.way = on_foot(way_to(sim, c, alid, apos, zones), zones.in_lab and not c.same)
+		c.way = c.way or on_foot(way_to(sim, c, alid, apos, zones), zones.in_lab and not c.same)
 		local p, q = c.pos, c.to_pos
 		log(debug, "carry: to %s (%s, %s, %.0f m, smart %s, living: %s), place at %.1f %.1f %.1f, player to %.1f %.1f %.1f (node %s)",
 			c.sid, c.level, c.safe and "safe spot" or "base", c.dist, tostring(c.smart), table.concat(c.living, ", "),

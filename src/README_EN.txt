@@ -1,4 +1,4 @@
-Revival System 1.3.1 by Expand
+Revival System 1.7.1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -62,7 +62,7 @@ What it does:
   (talk to him) or lose 400 goodwill; cancelling the task counts as not paying. If he dies, nothing is owed.
   Saving is blocked until the talk is over.
 - Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save.
-- Never rescued: deaths caused by an emission or a psi storm, your last Ironman life,
+- Never rescued: deaths caused by an emission or a psi storm, your last Ironman life (when MCM "Revival costs a life" is on),
   or when another mod has already saved you (for example the Seraphim artefact of Perk-Based Artefacts).
 - Saving is blocked and the HUD is hidden while you are down (also on the black screen of a real death).
   In the game's debug mode the debug menu key works while you are down.
@@ -127,6 +127,9 @@ RegisterScriptCallback("revival_system_on_revived", f) when aaa_revival_system e
 carried to a base, "safe" = carried to another safe place, "spot" = woke where he fell), cause, savior (id), savior_name,
 level and place (after a carry), count (revivals in this save). aaa_revival_system.revivals() returns the saved totals
 { total, base, safe, spot }.
+HUD mods: "revival_system_on_down" is sent once when the HUD is hidden for a knockdown, "revival_system_on_up" when it
+is back (also after loading a save made while down). No arguments; register them the same way. on_up follows every
+on_down except when the player really dies. aaa_revival_system.is_active() tells whether a knockdown is running.
 
 Credits:
 - Camera animations: made with the method and the wake-up curve of Sleep Animation by Fenix (denis_62587),
@@ -137,6 +140,11 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.7.1 - The status icons, the Minimalist HUD radiation bar and the Identification UI are hidden again while you are down (as before 1.5.0). The death reason on the black screen appears a little later and fades in.
+1.7.0 - "Destroyed head = death" works again (since 1.3.0 a destroyed head was rescued like any death). Code cleanup: one set of default settings, one calculated fight for the rescue and the road, shared price code. Ironman: with MCM "Revival costs a life" off you are rescued on your last life too (the revival is free); with it on there is no rescue on the last life, as before. The survival bar on the map now falls in a straight line (same odds). The old separate "Sleep Place Editor" addon is no longer recognised: remove it if you still have it.
+1.6.0 - Ironman: the mod no longer rewrites your save files. It takes over the game's own death count, so a death is counted only when it really happens or when a revival costs a life (MCM).
+1.5.0 - HUD mods are no longer hidden by name while you are down (status icons, Minimalist HUD radiation bar, Identification UI may now stay on screen); Revival System hides the game's HUD, the Body Health System HUD and the news, and tells other mods through two new script callbacks so they can hide their own HUD.
+1.4.0 - code only, no gameplay change: the main script is split into six smaller files (effects, HUD, Body Health System limbs, saves, finishing, rescue). Update over the old version as usual.
 1.3.1 - fix: with the Seraphim artefact (Perk-Based Artefacts) on the belt, the artefact revives you again instead of Revival System.
 1.3.0 - works better with other mods that save you from death: Revival System now decides after them (for example the Seraphim artefact); the timed autosave is held back without replacing the game's autosave script. New file zzz_revival_system.script: install both script files.
 1.2.0 - the Sleep Place Editor addon is now part of the mod: MCM tab "Sleep places", with one tab per map; remove the old addon.

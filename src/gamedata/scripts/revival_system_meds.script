@@ -12,13 +12,13 @@
 
 local LTX = "misc\\revival_system_meds.ltx"
 local VIRTUAL_CHANCE = 50   -- % (Expand: fixed, no MCM option)
-local CAUSES = { "stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other" }
+local CAUSES = revival_system_log.CAUSES
+local EXTRA_LISTS = { "thirst" }  -- lists without an MCM cause of their own (thirst: Expand)
 
 local lists = nil  -- cause -> { {sec, cost}, ... } sorted by cost (sections that exist in this game only)
 
-local function err(fmt, ...)
-	revival_system_log.err(string.format(fmt, ...))
-end
+
+local err = revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function load_lists()
 	if lists then
@@ -26,8 +26,15 @@ local function load_lists()
 	end
 	lists = {}
 	local ini = ini_file(LTX)
+	local keys = {}
 	for i = 1, #CAUSES do
-		local cause = CAUSES[i]
+		keys[#keys + 1] = CAUSES[i]
+	end
+	for i = 1, #EXTRA_LISTS do
+		keys[#keys + 1] = EXTRA_LISTS[i]
+	end
+	for i = 1, #keys do
+		local cause = keys[i]
 		local sec = "revival_system_meds_" .. cause
 		local l = {}
 		if ini and ini:section_exist(sec) then
@@ -76,7 +83,15 @@ function item_name(sec)
 	return n and game.translate_string(n) or tostring(sec)
 end
 
--- Returns the medicine for cause, or nil:
+-- The list for a knockdown: its cause, or "thirst" for a hunger knockdown whose reason (why) is thirst.
+function list_of(cause, why)
+	if cause == "hunger" and why == "thirst" then
+		return "thirst"
+	end
+	return cause
+end
+
+-- Returns the medicine for cause (a list key: a cause or an extra list), or nil:
 -- { sec, src = "player" / "savior" / "virtual", id (item id, not for virtual), owner (owner id) }
 -- state: a table kept for the whole rescue (the virtual roll is made once).
 function find(cause, savior_id, state)

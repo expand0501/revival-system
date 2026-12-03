@@ -23,23 +23,13 @@ local last_t = nil          -- game time of the last drain (CTime), nil = start 
 local warned = {}           -- beacon id -> marks already announced (0, 1 = below 50 %, 2 = below 20 %)
 local patched = false
 
-local function log(fmt, ...)
-	if opt.debug then
-		revival_system_log.dbg(string.format(fmt, ...))
-	end
-end
 
-local function err(fmt, ...)
-	revival_system_log.err(string.format(fmt, ...))
-end
-
-local function num(k, def)
-	return tonumber(opt[k]) or def
-end
 
 ------------------------------------------------------------------------------------------------------------------
 -- carried beacons: drain and warnings
 ------------------------------------------------------------------------------------------------------------------
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+
 local function announce(mark)
 	local actor = db.actor
 	if not actor then
@@ -64,7 +54,7 @@ end
 
 -- drains every carried beacon by `hours` of carrying, announces new marks
 local function drain(actor, hours)
-	local life = num("beacon_carry_hours", 168)
+	local life = opt.beacon_carry_hours
 	local loss = (life > 0 and hours > 0) and hours / life or 0
 	local seen, worst = {}, 0
 	actor:iterate_inventory(function(_, it)
@@ -139,7 +129,7 @@ local function stock(id)
 	if not sells_beacons(npc, id) or npc:object(BEACON) then
 		return true
 	end
-	local chance = num("beacon_trade_chance", 35)
+	local chance = opt.beacon_trade_chance
 	if chance <= 0 or math.random(100) > chance then
 		return true
 	end
@@ -159,18 +149,22 @@ local function patch_trade()
 	end
 	patched = true
 	local orig = tmod.update
+	-- after(id, before, ...) returns every result of the original (1.7.0: was cut to three)
+	local function after(id, before, ...)
+		local now = tmod.get_trade_profile(id, "resupply_time")
+		if now ~= nil and now ~= before then
+			-- restocked: add after the supplies have registered (as trader_autoinject does)
+			CreateTimeEvent("revival_system_beacon", "stock" .. id, 0.1, stock, id)
+		end
+		return ...
+	end
 	tmod.update = function(npc, ...)
 		local id = npc and npc.id and npc:id()
-		local before = id and tmod.get_trade_profile(id, "resupply_time")
-		local a, b, c = orig(npc, ...)
-		if id then
-			local after = tmod.get_trade_profile(id, "resupply_time")
-			if after ~= nil and after ~= before then
-				-- restocked: add after the supplies have registered (as trader_autoinject does)
-				CreateTimeEvent("revival_system_beacon", "stock" .. id, 0.1, stock, id)
-			end
+		if not id then
+			return orig(npc, ...)
 		end
-		return a, b, c
+		local before = tmod.get_trade_profile(id, "resupply_time")  -- read before the call (argument order is not defined)
+		return after(id, before, orig(npc, ...))
 	end
 end
 
@@ -179,7 +173,9 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- cfg: the core's settings table
 function set_options(cfg)
-	opt = cfg or {}
+	if type(cfg) == "table" then
+		opt = cfg  -- the core's table: every setting typed (1.7.0)
+	end
 end
 
 -- marks announced per carried beacon id (read only; for tests)

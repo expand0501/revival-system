@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.3.1"
+VERSION = "1.7.1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -146,8 +146,10 @@ MCM = {
         "одно место не подходит. Места и точные точки пробуждения задаются на вкладке \"Места сна\"."),
     o("ironman_life"): ("Revival costs a life", "Спасение стоит жизни"),
     o("ironman_life") + "_desc": (
-        "Ironman mode only: a rescue uses up one of your spare lives. On your last life you are never rescued.",
-        "Только для режима Ironman: спасение тратит одну из запасных жизней. На последней жизни спасения нет."),
+        "Ironman mode only: a rescue uses up one of your spare lives. On your last life you are never rescued. "
+        "Off: rescues are free and also work on your last life.",
+        "Только для режима Ironman: спасение тратит одну из запасных жизней. На последней жизни спасения нет. "
+        "Выкл.: спасение бесплатно и работает и на последней жизни."),
     M + "hdr_give_up": ("Give up", "Сдаться"),
     o("give_up_key"): ("Revival System: give up", "Система спасения: сдаться"),
     o("give_up_key") + "_desc": (
@@ -403,10 +405,12 @@ MCM = {
     o("limb_bone") + "_desc": (
         "With Body Health System: BHS sometimes moves a hit on an arm or leg to the torso or another limb at random. "
         "On: for the hit that knocked you down, the body part really hit counts as hurt, and the part BHS damaged "
-        "instead gets those points back after waking. Normal hits are not changed.",
+        "instead gets those points back after waking. Normal hits are not changed. "
+        "No effect when the installer option \"Full limb fix\" is installed (it already stops BHS from moving any hit).",
         "С Body Health System: BHS иногда случайно переносит попадание в руку или ногу на торс или другую часть тела. "
         "Вкл.: для свалившего вас попадания ранена та часть, куда попали на самом деле, а часть, которую BHS ранила "
-        "вместо неё, получает эти очки обратно после пробуждения. Обычные попадания не меняются."),
+        "вместо неё, получает эти очки обратно после пробуждения. Обычные попадания не меняются. "
+        "Не действует, если в установщике выбрана опция \"Full limb fix\" (она уже не даёт BHS переносить попадания)."),
     o("limb_other"): ("Health of other limbs (%)", "Здоровье остальных частей тела (%)"),
     o("limb_other") + "_desc": (
         "With Body Health System: how much of the health they had at the knockdown all other body parts keep (rounded up). "
@@ -792,11 +796,6 @@ PLACES = {
 
     PS + "missing": ("The sleep place list could not be loaded (see the game log, tag [RevivalSystem]).",
                      "Не удалось загрузить список мест сна (см. лог игры, метка [RevivalSystem])."),
-    PS + "old_addon": (
-        "The old addon \"Revival System - Sleep Place Editor\" is still installed. Its editor is now this tab: "
-        "remove the addon in Mod Organizer (your list file stays).",
-        "Старый аддон \"Revival System - Sleep Place Editor\" всё ещё установлен. Его редактор теперь эта вкладка: "
-        "удалите аддон в Mod Organizer (файл вашего списка останется)."),
     PS + "need_game": ("Load a save to add places or to go to them.",
                        "Загрузите сохранение, чтобы добавлять места или переходить к ним."),
     PS + "busy": ("Not now: a rescue is running.", "Не сейчас: идёт спасение."),
