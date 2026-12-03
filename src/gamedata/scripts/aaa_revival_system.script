@@ -1,4 +1,4 @@
--- Revival System 1.2.0 by Expand
+-- Revival System 1.3.1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -27,9 +27,16 @@
 --   sleep places; without it the rescuers carry the player to a base. The survival chance is set per cause and drops
 --   with the carry time (half-life, floor); a failed roll is a real death under the black screen.
 --
--- Why the file name starts with "aaa": base GAMMA calls callbacks in registration order and scripts start in file
--- name order, so our actor_on_before_hit runs before G.A.M.M.A. Actor Damage Balancer (which applies damage itself
--- from shit.power). Keeping health at 100 % during the knockdown is the safety net if the order is different.
+-- Load order (1.3.0): on the target engine (modded exes MT-TEST_2026.5.5, GAMMA 0.9.5) callbacks run in registration
+-- order and scripts start in file name order, so the mod registers in two places:
+-- * here ("aaa", early): only the hit handlers that must run before others: our actor_on_before_hit before
+--   G.A.M.M.A. Actor Damage Balancer (which applies damage itself from shit.power; keeping health at 100 % during the
+--   knockdown is the safety net if the order is different) and the rescuers' boost (npc_hit_pre) before grok_bo.
+-- * zzz_revival_system.script (late): the death decision (actor_on_before_death) and the wrappers of other scripts'
+--   functions (late_start below). Every other mod that cancels the death (Perk-Based Artefacts' Seraphim, Soulslike,
+--   ...) has decided by then: flags.ret_value false = we keep out. Mods that register theirs in actor_on_first_update
+--   (GAMMA's Perk-Based Artefacts) are passed by registering ours again one update later (aft.reorder_death). Engines
+--   with callback tiers (2026.10.11+, GAMMA 0.9.6) get the death handler in the POST tier, after every normal one.
 --
 -- Camera: anims\camera_effects\revival_system\fall_*.anm (collapse, modelled on the engine's first-person death
 -- camera, which rides the ragdoll's head and so can't be used on a living player), breath.anm (cyclic, while lying)
@@ -609,25 +616,6 @@ local function settle_ironman()
 	else
 		adjust_ironman_files(im.uuid, -1)
 	end
-end
-
-------------------------------------------------------------------------------------------------------------------
--- other mods that revive the player themselves
-------------------------------------------------------------------------------------------------------------------
--- GAMMA Perk-Based Artefacts: Seraphim ("Rain of Revival") cancels the death itself. Step aside when such an
--- artefact is on the belt.
-local function wears_revive_artefact()
-	local fns = perk_based_artefacts and perk_based_artefacts.artefact_on_before_death_functions
-	if not fns then
-		return false
-	end
-	local found = false
-	db.actor:iterate_belt(function(_, item)
-		if item and fns[item:section()] then
-			found = true
-		end
-	end, db.actor)
-	return found
 end
 
 ------------------------------------------------------------------------------------------------------------------
@@ -1960,6 +1948,7 @@ function aft.start_dialog(s)
 		nopay = not cfg.pay_dialog or cfg.pay_cancel and true or false,
 		box = not quick and tonumber(s.box) or nil,  -- 1.1.0: the savior may steal it if not paid
 	})
+	aft.hold_autosave()  -- 1.3.0: no timed autosave while he talks (the knockdown tick has stopped by now)
 end
 
 -- the fight is over: outcome "none" (no enemy fought) / "won" / "lost" (all rescuers dead). The survival roll
@@ -3553,6 +3542,7 @@ tick = function()
 		return false
 	end
 	ResetTimeEvent("revival_system_tick", "tick", TICK)
+	aft.hold_autosave()
 
 	local now = time_global()
 	local stage = seq.stage
@@ -3841,10 +3831,6 @@ local function try_revive(who_id, debug)
 	if not (actor and cfg.enabled) then
 		return false, "disabled"
 	end
-	if wears_revive_artefact() then
-		log("revive artefact on the belt, not interfering")
-		return false, "artefact"
-	end
 	local cause, killer_id, detail = detect_cause(who_id)
 	if debug and cause == "event" then
 		cause = "other"
@@ -3896,8 +3882,22 @@ local function actor_on_before_death(who_id, flags)
 		end
 		return
 	end
+	local af_t = aft.af_save_t
+	if af_t and time_global() - af_t < aft.AF_SAVE_MS then
+		-- 1.3.1: a revive artefact (Seraphim) has just started reviving the player: no rescue, no death
+		flags.ret_value = false
+		local a = db.actor
+		if a and a.health < 0.5 then
+			a:set_health_ex(0.5)  -- what Seraphim's own revival sets
+		end
+		log("revive artefact is reviving you (%d ms ago): death cancelled, no rescue", time_global() - af_t)
+		return
+	end
 	if flags.ret_value == false then
-		return  -- another mod already saved the player
+		-- 1.3.0: registered late (zzz_revival_system), so every other mod that revives the player has decided already
+		-- (Perk-Based Artefacts' Seraphim, ...): keep out
+		log("death already cancelled by another mod, not interfering")
+		return
 	end
 	if cfg.head_death and aft.head_gone() then
 		aft.head_death()
@@ -3911,11 +3911,12 @@ local function actor_on_before_death(who_id, flags)
 		if why == "cause" and cause then
 			why = "cause_" .. cause
 		end
-		-- another mod may still save the player after us: the screen only once he is dead.
+		-- a mod registered after us (a later file name, a handler added at runtime) may still save the player: the
+		-- screen only once he is dead.
 		-- 0.6.58 (Expand): every death gets the mod's black screen and silence, whatever the MCM settings.
-		-- 0.6.18: every death screen gets a line ("GAME OVER" may be hidden): rescues off / revive artefact = "other"
-		-- 0.6.58 (Expand): rescues off / revive artefact: the real cause too ("other" = unknown: "You died.")
-		if (why == "disabled" or why == "artefact") and db.actor then
+		-- 0.6.18: every death screen gets a line ("GAME OVER" may be hidden): rescues off = "other"
+		-- 0.6.58 (Expand): rescues off: the real cause too ("other" = unknown: "You died.")
+		if why == "disabled" and db.actor then
 			local c, _, detail = detect_cause(who_id)
 			if c == "event" then
 				why = "event"
@@ -3977,27 +3978,23 @@ local function on_before_save_input(flags, typ, text)
 end
 
 -- The vanilla timed autosave (game_autosave_new.script, "Autosave every X min", saves "<name> - tempsave" through the
--- console) skips on_before_save_input. Its time event looks up the module function "autosave" when the actor's
--- first update creates it, so a wrapper set here is the one it calls. While the player is down it only waits
--- another minute; an overdue save then happens after the wake-up.
-local function patch_autosave()
-	local m = game_autosave_new
-	if type(m) ~= "table" or type(m.autosave) ~= "function" then
-		err("game_autosave_new.autosave not found: the timed autosave can save while the player is down")
-		return
-	end
-	if m.revival_system_orig_autosave then
-		return
-	end
-	local orig = m.autosave
-	m.revival_system_orig_autosave = orig
-	m.autosave = function(...)
+-- console) skips on_before_save_input. 1.3.0: instead of wrapping its function, its time event ("actor",
+-- "autosave_new", checked every 60 s) is pushed 60 s ahead with the public ResetTimeEvent: on every knockdown tick
+-- (500 ms) and, for the savior's dialog after the wake-up, every 30 s by our own event while the dialog is open.
+-- Nothing happens when the event doesn't exist (autosave mod replaced or removed). An overdue save happens at most
+-- 60 s after the rescue / dialog ended, as before.
+aft.save_hold = 30  -- s between two pushes while only the dialog runs (fixed; less than the event's 60 s)
+
+function aft.hold_autosave()
+	ResetTimeEvent("actor", "autosave_new", 60)
+	CreateTimeEvent("revival_system_save", "hold", aft.save_hold, function()  -- no-op while it already exists
 		if seq or revival_system_dialog.active() then
 			ResetTimeEvent("actor", "autosave_new", 60)
+			ResetTimeEvent("revival_system_save", "hold", aft.save_hold)
 			return false
 		end
-		return orig(...)
-	end
+		return true
+	end)
 end
 
 -- The modded exes' true_first_person_death.script (first-person death camera on) fades the sound out over a few
@@ -4057,7 +4054,14 @@ local function on_key_press(dik)
 end
 
 local function actor_on_first_update()
+	if not aft.late_done then
+		err("zzz_revival_system.script missing or not started: death handler registered now (other revive mods may be overridden)")
+		late_start()
+	end
+	aft.reorder_death()
+	aft.af_save_t = nil
 	load_settings()
+	aft.wrap_revive_artefacts()  -- after load_settings: its debug line needs the debug option
 	aft.patch_limbs()
 	restore_volumes()
 	-- a load in the middle of a sequence: the HUD statics and the status icon window are new ones, only the messages
@@ -4235,7 +4239,77 @@ function aft.install_pda_mute()
 	end
 end
 
+-- 1.3.0: the late half of the start, called from zzz_revival_system.on_game_start (late file name, see the top): the
+-- death decision after every other mod's death handler, and the wrappers of other scripts' functions after their own
+-- on_game_start (a mod that replaces one of them then gets wrapped instead of dropping our wrapper). Safe to call
+-- again: registering the same function again changes nothing, each wrapper installs itself once.
+-- Without zzz_revival_system (a broken install) actor_on_first_update calls it, late but working.
+aft.late_done = false  -- reset by every on_game_start of this file (it runs before zzz_revival_system's)
+function aft.register_death()
+	if type(RegisterScriptCallbackPost) == "function" then
+		RegisterScriptCallbackPost("actor_on_before_death", actor_on_before_death)  -- modded exes 2026.10.11+ (GAMMA 0.9.6)
+	else
+		RegisterScriptCallback("actor_on_before_death", actor_on_before_death)
+	end
+end
+
+function late_start()
+	aft.late_done = true
+	aft.register_death()
+	patch_death_sound()
+	aft.install_pda_mute()
+end
+
+-- Some mods register their death handler only in actor_on_first_update (e.g. Perk-Based Artefacts). GAMMA 0.9.5's
+-- axr_main gives a function registered again the last place (callback_set: next index), so ours is registered again
+-- one update after the first update, behind every first-update registration. It stays registered in between: only its
+-- place changes.
+function aft.reorder_death()
+	RemoveTimeEvent("revival_system_order", "death")
+	CreateTimeEvent("revival_system_order", "death", 0, function()
+		aft.register_death()
+		log("death handler registered again (last in actor_on_before_death)")
+		return true
+	end)
+end
+
+-- 1.3.1: revive artefacts of Perk-Based Artefacts (Seraphim). In GAMMA they never reach actor_on_before_death: Actor
+-- Damage Balancer empties PBA's death handler and runs the artefacts' death functions from its own hit handler on a
+-- lethal hit (verified in grok_actor_damage_balancer.script, GAMMA 0.9.5 and dev2; autotest run 20261203-153314 listed
+-- the death handlers: no PBA). So each death function is wrapped once; a call that leaves the death cancelled is
+-- remembered, and a death soon after it is cancelled without a rescue while the artefact revives the player.
+-- Works the same without ADB (PBA's own death handler calls the same functions) and in any handler order.
+aft.af_save_t = nil
+aft.AF_SAVE_MS = 12000  -- fixed: Seraphim keeps the player invulnerable 10 s and revives him over ~7 s
+aft.af_wrappers = {}    -- our wrapper functions (never wrap twice, nor another copy of ours)
+
+function aft.af_pass(flags, ...)
+	if type(flags) == "table" and flags.ret_value == false then
+		aft.af_save_t = time_global()
+	end
+	return ...
+end
+
+function aft.wrap_revive_artefacts()
+	local pba = perk_based_artefacts
+	local fns = type(pba) == "table" and pba.artefact_on_before_death_functions
+	if type(fns) ~= "table" then
+		return
+	end
+	for sec, fn in pairs(fns) do
+		if type(fn) == "function" and not aft.af_wrappers[fn] then
+			local w = function(actor, count, ids, names, who_id, flags, ...)
+				return aft.af_pass(flags, fn(actor, count, ids, names, who_id, flags, ...))
+			end
+			aft.af_wrappers[w] = true
+			fns[sec] = w
+			log("revive artefact %s: death function wrapped", tostring(sec))
+		end
+	end
+end
+
 function on_game_start()
+	aft.late_done = false
 	-- MCM values are read on the first update (ui_mcm.get must not run during script load)
 	for k, v in pairs(DEFAULTS) do
 		cfg[k] = v
@@ -4253,16 +4327,13 @@ function on_game_start()
 	else
 		err("LoadScheme missing: saviors won't run to the player")
 	end
-	RegisterScriptCallback("actor_on_before_death", actor_on_before_death)
+	-- registered here (early file name, see the top): the downed player takes no hit before G.A.M.M.A. Actor Damage
+	-- Balancer applies one, and the real fight boost reads health before G.A.M.M.A.'s grok_bo applies stalker damage
+	-- itself (returns at once when no fight runs)
 	RegisterScriptCallback("actor_on_before_hit", actor_on_before_hit)
-	-- real fight boost: health before each hit, registered here (early file name) so it runs before G.A.M.M.A.'s
-	-- grok_bo, which applies stalker damage itself; returns at once when no fight runs
 	RegisterScriptCallback("npc_on_before_hit", revival_system_fight.npc_hit_pre)
 	RegisterScriptCallback("monster_on_before_hit", revival_system_fight.npc_hit_pre)
 	RegisterScriptCallback("on_before_save_input", on_before_save_input)
-	patch_autosave()
-	patch_death_sound()
-	aft.install_pda_mute()
 	RegisterScriptCallback("main_menu_on_init", main_menu_on_init)
 	RegisterScriptCallback("on_key_press", on_key_press)
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)

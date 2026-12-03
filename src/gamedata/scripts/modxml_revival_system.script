@@ -1,4 +1,4 @@
--- Revival System 1.2.0 by Expand
+-- Revival System 1.3.1 by Expand
 -- DXML (part of the modded exes): our own message static in ui\ui_custom_msgs.xml, without shipping that file
 -- (several G.A.M.M.A. mods replace it). The game's "gameplay_notification" (actor_menu.set_msg) is one line of
 -- 630 x 30 without word wrap, so a long message after waking ran past the screen edges (0.6.10, Expand).

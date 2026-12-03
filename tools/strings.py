@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.2.0"
+VERSION = "1.3.1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 

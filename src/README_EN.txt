@@ -1,4 +1,4 @@
-Revival System 1.2.0 by Expand
+Revival System 1.3.1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -63,7 +63,7 @@ What it does:
   Saving is blocked until the talk is over.
 - Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save.
 - Never rescued: deaths caused by an emission or a psi storm, your last Ironman life,
-  or when you wear an artefact that revives you itself (Seraphim).
+  or when another mod has already saved you (for example the Seraphim artefact of Perk-Based Artefacts).
 - Saving is blocked and the HUD is hidden while you are down (also on the black screen of a real death).
   In the game's debug mode the debug menu key works while you are down.
 - Give up: while you lie on the ground, hold G for 2 s to die at once; the death screen says "You gave up."
@@ -137,6 +137,8 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.3.1 - fix: with the Seraphim artefact (Perk-Based Artefacts) on the belt, the artefact revives you again instead of Revival System.
+1.3.0 - works better with other mods that save you from death: Revival System now decides after them (for example the Seraphim artefact); the timed autosave is held back without replacing the game's autosave script. New file zzz_revival_system.script: install both script files.
 1.2.0 - the Sleep Place Editor addon is now part of the mod: MCM tab "Sleep places", with one tab per map; remove the old addon.
 1.1.0 - the backpack left after a rescue decays, can be stolen and bought back from the thief; new stash beacon device (marks the thief on the map); the world sound no longer stays muffled after being knocked down by an explosion; event "revival_system_on_revived" for other mods.
 1.0.3 - the 1.0.2 crash fix now also covers the case where the talk window is already closed but the rescuer is still talking.

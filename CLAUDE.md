@@ -328,6 +328,11 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ## Technical findings
 - **verified** `bind_stalker_ext.actor_on_before_death`: a handler setting `flags.ret_value = false` cancels the death.
+- **verified** (1.3.1, run 20261203-153314) In GAMMA, Perk-Based Artefacts' death handler never runs: G.A.M.M.A. Actor
+  Damage Balancer replaces `perk_based_artefacts.actor_on_before_death` with an empty function and fires the artefact
+  death functions (only Seraphim's) from its own hit handler on a lethal hit; the engine's death follows ~10 ms later.
+  The mod wraps those functions (`aft.wrap_revive_artefacts`) and cancels a death within 12 s after one fired, with no
+  rescue. Deaths that aren't lethal hits through ADB never fire Seraphim: normal rescue.
 - **verified** Vanilla `gamemode_ironman.script` counts the death in `actor_on_before_death` by rewriting
   `death_count` in every save file of the playthrough, and deletes the saves when the limit is reached, even if
   another handler cancels the death. Expand's profile `v31.1 - radiation rework` replaces this file with
@@ -464,6 +469,8 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 ## Files (log tag `[RevivalSystem]`)
 - `src/gamedata/scripts/aaa_revival_system.script`: core (death catch, cause, Ironman, knockdown, wake-up, MCM
   defaults table `DEFAULTS`). Early file name on purpose (runs before GAMMA's damage balancer).
+- `src/gamedata/scripts/zzz_revival_system.script` (1.3.0): late file name on purpose; calls `aaa_revival_system.late_start()`
+  (death handler after every other mod's, wrappers of other scripts' functions). Fallback: the first update registers it.
 - `src/gamedata/scripts/revival_system_fight.script`: rescuer / enemy / savior selection (fight comes in step 2).
 - `src/gamedata/scripts/revival_system_items.script`: step 3, items not kept -> backpack stash (started at the
   blackout of a successful rescue; the core waits for `busy()` before the wake-up).
@@ -822,7 +829,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
     turn hostile. The existing price factor (x0.75-1.25 = 1 - goodwill / 6000) stays. 0.9.12: presets set it (25 / 50 / 100 %).
 
 ## Version
-In `mod.json` (1.0.1 built 2026-12-02: wake-end crash fix (ZoneBench, deferred `finish()`), "Give up" key + hint, see CHANGELOG; Run automatically 2026-12-02 02:40 (run 20261202-023952, profile `Claude Test`, save `claude_test`, live link = 1.0.1 code, Modded Exes 2026.11.21): 7 PASS, 0 FAIL, 0 UNCLEAR, 0 Lua errors. `wake_end` (rescue ends through the camera callback, no fallback), `giveup_hold` (hint "G", still down 1 s into the hold, give-up 2.06 s after the press, reason gave_up), `giveup_press`, `giveup_short` (let go after 1 s: nothing, then "alone"), `giveup_off` (unbound: no hint, key does nothing), `giveup_nohint`, `giveup_test` (test knockdown wakes up). Screenshot: hint at the bottom centre at 1920x1080. Not tested: the ZoneBench engine itself, 4:3, a press during the blackout.; 1.0.0 = first public release 2026-11-26; `versionFiles` lists the readmes, both scripts, the text xml files and `tools/strings.py`).
+In `mod.json` (1.3.1 built 2026-12-03: load-order split (`zzz_revival_system.script`), autosave via `ResetTimeEvent`, Seraphim through ADB's hit path; run automatically in profile `Claude Test` (runs 20261203-150619, -152421, -154012, -154436, -155213, -160651, see CHANGELOG; all 1.3.1 scenarios PASS, 0 Lua errors; base GAMMA profile `G.A.M.M.A` with the installed zip: runs -164218, -165656, -170222, 10 of 10 PASS), not yet tested by Expand. 1.0.1 built 2026-12-02: wake-end crash fix (ZoneBench, deferred `finish()`), "Give up" key + hint, see CHANGELOG; Run automatically 2026-12-02 02:40 (run 20261202-023952, profile `Claude Test`, save `claude_test`, live link = 1.0.1 code, Modded Exes 2026.11.21): 7 PASS, 0 FAIL, 0 UNCLEAR, 0 Lua errors. `wake_end` (rescue ends through the camera callback, no fallback), `giveup_hold` (hint "G", still down 1 s into the hold, give-up 2.06 s after the press, reason gave_up), `giveup_press`, `giveup_short` (let go after 1 s: nothing, then "alone"), `giveup_off` (unbound: no hint, key does nothing), `giveup_nohint`, `giveup_test` (test knockdown wakes up). Screenshot: hint at the bottom centre at 1920x1080. Not tested: the ZoneBench engine itself, 4:3, a press during the blackout.; 1.0.0 = first public release 2026-11-26; `versionFiles` lists the readmes, both scripts, the text xml files and `tools/strings.py`).
 
 ## Sleep Place Editor merged (1.2.0, Expand 2026-12-03)
 - Expand: the editor becomes a tab of Revival System's MCM page; maps as a third row of tabs (Claude's proposal, chosen

@@ -1,0 +1,17 @@
+-- Revival System 1.3.1 by Expand
+-- The late half of the start (1.3.0). Scripts start in file name order and callbacks run in registration order (modded
+-- exes MT-TEST_2026.5.5, GAMMA 0.9.5), so this file name puts the death decision after every other mod's death handler
+-- (Perk-Based Artefacts' Seraphim, Soulslike, ...: when one of them has cancelled the death, Revival System keeps out)
+-- and our wrappers of other scripts' functions after those scripts started. The early half (hit handlers that must run
+-- before G.A.M.M.A. Actor Damage Balancer and grok_bo) stays in aaa_revival_system.script, which holds all the code.
+--
+-- Log tag: [RevivalSystem].
+
+function on_game_start()
+	local core = aaa_revival_system
+	if type(core) == "table" and type(core.late_start) == "function" then
+		core.late_start()
+	else
+		printf("[RevivalSystem] ! aaa_revival_system.late_start missing: install both script files of the same version")
+	end
+end

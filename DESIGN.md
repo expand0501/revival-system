@@ -8,6 +8,7 @@ Labels: **verified** = read in code, **inference** = reasoned, **unknown** = mus
 | File | What |
 |---|---|
 | `scripts/aaa_revival_system.script` | Core: hooks, state machine, save/load. Early name on purpose (see 2.3). Log tag `[RevivalSystem]`. |
+| `scripts/zzz_revival_system.script` | 1.3.0: late name on purpose; its `on_game_start` calls the core's `late_start()` (death handler, wrappers of other scripts' functions), see 2.3. |
 | `scripts/revival_system_fight.script` | Rescuer/enemy selection, calculated fight, real-fight boost and timeout. |
 | `scripts/revival_system_carry.script` | Base choice, backpack + item split, teleport, time skip, bed placement. |
 | `scripts/revival_system_dialog.script` | Dialog text functions, price, debt, goodwill. |
@@ -62,8 +63,11 @@ Labels: **verified** = read in code, **inference** = reasoned, **unknown** = mus
   In addition our `actor_on_before_hit` sets `shit.power = 0` while knocked down. **verified** GAMMA's Actor
   Damage Balancer applies damage itself from `shit.power` in its own `actor_on_before_hit`
   (`grok_actor_damage_balancer.script:720-751`), so this only works when our handler runs first.
-  **verified** base GAMMA's `axr_main` calls handlers in registration order; **inference** scripts start in
-  file-name order, so `aaa_revival_system` registers before `grok_actor_damage_balancer`. Health at 100 % is the
+  **verified** base GAMMA's `axr_main` calls handlers in registration order; **verified** (2026-11-25) scripts start in
+  file-name order, so `aaa_revival_system` registers before `grok_actor_damage_balancer`.
+  1.3.0: only the hit handlers register early. The death decision registers late, from `zzz_revival_system.script`
+  (POST tier where the engine has callback tiers, 2026.10.11+; GAMMA 0.9.5's MT-TEST_2026.5.5 has none), so every
+  other mod that cancels the death has decided first; a cancelled death is left alone. Health at 100 % is the
   safety net if the order is different.
 - **Enemies treat you as dead**: for every enemy in range, `npc:enable_memory_object(db.actor, false)`
   (**verified** works on stalkers and mutants, `script_game_object2.cpp:273`), plus an `on_enemy_eval` handler
