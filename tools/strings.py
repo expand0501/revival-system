@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -1085,6 +1085,8 @@ GAME = {
     "st_revival_system_buy_later": ("Not now.", "Не сейчас."),
     "st_revival_system_buy_wait": ("Come back when you have the money. I won't hold it forever.",
                                    "Приходи, когда будут деньги. Вечно держать не стану."),
+    "st_revival_system_buy_unavailable": ("I can't hand over the backpack. We have no deal.",
+                                          "Не могу отдать рюкзак. Сделка отменяется."),
     "st_revival_system_buy_done": ("Pleasure doing business. It's on the ground, take it.",
                                    "Приятно иметь дело. Рюкзак на земле, забирай."),
     "st_revival_system_stash": ("Backpack: left where you were knocked out", "Рюкзак: оставлен там, где вы упали"),

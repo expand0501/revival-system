@@ -1,4 +1,4 @@
--- Revival System 1.7.1 by Expand: the list of sleep places (where the rescuers carry the player).
+-- Revival System 1.7.2 by Expand: the list of sleep places (where the rescuers carry the player).
 --
 -- Sources, later ones win per place id:
 --   1. [revival_system_places] of configs\misc\revival_system_bases.ltx (the 24 vanilla sleep zones), plus lists other

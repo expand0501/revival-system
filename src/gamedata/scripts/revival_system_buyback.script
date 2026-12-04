@@ -24,7 +24,8 @@ local CH_MIN, CH_MAX = 0.05, 0.90
 local BARGAIN_UP, THREAT_UP = 0.10, 0.25         -- price after a failed bargain / threat (fixed)
 
 local opt = {}
-local armed = {}      -- [npc id] = true: our buy-back dialog is his start dialog now
+local armed = {}      -- [npc id] = the stash record fixed for this offer
+local paid = {}       -- [npc id] = the current payment phrase succeeded
 local steps = nil     -- rank thresholds of game_relations.ltx "rating" (read once)
 
 
@@ -95,19 +96,26 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- the talk
 ------------------------------------------------------------------------------------------------------------------
--- the stash record and theft state of the NPC talked to
+local function detectable(st)
+	return st and (st.signal or opt.buy_nobeacon ~= false)
+end
+
+local function speaker(a, b)
+	return a and b and dialogs.who_is_npc(a, b)
+end
+
+-- Text and actions resolve the same offer, even if another stash becomes eligible mid-conversation.
 local function find(a, b)
-	local npc = a and b and dialogs.who_is_npc(a, b) or nil
-	local id = npc and npc:id()
-	if not id then
+	local npc = speaker(a, b)
+	if not npc then
 		return nil
 	end
-	local list = revival_system_stash.list()
-	for i = 1, #list do
-		local st = list[i].stolen
-		if st and st.id == id then
-			return list[i], st, npc
-		end
+	local id = npc:id()
+	local rec = armed[id]
+	local st = rec and rec.stolen
+	if detectable(st) and st.id == id and npc:alive() and (not st.name or st.name == npc:character_name())
+		and revival_system_stash.is_valid(rec) then
+		return rec, st, npc
 	end
 	return nil
 end
@@ -136,14 +144,23 @@ end
 
 -- texts
 function text_open(a, b)
+	local npc = speaker(a, b)
+	if npc then
+		paid[npc:id()] = nil
+	end
 	local _, st = find(a, b)
-	return tr(st and st.savior and "open_savior" or "open")
+	return tr(st and (st.savior and "open_savior" or "open") or "unavailable")
+end
+
+function text_payment_result(a, b)
+	local npc = speaker(a, b)
+	return tr(npc and paid[npc:id()] and "done" or "unavailable")
 end
 
 function text_price(a, b)
 	local rec, st, o = find(a, b)
 	if not rec then
-		return tr("wait")
+		return tr("unavailable")
 	end
 	return strformat(tr(st.savior and "price_savior" or "price"), price_of(rec, st, o))
 end
@@ -174,8 +191,8 @@ end
 
 -- preconditions
 function not_hostile(a, b)
-	local rec, st = find(a, b)
-	return rec ~= nil and not hostile(st)
+	local _, st = find(a, b)
+	return not hostile(st)
 end
 
 function is_hostile(a, b)
@@ -185,7 +202,8 @@ end
 
 function can_pay(a, b)
 	local rec, st, o = find(a, b)
-	return rec ~= nil and not hostile(st) and db.actor:money() >= price_of(rec, st, o)
+	local actor = db.actor
+	return rec ~= nil and not hostile(st) and actor and actor:money() >= price_of(rec, st, o)
 end
 
 function can_bargain(a, b)
@@ -201,19 +219,21 @@ end
 -- actions
 function on_pay(a, b)
 	local rec, st, o = find(a, b)
-	if not rec or hostile(st) then
+	local actor = db.actor
+	if not rec or hostile(st) or not actor or o:relation(actor) == game_object.enemy then
 		return
 	end
 	local p = price_of(rec, st, o)
-	if revival_system_dialog.pay_to(o, p) then
+	if revival_system_theft.give_back(rec, o, p) then
+		paid[o:id()] = true
 		log("buy-back: %d RU paid to %s for stash %d", p, tostring(st.name), rec.id)
-		revival_system_theft.give_back(rec, o)
+		news_manager.relocate_money(actor, "out", p)
 	end
 end
 
 function on_bargain(a, b)
 	local rec, st, o = find(a, b)
-	if not rec or st.bargain then
+	if not rec or hostile(st) or st.bargain then
 		return
 	end
 	local p = price_of(rec, st, o)
@@ -229,7 +249,7 @@ end
 
 function on_threat(a, b)
 	local rec, st, o = find(a, b)
-	if not rec or st.threat then
+	if not rec or hostile(st) or st.threat then
 		return
 	end
 	local p = price_of(rec, st, o)
@@ -276,21 +296,26 @@ function update(list)
 	end
 	local want = nil
 	for i = 1, #list do
-		local st = list[i].stolen
-		if st and not st.turned and (st.signal or opt.buy_nobeacon ~= false) then
+		local rec = list[i]
+		local st = rec.stolen
+		if detectable(st) and not st.turned then
 			local o = level.object_by_id(st.id)
 			if o and IsStalker(o) and o:alive() and (not st.name or o:character_name() == st.name)
-				and o:relation(actor) ~= game_object.enemy and not IsWounded(o) and not revival_system_dialog.busy_with(st.id) then
+				and o:relation(actor) ~= game_object.enemy and not IsWounded(o) and not revival_system_dialog.busy_with(st.id)
+				and revival_system_stash.is_valid(rec) then
 				want = want or {}
-				want[st.id] = o
+				if not want[st.id] or armed[st.id] == rec then
+					want[st.id] = rec
+				end
 			end
 		end
 	end
 	if want then
-		for id, o in pairs(want) do
-			if not armed[id] and not o:is_talking() then
+		for id, rec in pairs(want) do
+			local o = level.object_by_id(id)
+			if armed[id] ~= rec and o and not o:is_talking() then
 				o:set_start_dialog(DIALOG)
-				armed[id] = true
+				armed[id], paid[id] = rec, nil
 				log("buy-back: %s (%d) offers the backpack", o:character_name(), id)
 			end
 		end
@@ -299,9 +324,9 @@ function update(list)
 		if not (want and want[id]) then
 			local o = level.object_by_id(id)
 			if not o then
-				armed[id] = nil
+				armed[id], paid[id] = nil, nil
 			elseif not o:is_talking() then
-				armed[id] = nil
+				armed[id], paid[id] = nil, nil
 				if o:alive() then
 					revival_system_dialog.restore_start_dialog(o)
 				end
@@ -318,7 +343,7 @@ function set_options(cfg)
 end
 
 local function reset()
-	armed = {}
+	armed, paid = {}, {}
 end
 
 function on_game_start()

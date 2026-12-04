@@ -1,4 +1,4 @@
--- Revival System 1.7.1 by Expand
+-- Revival System 1.7.2 by Expand
 -- The carry as a journey (0.9.0, Expand): the Zone map with the way the rescuers take, and calculated ambushes on it.
 -- Adapted from The Long Road Ahead by Damage_Zedd (MIT License, see LICENSE_The_Long_Road_Ahead.txt; used with the author's
 -- permission): the idea, the pawn and the bootprints, the level bounds, the ambush range and the sneaking chance.
@@ -306,7 +306,7 @@ local LIFE_MIN, LIFE_ADD = 0.2, 0.6
 
 local function condition(w, j, dp, now)
 	local left = max(0, ln(j.S) - ln(j.u))  -- rate x way still to go to the death, before this step
-	local S = j.S * exp(-j.rate * dp)
+	local S = j.d >= j.len and j.F or j.S * exp(-j.rate * dp)
 	j.S = S
 	local to_end = max(1e-6, 1 - j.d / j.len + dp)  -- share of the way left before this step
 	local span, target
@@ -321,7 +321,7 @@ local function condition(w, j, dp, now)
 	end
 	B = max(0.01, B)
 	j.B = B
-	if S < j.u and j.state ~= "event" then
+	if (j.F == 0 or S < j.u) and j.state ~= "event" then
 		j.B = 0
 		j.state, j.t_state = "dying", now
 		w:Say(tr("cond_dead"))
@@ -350,7 +350,9 @@ local function delay(j)
 		local a, b = j.chance(old), j.chance(j.extra)
 		if a and b and b < a then
 			j.F = b
-			j.rate = j.rate + ln(a / max(0.001, b)) / max(0.02, 1 - j.d / j.len)
+			if b > 0 then
+				j.rate = j.rate + (ln(a) - ln(b)) / (1 - j.d / j.len)
+			end
 		end
 		log("road: %d min lost in the fight, survival chance %.0f %% -> %.0f %%", j.delay, (a or 0) * 100, (b or 0) * 100)
 	end
@@ -648,7 +650,7 @@ local function fight(e)
 	-- the calculated fight of the rescue (1.7.0: was a copy here), everybody against everybody
 	fight_lib.versus(R, E)
 	fight_lib.simulate(R, E, ROUNDS)
-	local killed, fell, best = 0, 0, nil
+	local killed, fell, survivors = 0, 0, {}
 	for i = 1, #E do
 		local f = E[i]
 		if f.hp <= 0 then
@@ -677,15 +679,15 @@ local function fight(e)
 				local h = f.obj.health
 				f.obj:set_health_ex(max(min(h, KEEP), h * f.hp / f.hp0))
 			end
-			best = best or f.id
+			survivors[#survivors + 1] = f.id
 		end
 	end
 	J.lost = J.lost + fell
 	log("road: ambush by squad %d, %d of %d enemies killed, %d of %d rescuers lost", e.id, killed, #E, fell, #R)
-	if not best then
+	if #survivors == 0 then
 		return false
 	end
-	J.savior = best
+	J.savior, J.carriers = survivors[1], survivors
 	return true
 end
 
@@ -765,9 +767,10 @@ function begin(c, o)
 		d = 0, t = time_global(), S = 1, u = 1 - random(), rate = 0, chance = o.chance, B = 1, B0 = 1, F = 1, cond_n = 0, t_heart = 0,
 		delay = o.delay or 0, extra = 0, state = "walk", events = {}, next = 1, notes = {}, note = 1, kills = {}, lost = 0, dead = {},
 	}
-	local F = o.chance and max(0.001, min(1, o.chance(0)))
+	local F = o.chance and max(0, min(1, o.chance(0)))
 	if F then
-		J.rate, J.F, J.B, J.B0 = -ln(F), F, max(0.01, F), max(0.01, F)
+		J.rate, J.F = F > 0 and -ln(F) or 0, F
+		J.B, J.B0 = F, F
 		log("survival roll: on the way, chance %.0f %%, drawn %.2f", F * 100, J.u)
 	end
 	local sav = o.savior and level.object_by_id(o.savior)
@@ -781,6 +784,10 @@ function begin(c, o)
 	wnd = RevivalSystemRoad()
 	wnd:Build(J)
 	wnd:Say(tr("start"))
+	if F == 0 then
+		J.S, J.state, J.t_state = 0, "dying", J.t
+		wnd:Say(tr("cond_dead"))
+	end
 	hud:AddDialogToRender(wnd)
 	log("road: journey of %d points, %d squads on the way", #way, #J.events)
 	return true
@@ -796,7 +803,13 @@ function update(now)
 	j.t_begin = j.t_begin or now
 	if now - j.t_begin > j.ms + 18000 + #j.events * 8000 then
 		revival_system_log.err("road: the map did not finish, arriving")
-		return j.res or j.state == "lost" and "lost" or (j.state == "dying" or j.chance and j.S < j.u) and "died" or "done", j
+		if j.state == "lost" or j.res == "lost" then
+			return "lost", j
+		end
+		if j.state == "dying" or j.res == "died" or (j.chance and j.F < j.u) then
+			return "died", j
+		end
+		return "done", j
 	end
 	local st = j.state
 	if st == "event" then

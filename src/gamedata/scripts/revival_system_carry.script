@@ -1,4 +1,4 @@
--- Revival System 1.7.1 by Expand
+-- Revival System 1.7.2 by Expand
 -- Step 4: the rescuers carry the player to a sleep place (off screen, under the black screen of the blackout).
 --
 -- pick()   : the destination. Candidates = the sleep places of revival_system_places.script (built-in ones from

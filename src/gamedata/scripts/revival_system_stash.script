@@ -375,11 +375,15 @@ local function valid(rec)
 	if not (se and se:section_name() == BOX_SECTION) then
 		return false
 	end
-	if rec.stolen then
-		return true
+	local expected = rec.stolen or rec
+	if rec.stolen and expected.gv ~= se.m_game_vertex_id then
+		return false
 	end
 	local p = se.position
-	local dx, dy, dz = p.x - rec.x, p.y - rec.y, p.z - rec.z
+	if not p then
+		return false
+	end
+	local dx, dy, dz = p.x - expected.x, p.y - expected.y, p.z - expected.z
 	return dx * dx + dy * dy + dz * dz <= MOVE_TOL * MOVE_TOL
 end
 

@@ -226,17 +226,35 @@ end
 -- after the theft
 ------------------------------------------------------------------------------------------------------------------
 -- the box lies at x, y, z (lv, gv) again, visible; decay goes on from there.
--- back (1.1.0): bought back: no beacon news, the stash map spot always returns.
-local function drop(rec, x, y, z, lv, gv, why, back)
+-- A buy-back restores the stash map spot and charges only after the box reaches the drop point.
+local function drop(rec, x, y, z, lv, gv, why, buyer, price)
 	local st = rec.stolen
 	local sim = alife()
-	if not (st and sim) then
-		return
+	if not (st and sim and revival_system_stash.is_valid(rec)) then
+		return false
 	end
-	if st.signal then
-		level.map_remove_object_spot(st.id, SPOT)
+	local pos = vector():set(x, y, z)
+	sim:teleport_object(rec.id, gv, lv, pos)
+	local box = sim:object(rec.id)
+	if not (box and box.m_game_vertex_id == gv and box.m_level_vertex_id == lv
+		and box.position:distance_to_sqr(pos) < 0.01) then
+		if box then
+			sim:teleport_object(rec.id, st.gv, st.lv, vector():set(st.x, st.y, st.z))
+		end
+		err("theft: stash %d did not reach its drop point", rec.id)
+		return false
 	end
-	sim:teleport_object(rec.id, gv, lv, vector():set(x, y, z))
+	if buyer then
+		local actor = db.actor
+		local money = actor and actor:money()
+		if money and money >= price then
+			actor:transfer_money(price, buyer)
+		end
+		if not money or actor:money() ~= money - price then
+			sim:teleport_object(rec.id, st.gv, st.lv, vector():set(st.x, st.y, st.z))
+			return false
+		end
+	end
 	sim:set_switch_online(rec.id, true)
 	rec.x, rec.y, rec.z = x, y, z
 	rec.off_h = (tonumber(rec.off_h) or 0) + hours_since(st.t)                       -- stolen time doesn't decay
@@ -245,14 +263,18 @@ local function drop(rec, x, y, z, lv, gv, why, back)
 		rec.beacon, rec.bset = st.charge, st.charge
 	end
 	rec.stolen = nil
-	if st.signal or back then
+	if st.signal then
+		level.map_remove_object_spot(st.id, SPOT)
+	end
+	if st.signal or buyer then
 		level.map_add_object_spot_ser(rec.id, SPOT, game.translate_string("st_revival_system_stash"))
-		if not back then
+		if not buyer then
 			news("st_revival_system_beacon", "st_revival_system_beacon_stopped")
 		end
 	end
 	log("theft: stash %d dropped (%s) at %.1f %.1f %.1f, beacon %s", rec.id, why, x, y, z,
 		st.charge and string.format("%.2f", st.charge) or "none")
+	return true
 end
 
 -- hourly: the box follows the thief, the beacon drains
@@ -389,18 +411,20 @@ function set_options(cfg)
 end
 
 -- 1.1.0 buy-back: the box of a stolen stash lies at the thief's feet (online object o), visible again
-function give_back(rec, o)
-	if not (rec and rec.stolen and o) then
+function give_back(rec, o, price)
+	local st = rec and rec.stolen
+	if not (st and o and o:alive() and o:id() == st.id and type(price) == "number" and price > 0) then
 		return false
 	end
 	local p = o:position()
-	local ok, why = pcall(drop, rec, p.x, p.y, p.z, o:level_vertex_id(), o:game_vertex_id(), "bought back", true)
-	if ok then
+	local ok, returned = pcall(drop, rec, p.x, p.y, p.z, o:level_vertex_id(), o:game_vertex_id(), "bought back", o, price)
+	if not ok then
+		err("theft: stash %s: give back failed: %s", tostring(rec.id), tostring(returned))
+	elseif returned then
 		rec.lvl = level.name()  -- the savior may have carried it to another level
-	else
-		err("theft: stash %s: give back failed: %s", tostring(rec.id), tostring(why))
+		return true
 	end
-	return ok
+	return false
 end
 
 -- game time of the last hourly work (read only; for tests)

@@ -1,4 +1,4 @@
--- Revival System 1.7.1 by Expand
+-- Revival System 1.7.2 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -67,7 +67,6 @@ local MIN_DOWN  = 8000  -- ms on the ground at least before the blackout (or the
 -- most BHS_MAX more: it builds one static every 0.2 s (0.6.10)
 local BHS_QUIET, BHS_MAX = 1500, 10000
 local DEATH_WAIT = 1000 -- ms: a death without a rescue gets its black screen only if the player is really dead by then
-local AF_SAVE_MS = 12000  -- 1.3.1, fixed: Seraphim keeps the player invulnerable 10 s and revives him over ~7 s
 local STATE_VERSION = 1      -- version of the saved state (m_data.revival_system_state: quick revival cooldown)
 
 -- Public event for other mods (1.1.0, asked for SoC-style PDA's "times brought back"): sent once when a revival
@@ -285,8 +284,8 @@ local pending = nil
 local changing_level = false
 -- true while zzz_revival_system's late start has run (reset by every on_game_start of this file, which runs first)
 local late_done = false
--- time_global() when a revive artefact (Seraphim) has just cancelled a death (1.3.1)
-local af_save_t = nil
+local adb_hit_depth = 0
+local seraphim_health = nil
 -- hit marks turned off while down (start_sequence) and what they were before
 local marks, marks_prev = nil, false
 
@@ -806,15 +805,13 @@ local function road_tick(now)
 	end
 	fx.show_black()
 	revival_system_road.stop()
-	local o = s.savior and level.object_by_id(s.savior)
 	if r == "lost" then
 		s.outcome = "road"
 	elseif r == "died" then
 		s.outcome = "luck"
-	elseif o and IsStalker(o) and o:alive() then
-		s.sav_name, s.sav_sec = o:character_name(), o:section()
-	elseif o and not rescue.rescuers_lost(now) then
-		rescue.keep_savior()  -- he died while the map was shown, not in an ambush
+	elseif not rescue.road_savior(res) then
+		s.outcome = "lost"
+		log("road: no living carrier at arrival")
 	end
 	log("road: %s, savior %s", r, tostring(s.savior))
 	if FAILED[s.outcome] then
@@ -1603,16 +1600,12 @@ local function actor_on_before_death(who_id, flags)
 		end
 		return
 	end
-	local af_t = af_save_t
-	if af_t and time_global() - af_t < AF_SAVE_MS then
-		-- 1.3.1: a revive artefact (Seraphim) has just started reviving the player: no rescue, no death
+	if adb_hit_depth > 0 and seraphim_health then
 		flags.ret_value = false
 		local a = db.actor
-		if a and a.health < 0.5 then
-			a:set_health_ex(0.5)  -- what Seraphim's own revival sets
+		if a and a.health <= 0 then
+			a:set_health_ex(seraphim_health)
 		end
-		log("revive artefact is reviving you (%d ms ago): death cancelled, no rescue", time_global() - af_t)
-		-- 1.6.0 (Expand): not counted by Ironman, the player didn't die
 		return
 	end
 	if flags.ret_value == false then
@@ -1757,7 +1750,7 @@ local function actor_on_first_update()
 		late_start()
 	end
 	reorder_death()
-	af_save_t = nil
+	adb_hit_depth, seraphim_health = 0, nil
 	load_settings()
 	wrap_revive_artefacts()  -- after load_settings: its debug line needs the debug option
 	limbs_part.patch_limbs()
@@ -1894,36 +1887,58 @@ function reorder_death()
 	end)
 end
 
--- 1.3.1: revive artefacts of Perk-Based Artefacts (Seraphim). In GAMMA they never reach actor_on_before_death: Actor
--- Damage Balancer empties PBA's death handler and runs the artefacts' death functions from its own hit handler on a
--- lethal hit (verified in grok_actor_damage_balancer.script, GAMMA 0.9.5 and dev2; autotest run 20261203-153314 listed
--- the death handlers: no PBA). So each death function is wrapped once; a call that leaves the death cancelled is
--- remembered, and a death soon after it is cancelled without a rescue while the artefact revives the player.
--- Works the same without ADB (PBA's own death handler calls the same functions) and in any handler order.
-local af_wrappers = {}    -- our wrapper functions (never wrap twice, nor another copy of ours)
+-- ADB applies its calculated damage after Seraphim restores health. Only repair the health write from that hit.
+-- Base GAMMA main and dev2 both call the exported shit_booster for this path.
+local adb_wrapper_installed = false
+local seraphim_wrapper_installed = false
 
-local function af_pass(flags, ...)
-	if type(flags) == "table" and flags.ret_value == false then
-		af_save_t = time_global()
+local function capture_seraphim(actor, before, flags, ...)
+	if flags and flags.ret_value == false and bind_stalker_ext.invulnerable_time ~= before and actor.health > 0 then
+		seraphim_health = actor.health
+	end
+	return ...
+end
+
+local function finish_adb_hit(previous, ...)
+	adb_hit_depth = adb_hit_depth - 1
+	local health = seraphim_health
+	seraphim_health = previous
+	local actor = health and db.actor
+	if actor and actor.health <= 0 then
+		actor:set_health_ex(health)
+		log("revive artefact: restored Seraphim health after the triggering hit")
 	end
 	return ...
 end
 
 function wrap_revive_artefacts()
-	local pba = perk_based_artefacts
+	local adb = rawget(_G, "grok_actor_damage_balancer")
+	local boost = type(adb) == "table" and adb.shit_booster
+	local pba = rawget(_G, "perk_based_artefacts")
 	local fns = type(pba) == "table" and pba.artefact_on_before_death_functions
-	if type(fns) ~= "table" then
+	local seraphim = type(fns) == "table" and fns.af_serofim
+	if type(boost) ~= "function" or type(seraphim) ~= "function" or not bind_stalker_ext then
 		return
 	end
-	for sec, fn in pairs(fns) do
-		if type(fn) == "function" and not af_wrappers[fn] then
-			local w = function(actor, count, ids, names, who_id, flags, ...)
-				return af_pass(flags, fn(actor, count, ids, names, who_id, flags, ...))
+	if not seraphim_wrapper_installed then
+		fns.af_serofim = function(actor, count, ids, names, who_id, flags, ...)
+			if adb_hit_depth == 0 or not actor then
+				return seraphim(actor, count, ids, names, who_id, flags, ...)
 			end
-			af_wrappers[w] = true
-			fns[sec] = w
-			log("revive artefact %s: death function wrapped", tostring(sec))
+			local before = bind_stalker_ext.invulnerable_time
+			return capture_seraphim(actor, before, flags, seraphim(actor, count, ids, names, who_id, flags, ...))
 		end
+		seraphim_wrapper_installed = true
+		log("revive artefact af_serofim: death function wrapped")
+	end
+	if not adb_wrapper_installed then
+		adb.shit_booster = function(...)
+			local previous = seraphim_health
+			seraphim_health = nil
+			adb_hit_depth = adb_hit_depth + 1
+			return finish_adb_hit(previous, boost(...))
+		end
+		adb_wrapper_installed = true
 	end
 end
 

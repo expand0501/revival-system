@@ -1,4 +1,4 @@
--- Revival System 1.7.1 by Expand
+-- Revival System 1.7.2 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -472,6 +472,49 @@ function rescuers_lost(now)
 	s.lost = math.max(s.lost or 0, #s.rescuers)
 	log("every rescuer died after the fight: the rescue is lost")
 	return true
+end
+
+-- Road ambushes may replace the savior with a squadmate outside the original rescue.
+-- Only resolve participants at arrival. A living offline carrier still counts.
+function road_savior(result)
+	local s, sim = seq, alife()
+	local dead = result and result.dead
+	local function take(id)
+		if not id or (dead and dead[id]) then
+			return false
+		end
+		local o = level.object_by_id(id)
+		if o then
+			if not (IsStalker(o) and o:alive()) then
+				return false
+			end
+			s.savior, s.sav_name, s.sav_sec = id, o:character_name(), o:section()
+			return true
+		end
+		local se = sim and sim:object(id)
+		if se and IsStalker(nil, se:clsid()) and se:alive() then
+			s.savior, s.sav_name, s.sav_sec = id, se:character_name(), se:section_name()
+			return true
+		end
+		return false
+	end
+	if take(s.savior) then
+		return true
+	end
+	if result and result.carriers then
+		for i = 1, #result.carriers do
+			if take(result.carriers[i]) then
+				return true
+			end
+		end
+	end
+	for i = 1, #s.rescuers do
+		if take(s.rescuers[i]) then
+			return true
+		end
+	end
+	s.savior, s.sav_name, s.sav_sec = nil, nil, nil
+	return false
 end
 
 -- Every rescuer left lies wounded (0.6.58, Expand: a wounded last rescuer counts as lost), for WOUNDED_MAX: the

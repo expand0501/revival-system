@@ -130,7 +130,7 @@
 				<next>10</next>
 			</phrase>
 			<phrase id="7">
-				<text>st_revival_system_buy_done</text>
+				<script_text>revival_system_buyback.text_payment_result</script_text>
 			</phrase>
 			<phrase id="8">
 				<script_text>revival_system_buyback.text_bargain</script_text>
