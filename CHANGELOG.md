@@ -1,5 +1,6 @@
 # Changelog - Revival System by Expand
 
+- 1.7.3: Energy Drink, UCC Cold Brew Coffee and Tea "The Beak" now count as aid for thirst knockdowns alongside Beard's Tea and water.
 - 1.7.2: Seraphim's protection applies only to the hit that triggers it through Actor Damage Balancer. Later deaths use the normal revival and Ironman rules.
   - The carry checks for a living carrier before arriving, including offline rescuers and ambush replacements. An effective 0% survival chance now always fails on the road.
   - A buy-back offer stays tied to one backpack. The thief charges only after the backpack reaches the drop point. Failed handovers show a failure line.

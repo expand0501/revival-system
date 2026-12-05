@@ -1,4 +1,4 @@
-Revival System 1.7.2 by Expand
+Revival System 1.7.3 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -140,6 +140,7 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.7.3 - Energy Drink, UCC Cold Brew Coffee and Tea "The Beak" now help with thirst knockdowns alongside Beard's Tea and water.
 1.7.2 - Fixed extra protection after Seraphim, carries without a living rescuer, and successful rolls at 0% survival. Buy-back stays tied to the quoted backpack and charges only after it is returned.
 1.7.1 - The status icons, the Minimalist HUD radiation bar and the Identification UI are hidden again while you are down (as before 1.5.0). The death reason on the black screen appears a little later and fades in.
 1.7.0 - "Destroyed head = death" works again (since 1.3.0 a destroyed head was rescued like any death). Code cleanup: one set of default settings, one calculated fight for the rescue and the road, shared price code. Ironman: with MCM "Revival costs a life" off you are rescued on your last life too (the revival is free); with it on there is no rescue on the last life, as before. The survival bar on the map now falls in a straight line (same odds). The old separate "Sleep Place Editor" addon is no longer recognised: remove it if you still have it.

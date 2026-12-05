@@ -855,6 +855,8 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ## Version
 
+1.7.3 (2026-12-06): Energy Drink, UCC Cold Brew Coffee and Tea "The Beak" join Beard's Tea and the existing waters in the fixed thirst-aid list. To check in game, carry one eligible drink and trigger a thirst knockdown with a companion nearby. The rescue should select that drink and consume one use. A knockdown caused by something else does not exercise this list.
+
 1.7.2 (2026-12-05): fixes for Seraphim, road arrival and survival odds, and stolen backpack buy-back. LuaJIT 2.0 compiled all 28 shipped scripts and passed 21 focused checks with mocked engine objects. In-game regression results (isolated `claude_test` at Truck Cemetery, profile `Test Profile`, 1.7.2 live link, Quark 1.5.2 on modded exes 2026.11.21):
 - Run `20261205-004321`: 6 PASS, 1 UNCLEAR, 0 FAIL. Seraphim restored health after both strike and firearm damage. The second lethal event at 9.648 s reached the normal rescue callback. Ironman recorded 0 handler calls, 0 file deaths and 0 in-memory deaths for the artefact revival. A normal road carry and the initial 0% case passed. `road_carrier_gone` was inconclusive because the release helper left the squadless NPC alive.
 - Run `20261205-004917`: 6 PASS, 0 FAIL. With two backpacks on one thief, only the transmitting stash was returned, for one 7000 RU charge. Removing the quoted stash caused a failure reply and zero charge. Ordinary buy-back, the no-beacon option, the saved negotiated price and thief's offer, and theft after save/load all passed.

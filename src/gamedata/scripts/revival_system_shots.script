@@ -1,4 +1,4 @@
--- Revival System 1.7.2 by Expand
+-- Revival System 1.7.3 by Expand
 -- Diagnostics only (MCM "Debug" on): who shoots while the player is down, at what, and why (Expand: enemies started
 -- to shoot at the place where he fell once they saw his companion). Changes nothing in the fight. Started at the fall,
 -- stopped at the wake-up / death / level change; nothing is registered otherwise.
