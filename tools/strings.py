@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -676,8 +676,10 @@ for _c in CAUSES:
                                        w_ru + " Выкл. = смерть от этой причины всегда окончательна.")
     MCM[o("fall_speed_" + _c)] = ("Fall speed (%)", "Скорость падения (%)")
     MCM[o("fall_speed_" + _c) + "_desc"] = (
-        "How fast you collapse to the ground. 100 % = normal speed, lower = slower, higher = faster.",
-        "Как быстро вы падаете на землю. 100 % = обычная скорость, меньше = медленнее, больше = быстрее.")
+        "How fast you collapse to the ground. 100 % = normal speed, lower = slower, higher = faster. "
+        "Executables without camera speed support always use 100 %.",
+        "Как быстро вы падаете на землю. 100 % = обычная скорость, меньше = медленнее, больше = быстрее. "
+        "Движок без поддержки скорости камеры всегда использует 100 %.")
     MCM[o("survive_" + _c)] = ("Survival chance (%)", "Шанс выжить (%)")
     MCM[o("survive_" + _c) + "_desc"] = (
         "Chance to survive a rescue from this cause. Rolled when it is known where you are carried: medicine for the "

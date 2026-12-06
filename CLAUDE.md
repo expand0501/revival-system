@@ -855,6 +855,14 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ## Version
 
+1.7.4 (2026-12-06): severe thirst wins over low satiety if both can drain health (fixed tie-break, shared Hunger and
+Thirst MCM settings). A rescue drink invokes the thirst module once using the selected item's section, including
+companion and virtual aid. Verify thirst-only, hunger-only and mixed falls, both revival paths, one use spent, and a
+missing drink falling back to the normal rescue. Verify a returned stash with a depleted transmitter and a
+charged spare, including a saved theft; next theft should use the spare. The place editor keeps the last complete
+list in places.ltx.bak; inject a close failure and verify recovery of the previous list. Fall speed hints now describe
+the normal-speed fallback. Check these scenarios in game only with launch approval.
+
 1.7.3 (2026-12-06): Energy Drink, UCC Cold Brew Coffee and Tea "The Beak" join Beard's Tea and the existing waters in the fixed thirst-aid list. To check in game, carry one eligible drink and trigger a thirst knockdown with a companion nearby. The rescue should select that drink and consume one use. A knockdown caused by something else does not exercise this list.
 
 1.7.2 (2026-12-05): fixes for Seraphim, road arrival and survival odds, and stolen backpack buy-back. LuaJIT 2.0 compiled all 28 shipped scripts and passed 21 focused checks with mocked engine objects. In-game regression results (isolated `claude_test` at Truck Cemetery, profile `Test Profile`, 1.7.2 live link, Quark 1.5.2 on modded exes 2026.11.21):

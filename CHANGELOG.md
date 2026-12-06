@@ -1,5 +1,11 @@
 # Changelog - Revival System by Expand
 
+- 1.7.4:
+  - Severe thirst takes priority when both hunger and thirst are critical. A rescue drink lowers thirst by its normal amount.
+  - A recovered stash applies the spent charge to the beacon that transmitted, then checks the remaining beacons.
+  - The Sleep Place Editor keeps the previous complete list and reports write or close failures.
+  - The Fall speed hint explains the normal-speed fallback on executables without camera speed support.
+
 - 1.7.3: Energy Drink, UCC Cold Brew Coffee and Tea "The Beak" now count as aid for thirst knockdowns alongside Beard's Tea and water.
 - 1.7.2: Seraphim's protection applies only to the hit that triggers it through Actor Damage Balancer. Later deaths use the normal revival and Ironman rules.
   - The carry checks for a living carrier before arriving, including offline rescuers and ambush replacements. An effective 0% survival chance now always fails on the road.

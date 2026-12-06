@@ -1,4 +1,4 @@
--- Revival System 1.7.3 by Expand
+-- Revival System 1.7.4 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -431,11 +431,12 @@ local function detect_cause(who_id)
 	if psy_h <= 0.05 then return "psy" end
 	if actor.radiation >= 0.3 then return "radiation" end
 	if actor.bleeding > 0 then return "bleeding" end
-	if satiety_of(actor) < 0.2 then return "hunger" end
+	-- Both drains can contribute to the same condition update. Severe thirst wins the tie so a drink can help.
 	if actor_status_thirst and actor_status_thirst.get_water_deprivation
 	and (actor_status_thirst.get_water_deprivation(true) or 0) >= 3 then
-		return "hunger", nil, "thirst"  -- one MCM cause; the third value names the death reason (0.6.22)
+		return "hunger", nil, "thirst"  -- thirst shares the hunger MCM settings
 	end
+	if satiety_of(actor) < 0.2 then return "hunger" end
 	return "other"
 end
 
@@ -604,6 +605,20 @@ local function apply_wake_conditions()
 	limbs_part.restore_limbs(actor, seq and seq.limbs)
 end
 
+local function use_medicine(s)
+	local m = s.meds
+	if not m then
+		return false
+	end
+	if not revival_system_meds.consume(m, s.why == "thirst") then
+		s.meds = nil
+		return false
+	end
+	s.meds_used = m.sec
+	log("medicine used: %s (%s)", m.sec, m.src)
+	return true
+end
+
 local function start_blackout()
 	revival_system_help.clear()
 	hud.hide_hint()
@@ -611,13 +626,8 @@ local function start_blackout()
 	seq.stage = "black"
 	seq.t_stage = time_global()
 	-- medicine for the cause (found in decide()): used now, before the item move (it may be in the backpack list)
-	if seq.meds and not FAILED[seq.outcome] then
-		if revival_system_meds.consume(seq.meds) then
-			seq.meds_used = seq.meds.sec
-			log("medicine used: %s (%s)", seq.meds.sec, seq.meds.src)
-		else
-			seq.meds = nil
-		end
+	if not FAILED[seq.outcome] then
+		use_medicine(seq)
 	end
 	fx.blackout()
 	log("blackout")
@@ -1215,10 +1225,10 @@ end
 -- quick revival on the spot: medicine used, no stash, no carry; the usual wake-up
 local function quick_wake()
 	local s = seq
-	revival_system_help.clear()
-	if revival_system_meds.consume(s.meds) then
-		s.meds_used = s.meds.sec
+	if not use_medicine(s) then
+		return false
 	end
+	revival_system_help.clear()
 	cooldown_start()
 	s.quick_done = true
 	rescue.keep_savior()
@@ -1226,6 +1236,7 @@ local function quick_wake()
 	s.stay = sav and (get_object_story_id(s.savior) == nil or sav:has_info("npcx_is_companion")) or false
 	log("quick revival on the spot (%s)", tostring(s.meds_used))
 	start_wake()
+	return true
 end
 
 -- tick, stage "knock": on the ground (fight, help, finishing, the decision); 1.7.0: the stages of tick() are functions
@@ -1307,9 +1318,7 @@ local function stage_knock(actor, now)
 			if not failed and not seq.decided then
 				rescue.decide()
 			end
-			if seq.quick then
-				quick_wake()
-			else
+			if not (seq.quick and quick_wake()) then
 				start_blackout()
 			end
 		end

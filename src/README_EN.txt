@@ -1,4 +1,4 @@
-Revival System 1.7.3 by Expand
+Revival System 1.7.4 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -140,6 +140,10 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.7.4 - Severe thirst takes priority over hunger and rescue drinks lower thirst. Recovered stashes track the beacon
+that transmitted and check for charged spares. The Sleep Place Editor backs up the previous list as places.ltx.bak.
+The Fall speed hint explains the normal-speed fallback.
+
 1.7.3 - Energy Drink, UCC Cold Brew Coffee and Tea "The Beak" now help with thirst knockdowns alongside Beard's Tea and water.
 1.7.2 - Fixed extra protection after Seraphim, carries without a living rescuer, and successful rolls at 0% survival. Buy-back stays tied to the quoted backpack and charges only after it is returned.
 1.7.1 - The status icons, the Minimalist HUD radiation bar and the Identification UI are hidden again while you are down (as before 1.5.0). The death reason on the black screen appears a little later and fades in.

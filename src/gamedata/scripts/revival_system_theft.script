@@ -163,7 +163,7 @@ local function steal(rec, se_box, thief, g)
 				ch = max(low, ch - loss)
 			end
 		end
-		st.charge = ch
+		st.charge, st.bid = ch, rec.bid
 	end
 	st.signal = ch ~= nil and ch > MARK_MIN
 	rec.stolen = st
@@ -261,6 +261,7 @@ local function drop(rec, x, y, z, lv, gv, why, buyer, price)
 	rec.em = (tonumber(rec.em) or st.em) + max(0, revival_system_stash.emissions() - st.em)  -- nor its emissions
 	if st.charge then
 		rec.beacon, rec.bset = st.charge, st.charge
+		rec.bset_id = st.bid or rec.bid  -- older saved thefts still have the transmitter in rec.bid
 	end
 	rec.stolen = nil
 	if st.signal then

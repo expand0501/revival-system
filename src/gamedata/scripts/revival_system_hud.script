@@ -1,4 +1,4 @@
--- Revival System 1.7.3 by Expand
+-- Revival System 1.7.4 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are

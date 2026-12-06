@@ -1,4 +1,4 @@
--- Revival System 1.7.3 by Expand: the list of sleep places (where the rescuers carry the player).
+-- Revival System 1.7.4 by Expand: the list of sleep places (where the rescuers carry the player).
 --
 -- Sources, later ones win per place id:
 --   1. [revival_system_places] of configs\misc\revival_system_bases.ltx (the 24 vanilla sleep zones), plus lists other
@@ -30,6 +30,8 @@ local SEC      = "revival_system_places"
 local SEC_MAPS = "revival_system_map_names"
 local DIR      = "revival_system"
 local FILE     = "places.ltx"
+local LIST_HEAD = "; Revival System saved sleep places\r\n"
+local LIST_END  = "; End of saved sleep places\r\n"
 local NAME_MAX = 60
 local MAX_GV   = 65535
 
@@ -97,15 +99,27 @@ function user_file()
 	return user_dir() .. FILE
 end
 
--- the player's file (or another file of the same format): {lines, order, maps}
-local function read_file(path)
-	local t = { lines = {}, order = {}, maps = {} }
+local function read_bytes(path)
 	local f = io.open(path, "rb")
 	if not f then
-		return t
+		return nil
 	end
-	local data = f:read("*a") or ""
-	f:close()
+	local data = f:read("*a")
+	local closed = f:close()
+	return closed and data or nil
+end
+
+-- Old lists have neither marker. A new list must have its footer before it can replace the backup.
+local function complete_user_list(data)
+	if not data or data == "" then
+		return false
+	end
+	local prefix = math.min(#data, #LIST_HEAD)
+	return ssub(data, 1, prefix) ~= ssub(LIST_HEAD, 1, prefix) or ssub(data, -#LIST_END) == LIST_END
+end
+
+local function parse_file(data)
+	local t = { lines = {}, order = {}, maps = {} }
 	local sec
 	for line in sgmatch(data .. "\n", "([^\r\n]*)\r?\n") do
 		local c = sfind(line, ";", 1, true)
@@ -138,7 +152,17 @@ local function load_all()
 		read_ltx()
 	end
 	if not user then
-		user = read_file(user_file())
+		local path = user_file()
+		local data = read_bytes(path)
+		if not complete_user_list(data) then
+			data = read_bytes(path .. ".bak")
+			if complete_user_list(data) then
+				err("sleep places: recovered the previous list from %s.bak", path)
+			else
+				data = ""
+			end
+		end
+		user = parse_file(data)
 	end
 end
 
@@ -374,8 +398,7 @@ local function drop(id)
 	recs = nil
 end
 
--- The whole text is built first (only strings go in: a bad key or value is skipped and logged) and only then is the
--- file opened and written in one call, so an error never leaves a half-written or empty list behind.
+-- Build the whole text before opening a file. Bad keys or values are skipped and logged.
 local function list_text(title, override)
 	local out = {
 		"; Revival System by Expand: " .. title,
@@ -411,27 +434,36 @@ local function list_text(title, override)
 	return table.concat(out, "\r\n")
 end
 
--- (os.rename / os.remove are removed by the engine, disable_os_funcs in script_storage.cpp: no temp file swap)
-local function write_list(path, title, override)
-	local text = list_text(title, override)
+local function write_bytes(path, text)
 	local f = io.open(path, "wb")
 	if not f then
 		return false
 	end
 	local ok = f:write(text)
-	f:close()
-	return ok and true or false
+	local closed = f:close()  -- buffered writes can fail here
+	return ok and closed and true or false
 end
 
--- writes the player's file; returns true or false
+-- Keep the previous complete list available if writing the primary file fails.
 function save()
 	load_all()
 	lfs.mkdir(user_dir())
-	local ok = write_list(user_file(), "your sleep places (Sleep Place Editor)", false)
-	if not ok then
-		err("can't write %s", user_file())
+	local path = user_file()
+	local previous = read_bytes(path)
+	local backup_ok = true
+	if complete_user_list(previous) then
+		backup_ok = write_bytes(path .. ".bak", previous)
+	elseif previous == nil and lfs.attributes(path, "mode") then
+		backup_ok = false  -- the current file exists but could not be read
 	end
-	return ok
+	local text = LIST_HEAD .. list_text("your sleep places (Sleep Place Editor)", false) .. LIST_END
+	if backup_ok and write_bytes(path, text) then
+		return true
+	end
+	err("can't save %s (%s)", path, backup_ok and "list write failed" or "could not back up current list")
+	user, recs = nil, nil
+	load_all()
+	return false
 end
 
 -- the wake-up point of place id = pos / heading on map lname (built-in places keep owners and name)
@@ -529,8 +561,8 @@ function export(name)
 	lfs.mkdir(root .. "gamedata\\")
 	lfs.mkdir(root .. "gamedata\\configs\\")
 	lfs.mkdir(dir)
-	local ok = write_list(dir .. "mod_revival_system_bases_" .. name .. ".ltx",
-		"sleep places shared by a player (install this folder as a mod)", true)
+	local ok = write_bytes(dir .. "mod_revival_system_bases_" .. name .. ".ltx",
+		list_text("sleep places shared by a player (install this folder as a mod)", true))
 	if not ok then
 		err("can't write the export to %s", dir)
 		return nil

@@ -1,4 +1,4 @@
--- Revival System 1.7.3 by Expand
+-- Revival System 1.7.4 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).

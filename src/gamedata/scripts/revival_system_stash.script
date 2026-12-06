@@ -402,30 +402,30 @@ local function prune()
 end
 
 -- the fullest beacon in an open stash: the charge a theft starts from (the player may have put one in or taken it out).
--- After a stash comes back from a thief, the charge spent sending (rec.bset) is set on it first.
+-- After a stash comes back from a thief, apply the charge spent sending to its transmitter before comparing.
 local function beacon_seen(rec, box)
 	if rec.stolen then
 		return
 	end
 	local best, bid = nil, nil
+	local spent = tonumber(rec.bset)
+	local transmitter = spent and (rec.bset_id or rec.bid)
 	box:iterate_inventory_box(function(_, it)
 		if it and it:section() == BEACON then
+			local id = it:id()
 			local c = it:condition()
+			if id == transmitter and c > spent then
+				local left = max(0, spent)
+				it:set_condition(left)
+				log("stash %d: beacon %d charge %.3f -> %.3f (spent sending)", rec.id, id, c, left)
+				c = left
+			end
 			if not best or c > best then
-				best, bid = c, it:id()
+				best, bid = c, id
 			end
 		end
 	end)
-	if rec.bset and best then
-		local it = level.object_by_id(bid)
-		local c = min(best, max(0, tonumber(rec.bset) or best))
-		if it and c < best then
-			it:set_condition(c)
-			log("stash %d: beacon %d charge %.3f -> %.3f (spent sending)", rec.id, bid, best, c)
-			best = c
-		end
-	end
-	rec.bset = nil
+	rec.bset, rec.bset_id = nil, nil
 	rec.beacon, rec.bid = best, bid
 end
 

@@ -128,24 +128,40 @@ function find(cause, savior_id, state)
 	return nil
 end
 
+-- Use GAMMA/Anomaly thirst handling without eating another item or dispatching other item-use effects.
+-- The thirst handler reads only section(), including for a drink supplied by a rescuer.
+local function hydrate(sec)
+	local thirst = rawget(_G, "actor_status_thirst")
+	local use = type(thirst) == "table" and thirst.actor_on_item_use
+	local effect = ini_sys:r_float_ex(sec, "eat_thirstiness")
+	if type(use) == "function" and effect and effect < 0 then
+		local ok, why = pcall(use, { section = function() return sec end })
+		if not ok then
+			err("thirst aid %s: %s", sec, tostring(why))
+		end
+	end
+end
+
 -- Uses the medicine up. Returns true when it was used (virtual medicine counts as used).
-function consume(m)
+function consume(m, for_thirst)
 	if not m then
 		return false
 	end
-	if m.src == "virtual" then
-		return true
+	if m.src ~= "virtual" then
+		local item = m.id and level.object_by_id(m.id)
+		local parent = item and item:parent()
+		if not (item and parent and parent:id() == m.owner and item:section() == m.sec) then
+			err("medicine %s is gone from its owner, not used", tostring(m.sec))
+			return false
+		end
+		if utils_item and utils_item.discharge then
+			utils_item.discharge(item, 1)
+		else
+			alife_release(item)
+		end
 	end
-	local item = m.id and level.object_by_id(m.id)
-	local parent = item and item:parent()
-	if not (item and parent and parent:id() == m.owner and item:section() == m.sec) then
-		err("medicine %s is gone from its owner, not used", tostring(m.sec))
-		return false
-	end
-	if utils_item and utils_item.discharge then
-		utils_item.discharge(item, 1)
-	else
-		alife_release(item)
+	if for_thirst then
+		hydrate(m.sec)
 	end
 	return true
 end
