@@ -890,7 +890,7 @@ In `mod.json` (1.7.1, 2026-12-03: `HUD_WINDOWS` back (status icons, Minimalist H
   (no clash with the old addon's `*_editor_*` file). Save key `revival_system_places_go` (old key read when the addon is gone).
 - Old addon still installed: log line + orange note on "Add and share"; it keeps working (API 1), so the player sees
   two editors until it is removed. Its repository / README are not changed yet (public: Expand decides).
-- Version bump done by hand, not with `toolsump.ps1`: its dry run would also have rewritten the historical `(1.1.0)`
+- Version bump done by hand, not with `tools\bump.ps1`: its dry run would also have rewritten the historical `(1.1.0)`
   feature markers in code comments and the 1.1.0 history lines.
 - 1.2.0 built 2026-12-03, run automatically (suite `places`, 10 of 10 PASS), not yet tested by Expand.
 - Test plan (suite `places`, written 2026-12-03): see `tools\autotest\README.md` "Revival System Sleep Place Editor".
