@@ -1,4 +1,4 @@
--- Revival System 1.7.5 by Expand
+-- Revival System 1.7.6 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are
@@ -9,14 +9,13 @@
 
 local floor, max, min = math.floor, math.max, math.min
 
-local NEWS_AWAY = 5000  -- x of the news window while it is moved off screen (it keeps updating there)
+local NEWS_AWAY = 5000  -- x offset of the news window while it is moved off screen (it keeps updating there)
 local MSG_ID = "revival_system_msg"        -- our wrapping message static (modxml_revival_system.script, 0.6.10)
 local REASON_ID = "revival_system_reason"  -- static of the death reason (modxml_revival_system.script, 0.6.11)
 
 -- HUD pieces we hid (shown again at the end), see hide_extras()
 local hidden_statics = {}
 local hidden_news = false
-local news_pos = nil       -- {x, y} of the news window before it was moved off screen (hide_extras)
 -- 1.5.0 (Expand, a modder's review): the callbacks below tell every mod that asks to hide its HUD.
 local hud_down = false     -- revival_system_on_down sent, revival_system_on_up not yet
 -- 1.7.1 (Expand): the three base GAMMA windows are hidden by name again (1.5.0 left them to the callbacks, none of
@@ -201,11 +200,12 @@ function hide_extras()
 	local menu = ActorMenu and ActorMenu.get_messages_menu and ActorMenu.get_messages_menu()
 	local p = menu and menu:GetWndPos()
 	if p then
+		-- 1.7.6: moved by NEWS_AWAY, not to it, so the way back needs no saved position (a same-map load keeps the HUD
+		-- but forgets this script's state: restore_stray_news)
 		if p.x < NEWS_AWAY / 2 then
-			news_pos = { x = p.x, y = p.y }
-			menu:SetWndPos(vector2():set(NEWS_AWAY, p.y))
+			menu:SetWndPos(vector2():set(p.x + NEWS_AWAY, p.y))
 		end
-		hidden_news = true  -- also when a previous rescue's move is still on (news_pos kept)
+		hidden_news = true  -- also when a previous rescue's move is still on
 	end
 	for i = 1, #HUD_WINDOWS do
 		local name = HUD_WINDOWS[i]
@@ -221,15 +221,28 @@ function hide_extras()
 	return n
 end
 
+local function news_back()
+	local menu = ActorMenu and ActorMenu.get_messages_menu and ActorMenu.get_messages_menu()
+	local p = menu and menu:GetWndPos()
+	if p and p.x >= NEWS_AWAY / 2 then
+		menu:SetWndPos(vector2():set(p.x - NEWS_AWAY, p.y))
+		return true
+	end
+	return false
+end
+
 function show_news()
 	if hidden_news then
 		hidden_news = false
-		local menu = ActorMenu and ActorMenu.get_messages_menu and ActorMenu.get_messages_menu()
-		local p = menu and news_pos and menu:GetWndPos()
-		if p and p.x >= NEWS_AWAY / 2 then
-			menu:SetWndPos(vector2():set(news_pos.x, news_pos.y))
-		end
-		news_pos = nil
+		news_back()
+	end
+end
+
+-- 1.7.6: a load (actor_on_first_update, nothing hidden by us): a same-map load keeps the HUD, so a news window still
+-- moved off screen by the session before comes back
+function restore_stray_news()
+	if not hidden_news and news_back() then
+		log("news window was still off screen after a load: moved back")
 	end
 end
 

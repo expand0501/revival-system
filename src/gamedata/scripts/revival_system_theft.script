@@ -1,4 +1,4 @@
--- Revival System 1.1.0 by Expand: stash theft and the transmitting stash beacon.
+-- Revival System 1.7.6 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * Only rescue stashes (revival_system_stash.script records) are stolen, only while the player is far away (the box is
 --   offline). Checked every CHECK_MS real time (Expand's OK); the real work runs once per game hour passed: one roll per
@@ -257,6 +257,12 @@ local function drop(rec, x, y, z, lv, gv, why, buyer, price)
 	end
 	sim:set_switch_online(rec.id, true)
 	rec.x, rec.y, rec.z = x, y, z
+	-- 1.7.6: the thief may have carried it to another level (the "stash gone" line reads rec.lvl at the next theft)
+	local gvx = game_graph():vertex(gv)
+	local lname = gvx and sim:level_name(gvx:level_id())
+	if lname and lname ~= "" then
+		rec.lvl = lname
+	end
 	rec.off_h = (tonumber(rec.off_h) or 0) + hours_since(st.t)                       -- stolen time doesn't decay
 	rec.em = (tonumber(rec.em) or st.em) + max(0, revival_system_stash.emissions() - st.em)  -- nor its emissions
 	if st.charge then
@@ -422,7 +428,6 @@ function give_back(rec, o, price)
 	if not ok then
 		err("theft: stash %s: give back failed: %s", tostring(rec.id), tostring(returned))
 	elseif returned then
-		rec.lvl = level.name()  -- the savior may have carried it to another level
 		return true
 	end
 	return false

@@ -1,4 +1,4 @@
--- Revival System 1.7.5 by Expand
+-- Revival System 1.7.6 by Expand
 -- Diagnostics only (MCM "Debug" on): who shoots while the player is down, at what, and why (Expand: enemies started
 -- to shoot at the place where he fell once they saw his companion). Changes nothing in the fight. Started at the fall,
 -- stopped at the wake-up / death / level change; nothing is registered otherwise.
@@ -151,7 +151,8 @@ local function note_check(obj, enemy, no_memory, r)
 	end
 end
 
--- installed at the first debug knockdown; only passes through while S is nil
+-- installed at the first debug knockdown; only passes through while S is nil. It stays for the session on purpose
+-- (review 2026-12-08: one nil check per call on a debug-only path; unwrapping would break a mod that wrapped it after us)
 local function wrap()
 	if wrapped or not (xr_combat_ignore and xr_combat_ignore.is_enemy) then
 		return

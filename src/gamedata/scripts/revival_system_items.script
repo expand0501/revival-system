@@ -1,4 +1,4 @@
--- Revival System 1.7.5 by Expand
+-- Revival System 1.7.6 by Expand
 -- Step 3 of the build plan: items the player doesn't keep go into a backpack stash at the knockdown spot.
 --
 -- Called by aaa_revival_system.script when a rescue succeeds (start of the blackout, screen black):
@@ -137,7 +137,15 @@ local function step()
 	local box = level.object_by_id(j.box_id)
 	if not box then
 		if time_global() - j.t0 > BOX_TIMEOUT then
-			err("stash box %s did not come online: items stay on the player", tostring(j.box_id))
+			err("stash box %s did not come online: items stay on the player, box released", tostring(j.box_id))
+			-- 1.7.6: no empty box, map spot or stash record left behind for theft and buy-back to act on
+			local id = j.box_id
+			level.map_remove_object_spot(id, MAP_SPOT)
+			revival_system_stash.forget(id)
+			local se = alife_object(id)
+			if se and se:section_name() == BOX_SECTION then
+				alife_release(se)
+			end
 			job = nil
 			return true
 		end

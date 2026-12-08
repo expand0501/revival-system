@@ -1,4 +1,4 @@
--- Revival System 1.7.5 by Expand
+-- Revival System 1.7.6 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -994,8 +994,8 @@ local function black_death(key, vol, music, fade, black_now)
 end
 
 -- The rescue failed (rescuers dead, luck, nobody came): real death, still under the black screen and in silence.
--- The game's Ironman handler already counted this death when it was cancelled, and counts it again now: take the
--- first count back from the save files.
+-- Ironman counts it once: saves.before_real_death() counts it in the save files if this knockdown didn't, or (without
+-- the taken-over vanilla count) takes back the count vanilla's handler made when the death was cancelled.
 die = function()
 	local s = seq
 	local killer = s.killer and level.object_by_id(s.killer)
@@ -1772,6 +1772,8 @@ local function actor_on_first_update()
 		restore_death_ui()
 	elseif hud.news_hidden() then
 		hud.show_extras()
+	else
+		hud.restore_stray_news()  -- 1.7.6: a same-map load within "Hide news after waking"
 	end
 	hud.forget_windows()  -- and the give-up hint: the HUD is a new one
 	set_seq(nil)
@@ -1805,6 +1807,10 @@ local function actor_on_net_destroy()
 	if seq then
 		err("sequence interrupted by level change / exit")
 		cleanup()
+	elseif hud.news_hidden() then
+		-- 1.7.6: a load during the news hold after waking
+		RemoveTimeEvent("revival_system_news", "show")
+		hud.show_news()
 	end
 end
 

@@ -1,6 +1,6 @@
 {
   "name": "Revival System",
-  "version": "1.7.5",
+  "version": "1.7.6",
   "zip": "Revival_System_by_Expand_{version}",
   "versionFiles": [
     "src/README_EN.txt",
@@ -33,6 +33,11 @@
     "src/gamedata/scripts/revival_system_limbs.script",
     "src/gamedata/scripts/revival_system_saves.script",
     "src/gamedata/scripts/revival_system_finish.script",
-    "src/gamedata/scripts/revival_system_rescue.script"
+    "src/gamedata/scripts/revival_system_rescue.script",
+    "src/gamedata/scripts/revival_system_theft.script",
+    "src/gamedata/scripts/revival_system_buyback.script",
+    "src/gamedata/scripts/revival_system_beacon.script",
+    "src/gamedata/scripts/revival_system_meds.script",
+    "src/gamedata/scripts/revival_system_stash.script"
   ]
 }

@@ -1,4 +1,4 @@
--- Revival System 1.7.5 by Expand
+-- Revival System 1.7.6 by Expand
 -- The late half of the start (1.3.0). Scripts start in file name order and callbacks run in registration order (modded
 -- exes MT-TEST_2026.5.5, GAMMA 0.9.5), so this file name puts the death decision after every other mod's death handler
 -- (Perk-Based Artefacts' Seraphim, Soulslike, ...: when one of them has cancelled the death, Revival System keeps out)

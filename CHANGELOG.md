@@ -1,5 +1,12 @@
 # Changelog - Revival System by Expand
 
+- 1.7.6: fixes from the code review of 2026-12-08 (`reports/revival-system-review-2026-12-08.md`, workspace).
+  - Items: when the stash box does not come online within 5 s, the items stay on the player as before, and now the empty box is released, its map spot removed and its stash record dropped (`revival_system_stash.forget`), so theft and buy-back can't act on an empty bag (finding 1).
+  - News window: moved off screen by an offset of 5000 instead of to x = 5000, so the way back needs no saved position. A load during "Hide news after waking" brings it back: `actor_on_net_destroy` shows it and drops the timer, and `actor_on_first_update` moves a window still off screen back (a same-map load keeps the HUD) (finding 4).
+  - Theft: a stolen stash dropped by its thief takes the level of the drop point (`rec.lvl`), so a later theft's "stash gone" line uses the right level (finding 5).
+  - Nits: the comment above `die()` describes the 1.6.0 Ironman count; the debug `is_enemy` wrapper notes why it stays; script headers of theft, buy-back, beacon, meds and stash carry the version (added to `versionFiles`); `CLAUDE.md` lists every script.
+  - Not in this version: the SleepAnimationImSleep compatibility patch (findings 2-3, waits for Expand's OK on its design) and a cap on the way-on-foot search (finding 6, needs a timing first).
+
 - 1.7.5: no gameplay change. The source comments of the beacon, buy-back and theft scripts point to the design notes in their new place (`docs/notes.md`, moved out of `CLAUDE.md`).
 
 - 1.7.4:

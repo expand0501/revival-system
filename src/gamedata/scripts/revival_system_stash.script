@@ -1,4 +1,4 @@
--- Revival System by Expand
+-- Revival System 1.7.6 by Expand
 -- Stash decay (1.1.0): items with a condition lose it while they lie in a rescue stash (the backpack that
 -- revival_system_items.script leaves where the player fell).
 --
@@ -574,6 +574,20 @@ function set_grudge(box_id, g)
 	rec.grudge = g
 	log("stash %d: grudge %s", rec.id, g and string.format("of %s (%s), %s RU", tostring(g.name), tostring(g.id), tostring(g.sum)) or "cleared")
 	return true
+end
+
+-- 1.7.6: drops the record of a box that is being released (the items timeout path of revival_system_items.script)
+function forget(box_id)
+	if scan and scan.rec.id == box_id then
+		RemoveTimeEvent("revival_system_stash", "scan")
+		scan = nil
+	end
+	for i = #stashes, 1, -1 do
+		if stashes[i].id == box_id then
+			table.remove(stashes, i)
+			log("stash %d: released, forgotten", box_id)
+		end
+	end
 end
 
 function emissions()

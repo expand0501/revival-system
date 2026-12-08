@@ -1,4 +1,4 @@
--- Revival System 1.1.0 by Expand: the stash beacon (configs\items\items\items_revival_system.ltx).
+-- Revival System 1.7.6 by Expand (since 1.1.0): the stash beacon (configs\items\items\items_revival_system.ltx).
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Beacon values"):
 -- * Charge = condition. Battery recharge and "Unpack battery" are vanilla (item_device.script; the beacon is listed in
 --   devices.ltx [power_consumption] with 0, 0, 0, so the vanilla device code never drains it).
