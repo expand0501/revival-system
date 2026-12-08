@@ -1,4 +1,4 @@
--- Revival System 1.7.6 by Expand
+-- Revival System 1.7.7 by Expand
 -- Enemies forget the downed player (blinding), and the finishing: the nearest enemy finishes the player off
 -- (a stalker's shot, a mutant's attack) when the rescue is lost (0.6.2 / 0.6.3 / 0.6.13).
 --

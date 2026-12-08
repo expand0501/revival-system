@@ -7,7 +7,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ### Trigger
 - Only deaths from causes enabled in MCM. Cause = tracked from the last hit before death (hit type + who).
-- Deaths caused by an emission / psi storm: never rescued. Other causes while an emission / psi storm is running:
+- Deaths caused by an emission / psi storm: never rescued. A death while sleeping (info `actor_is_sleeping`): never rescued (1.7.7, Expand 2026-12-08: SleepAnimationImSleep can't be interrupted). Other causes while an emission / psi storm is running:
   rescued as usual (if the cause is enabled and everything else fits).
 - Rescuers: companions (always), friendlies, neutrals (MCM chance). Friendlies / neutrals only fight enemies that
   are hostile to them too; companions always fight. No rescuer in range → real death.

@@ -1,4 +1,4 @@
-Revival System 1.7.6 by Expand
+Revival System 1.7.7 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -62,7 +62,7 @@ What it does:
   (talk to him) or lose 400 goodwill; cancelling the task counts as not paying. If he dies, nothing is owed.
   Saving is blocked until the talk is over.
 - Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save.
-- Never rescued: deaths caused by an emission or a psi storm, your last Ironman life (when MCM "Revival costs a life" is on),
+- Never rescued: deaths caused by an emission or a psi storm, deaths while you sleep, your last Ironman life (when MCM "Revival costs a life" is on),
   or when another mod has already saved you (for example the Seraphim artefact of Perk-Based Artefacts).
 - Saving is blocked and the HUD is hidden while you are down (also on the black screen of a real death).
   In the game's debug mode the debug menu key works while you are down.
@@ -140,6 +140,8 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.7.7 - No rescue for a death while you sleep (the sleep animation and the knockdown fought over camera, sound
+and saving, for example with SleepAnimationImSleep).
 1.7.6 - Fixes from a code review: a stash box that never appears is removed (no empty stash for thieves or
 buy-backs), news come back after loading a save right after waking, a stolen stash dropped on another level keeps
 the right level.

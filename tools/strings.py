@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.7.6"
+VERSION = "1.7.7"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -1028,6 +1028,7 @@ GAME = {
                                             "Вы погибли, и никто не смог вас спасти."),
     "st_revival_system_death_event": ("You died in an emission.", "Вы погибли во время Выброса."),
     "st_revival_system_death_event_psi": ("You died in a psi storm.", "Вы погибли во время пси-шторма."),
+    "st_revival_system_death_sleep": ("You died in your sleep.", "Вы погибли во сне."),  # 1.7.7
     "st_revival_system_death_life": ("Your luck ran out.", "Удача от вас отвернулась."),
     "st_revival_system_death_head": ("You took a fatal wound to the head.", "Вы получили смертельное ранение в голову."),
     "st_revival_system_death_head_shot": ("You got shot in the head.", "Вы получили пулю в голову."),  # bullet, 0.6.23

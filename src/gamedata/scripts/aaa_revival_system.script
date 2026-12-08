@@ -1,4 +1,4 @@
--- Revival System 1.7.6 by Expand
+-- Revival System 1.7.7 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -1563,6 +1563,12 @@ local function try_revive(who_id, debug)
 		log("death by emission / psi storm: no rescue")
 		return false, "event"
 	end
+	-- 1.7.7 (Expand, 2026-12-08): no rescue while a sleep is running (vanilla and SleepAnimationImSleep set this info
+	-- from the start of the sleep to its end: a knockdown would overlap the sleep's camera, sound volumes, input and save)
+	if not debug and has_alife_info("actor_is_sleeping") then
+		log("death while sleeping: no rescue")
+		return false, "sleep"
+	end
 	if not (debug or cfg["cause_" .. cause]) then
 		log("cause %s is disabled in MCM", cause)
 		return false, "cause", detail or cause
@@ -1651,7 +1657,7 @@ local function actor_on_before_death(who_id, flags)
 				why = "cause_" .. cause
 			end
 		end
-		if not (why == "nobody" or why == "cause" or why == "event" or why == "life" or (cause and why == "cause_" .. cause)) then
+		if not (why == "nobody" or why == "cause" or why == "event" or why == "life" or why == "sleep" or (cause and why == "cause_" .. cause)) then
 			why = "other"
 		elseif why == "event" then
 			-- 0.6.19 (Expand): own line for a psi storm; both running = the emission (its wave kills outright)

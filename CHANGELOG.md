@@ -1,5 +1,9 @@
 # Changelog - Revival System by Expand
 
+- 1.7.7: no rescue for a death while a sleep is running (Expand, 2026-12-08: review findings 2-3, option "no rescue" instead of a patch of SleepAnimationImSleep).
+  - `try_revive` refuses when the player has the info `actor_is_sleeping` (vanilla and SleepAnimationImSleep set it from the start of the sleep to its end); outcome `sleep`, death screen line "You died in your sleep." (`st_revival_system_death_sleep`). The test key ignores it.
+  - Why: SleepAnimationImSleep has no way to stop a sleep from outside, so a knockdown during its ~20 s animation let it finish in the middle of the knockdown (camera driven every frame, console music and effects volume at 0, input given back, a `save ... - sleep` while down).
+
 - 1.7.6: fixes from the code review of 2026-12-08 (`reports/revival-system-review-2026-12-08.md`, workspace).
   - Items: when the stash box does not come online within 5 s, the items stay on the player as before, and now the empty box is released, its map spot removed and its stash record dropped (`revival_system_stash.forget`), so theft and buy-back can't act on an empty bag (finding 1).
   - News window: moved off screen by an offset of 5000 instead of to x = 5000, so the way back needs no saved position. A load during "Hide news after waking" brings it back: `actor_on_net_destroy` shows it and drops the timer, and `actor_on_first_update` moves a window still off screen back (a same-map load keeps the HUD) (finding 4).
