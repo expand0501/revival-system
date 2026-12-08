@@ -1,5 +1,5 @@
 -- Revival System 1.1.0 by Expand: buying a stolen rescue stash back from its thief.
--- Expand's decisions 2026-12-03 (mods\revival-system\CLAUDE.md, "Stash decay, theft, beacon"):
+-- Expand's decisions 2026-12-03 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * A friendly / neutral thief who is near (online) offers the backpack back in a start dialog (gameplay\
 --   dialogs_revival_system.xml, "revival_system_buyback"): pay, bargain once, threaten once, or come back later. A hostile
 --   thief can't be talked to: kill him and the box lies at his body (revival_system_theft.script).

@@ -1,4 +1,4 @@
-Revival System 1.7.4 by Expand
+Revival System 1.7.5 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -140,6 +140,7 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.7.5 - No gameplay change: source comments point to the new place of the design notes.
 1.7.4 - Severe thirst takes priority over hunger and rescue drinks lower thirst. Recovered stashes track the beacon
 that transmitted and check for charged spares. The Sleep Place Editor backs up the previous list as places.ltx.bak.
 The Fall speed hint explains the normal-speed fallback.

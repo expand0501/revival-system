@@ -1,11 +1,11 @@
--- Revival System 1.7.4 by Expand
+-- Revival System 1.7.5 by Expand
 -- The mod's own debug log (0.6.9, Expand: easier to follow than the shared xray log).
 -- MCM "Debug" on: every debug line goes to appdata\logs\revival_system.log (next to the xray logs), flushed at once
 -- so it can be read while the game runs and survives a crash. One header per game launch; a file above MAX_SIZE is
 -- started anew. Errors always go to the xray log, and to this file too once it is open.
 -- Only used while debugging (lines are written one by one), never in normal play.
 
-local VERSION  = "1.7.4"
+local VERSION  = "1.7.5"
 local TAG      = "[RevivalSystem]"
 local NAME     = "revival_system.log"
 local MAX_SIZE = 2 * 1024 * 1024  -- bytes: an older file this big is replaced at the next launch

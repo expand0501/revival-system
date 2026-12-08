@@ -1,5 +1,7 @@
 # Changelog - Revival System by Expand
 
+- 1.7.5: no gameplay change. The source comments of the beacon, buy-back and theft scripts point to the design notes in their new place (`docs/notes.md`, moved out of `CLAUDE.md`).
+
 - 1.7.4:
   - Severe thirst takes priority when both hunger and thirst are critical. A rescue drink lowers thirst by its normal amount.
   - A recovered stash applies the spent charge to the beacon that transmitted, then checks the remaining beacons.
