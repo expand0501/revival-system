@@ -1,4 +1,4 @@
--- Revival System 1.7.7 by Expand
+-- Revival System 1.7.8 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -306,8 +306,9 @@ function wait_scan(now)
 		fin.blind(sides.enemies[i])  -- skips the mutant sent to attack
 	end
 	-- nobody to help and enemies that aren't fighting anyone: the nearest of them comes to finish the player off as
-	-- soon as he can see (Expand, 0.6.13). The scans go on meanwhile: help that comes before the shot calls him off.
-	if not f and #sides.enemies > 0 and now >= (seq.see_at or 0) and fin.pick("alone", actor) then
+	-- soon as he can see (Expand, 0.6.13; 1.7.8: he sets off at once, see_at holds only his aim). The scans go on
+	-- meanwhile: help that comes before the shot calls him off.
+	if not f and #sides.enemies > 0 and fin.pick("alone", actor) then
 		seq.outcome = "alone"  -- die() needs it if the shot comes
 		log("nobody came in %.1f s and an enemy is free: he comes to finish you", (now - seq.t_start) / 1000)
 		fin.start(now, "alone")

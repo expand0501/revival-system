@@ -1,4 +1,4 @@
--- Revival System 1.7.7 by Expand
+-- Revival System 1.7.8 by Expand
 -- Body Health System limbs through a knockdown: which limbs the knockdown hits hurt (BHS's recieved_damage wrapped),
 -- their health at the knockdown, and what they get at the wake-up (MCM limb_health / limb_other / limb_bone).
 --

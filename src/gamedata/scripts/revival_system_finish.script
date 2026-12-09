@@ -1,4 +1,4 @@
--- Revival System 1.7.7 by Expand
+-- Revival System 1.7.8 by Expand
 -- Enemies forget the downed player (blinding), and the finishing: the nearest enemy finishes the player off
 -- (a stalker's shot, a mutant's attack) when the rescue is lost (0.6.2 / 0.6.3 / 0.6.13).
 --
@@ -232,11 +232,6 @@ function start(now, why)
 	if not (stalkers or mutants) then
 		return
 	end
-	if now < (s.see_at or 0) then
-		s.fin_wait = why  -- the tick starts it once the player can see (0.6.5)
-		return
-	end
-	s.fin_wait = nil
 	local best, best_o, best_d2 = pick(why, actor)
 	if not best then
 		log("finish: no enemy that can finish you (%s)", why)
@@ -246,26 +241,30 @@ function start(now, why)
 	local d = math.sqrt(best_d2)
 	local limit = min(RUN_MAX, RUN_BASE + d / RUN_SPEED * 1000)
 	local mutant = not IsStalker(best_o)
-	s.finish = { id = best, t_end = now + limit, best = d, t_best = now, t0 = now, mutant = mutant }
+	-- 1.7.8: he sets off at once, the time limit counts from the end of the hold (see_at)
+	local t0 = max(now, s.see_at or 0)
+	s.finish = { id = best, t_end = t0 + limit, best = d, t_best = now, t0 = now, mutant = mutant }
 	if mutant then
 		s.finish.aom = (ini_sys:r_float_ex(best_o:section(), "aom_enabled") or 0) > 0
 		if s.finish.aom then
 			limit = limit + FINISH.aom_more
-			s.finish.t_end = now + limit
+			s.finish.t_end = t0 + limit
 		end
 		s.blind[best] = nil
 		best_o:enable_memory_object(actor, true)
 		log("finish: mutant %d (%s) comes to attack you (%.0f m, time limit %.0f s%s)", best, best_o:section(), d,
 			limit / 1000, s.finish.aom and ", attacks on the move" or "")
 	else
-		revival_system_help.set_target(best, vid, "finish")
+		-- 1.7.8: he comes at once (before, he waited until see_at as one of the blinded and wandered off calmly);
+		-- see_at now only holds his aim and shot, so the player still sees him do it (0.6.5)
+		revival_system_help.set_target(best, vid, "finish", s.see_at)
 		log("finish: %d comes to finish you off (%.0f m, time limit %.0f s)", best, d, limit / 1000)
 	end
 end
 
 -- lost fight with every rescuer dead: the winners come to finish the player off (MCM, 0.6.3)
 function lost(now)
-	if seq.outcome == "lost" and not seq.finish and not seq.fin_wait and revival_system_fight.rescuers_alive() == 0 then
+	if seq.outcome == "lost" and not seq.finish and revival_system_fight.rescuers_alive() == 0 then
 		start(now, "lost")
 	end
 end
@@ -496,6 +495,9 @@ local function update_mutant(now, f, o, actor)
 	local near = d <= reach_of(o)
 	if on_me and (near or f.t_reach) then
 		f.t_reach = f.t_reach or now
+		if now < (seq.see_at or 0) then
+			return  -- 1.7.8: it came at once; the last attack waits until the player can see (0.6.5)
+		end
 		if not near or (f.aom and knows) or now - f.t_reach >= FINISH.bite then
 			local wait, snd = bite_sound(o)
 			if not wait then
@@ -513,7 +515,7 @@ local function update_mutant(now, f, o, actor)
 		f.t_nudge = now
 		nudge(o, actor)
 	end
-	if d < f.best - 1 or ((e or ge) and not on_me) then  -- closer, or busy with someone else: not stuck
+	if d < f.best - 1 or ((e or ge) and not on_me) or now < (seq.see_at or 0) then  -- closer, busy or held: not stuck
 		f.best = min(f.best, d)
 		f.t_best = now
 	end
@@ -578,7 +580,7 @@ function update(now)
 	end
 	f.t_aim = nil
 	local d = o:position():distance_to(actor:position())
-	if d < f.best - 1 or o:best_enemy() then  -- closer, or busy fighting: not stuck
+	if d < f.best - 1 or o:best_enemy() or now < (seq.see_at or 0) then  -- closer, busy fighting or held: not stuck
 		f.best = min(f.best, d)
 		f.t_best = now
 	end

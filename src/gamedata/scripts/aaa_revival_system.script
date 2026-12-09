@@ -1,4 +1,4 @@
--- Revival System 1.7.7 by Expand
+-- Revival System 1.7.8 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -1291,10 +1291,6 @@ local function stage_knock(actor, now)
 		end
 	elseif seq.cb then
 		-- fading in, the calculation comes when it is fully black (update_fight)
-	elseif seq.fin_wait then
-		if now >= (seq.see_at or 0) then
-			fin.start(now, seq.fin_wait)
-		end
 	elseif seq.fight == "wait" and seq.finish then
 		-- nobody came, a free enemy comes to finish the player; wait_scan still looks for help (0.6.13)
 		if seq.finish.done then

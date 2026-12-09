@@ -1,5 +1,10 @@
 # Changelog - Revival System by Expand
 
+- 1.7.8: the finisher (Expand's video, 2026-12-09: a merc walked away calmly for ~4 s after the knockdown, then ran up and aimed over the camera).
+  - He sets off at once: `fin.start` no longer waits for `see_at` (the end of the first blink, 3.5 s + fall lag); the "alone" scan picks him on its first pass. `see_at` now only holds his aim and shot (`revival_system_help` hold: he stands over the player in `threat`) and a mutant's last attack; time limit and stuck check count from the end of the hold. `seq.fin_wait` is gone.
+  - Aim: `state_mgr_direction.turn` takes the direction from his feet to `look_position`, so the camera point 0.45 m up came out level with his eyes (debug log: `at you 0`). The look point is moved down by his eye height (`EYE_Y` = 1.6 m, fixed), so he aims from his eyes at the camera.
+  - Reproduce: MCM "Always go down" + debug log, bleed down 5-20 m from one hostile stalker with nobody to help. Before: he walks away for ~4 s, then comes; the shot line says `at you 0`. Now: he comes at once, waits until the eyes open, the gun points down at the camera, `at you 1`.
+
 - 1.7.7: no rescue for a death while a sleep is running (Expand, 2026-12-08: review findings 2-3, option "no rescue" instead of a patch of SleepAnimationImSleep).
   - `try_revive` refuses when the player has the info `actor_is_sleeping` (vanilla and SleepAnimationImSleep set it from the start of the sleep to its end); outcome `sleep`, death screen line "You died in your sleep." (`st_revival_system_death_sleep`). The test key ignores it.
   - Why: SleepAnimationImSleep has no way to stop a sleep from outside, so a knockdown during its ~20 s animation let it finish in the middle of the knockdown (camera driven every frame, console music and effects volume at 0, input given back, a `save ... - sleep` while down).

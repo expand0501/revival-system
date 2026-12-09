@@ -1,4 +1,4 @@
--- Revival System 1.7.7 by Expand
+-- Revival System 1.7.8 by Expand
 -- Medicine for the cause of a knockdown (configs\misc\revival_system_meds.ltx, one list per cause).
 --
 -- find()    : the player's inventory first, then the savior's: a companion's real inventory; any other rescuer has

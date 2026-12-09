@@ -1,4 +1,4 @@
--- Revival System 1.7.7 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
+-- Revival System 1.7.8 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * Only rescue stashes (revival_system_stash.script records) are stolen, only while the player is far away (the box is
 --   offline). Checked every CHECK_MS real time (Expand's OK); the real work runs once per game hour passed: one roll per

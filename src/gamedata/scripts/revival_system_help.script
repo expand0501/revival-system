@@ -94,11 +94,13 @@ local AIM_MIN = 1000     -- ms aiming at least before the shot
 local AIM_MAX = 12000    -- ms: shoots even if the voice line still plays (longest installed line: 9.7 s)
 local SHOT_Y = 0.4       -- m above the player's feet: where he aims on the way / without the camera below
 local CAM_MAX = 2.0      -- m: the camera counts as the player's eyes this close to his feet (0.6.15)
+local EYE_Y = 1.6        -- m: a standing stalker's eyes above his feet (1.7.8, see from_eyes)
 
 local target_id = nil   -- the one NPC that runs to the player (nil = none)
 local target_vid = nil  -- the player's level vertex when the run started
 local mode = "help"     -- "help" / "finish" / "stay" (0.6.41: stands where he is while the player wakes up)
 local phase = nil       -- finish mode: "approach" / "aim" / "fire"
+local hold_until = 0    -- finish mode: time_global before which he doesn't aim (1.7.8: the core's see_at)
 local sent_vid = nil    -- the vertex he was sent to last (debug log)
 local kneeling = false  -- he kneels (0.6.58)
 local spot_dist = nil   -- m from his spot when he started to kneel (debug log)
@@ -179,14 +181,16 @@ function ignore_danger(on)
 	end
 end
 
--- Called by the core script. m: "help" (default), "finish" or "stay".
-function set_target(id, vid, m)
+-- Called by the core script. m: "help" (default), "finish" or "stay". hold: finish mode, time_global before
+-- which he only comes and waits (nil = none).
+function set_target(id, vid, m, hold)
 	ignore_danger(false)
 	sent_vid, ended, here, kneeling = nil, nil, false, false
 	target_id = id
 	target_vid = vid
 	mode = (m == "finish" or m == "stay") and m or "help"
 	phase = mode == "finish" and "approach" or nil
+	hold_until = mode == "finish" and tonumber(hold) or 0
 	end_post_combat(id)
 	end_maneuver(id)
 end
@@ -198,6 +202,7 @@ function clear()
 	target_vid = nil
 	mode = "help"
 	phase = nil
+	hold_until = 0
 end
 
 function target()
@@ -341,6 +346,7 @@ function action_revival_help:initialize()
 	self.kneel = false
 	kneeling = false
 	self.aim = nil
+	self.there = nil
 	self.t_near = nil
 	self.spot_vid, self.spot, self.dest = nil, nil, nil
 	-- interrupted (danger, combat) before the shot: start over; once he fires the core script ends it anyway
@@ -477,6 +483,13 @@ local function camera_aim(apos)
 	return nil
 end
 
+-- 1.7.8 (Expand's video: the finisher's gun pointed over the camera): state_mgr turns him toward look_position from
+-- his feet (state_mgr_direction.turn: look_position - npc:position()), so a point near the ground came out level
+-- with his eyes. The point moved down by his eye height makes that direction the one from his eyes to p.
+local function from_eyes(p)
+	return vector():set(p.x, p.y - EYE_Y, p.z)
+end
+
 function action_revival_help:execute_finish(npc, actor)
 	local apos = actor:position()
 	local aim = self.aim  -- the player can't move while down: computed once per action run
@@ -488,15 +501,25 @@ function action_revival_help:execute_finish(npc, actor)
 	if phase == "approach" then
 		local d2 = npc:position():distance_to_sqr(apos)
 		if d2 > FINISH_DIST * FINISH_DIST then
+			self.there = nil
 			self:move_to(npc, actor, d2 > FINISH_RUN * FINISH_RUN and "assault" or "raid", aim)
 			return
 		end
-		-- there: stop on his own node, aim and say the line
-		self.vid = npc:level_vertex_id()
-		utils_obj.send_to_nearest_accessible_vertex(npc, self.vid, "revival_system_help")
+		-- there: stop on his own node
+		if not self.there then
+			self.there = from_eyes(aim)  -- also where he looks while he holds
+			self.vid = npc:level_vertex_id()
+			utils_obj.send_to_nearest_accessible_vertex(npc, self.vid, "revival_system_help")
+		end
+		if now < hold_until then
+			-- 1.7.8: the player's eyes are still shut (the first blink): he waits over him, gun up
+			state_mgr.set_state(npc, "threat", nil, nil, { look_position = self.there }, { fast_set = true })
+			return
+		end
+		-- aim and say the line
 		phase = "aim"
 		self.t_aim = now
-		aim = camera_aim(apos) or aim
+		aim = from_eyes(camera_aim(apos) or aim)
 		self.aim = aim
 		if xr_sound and xr_sound.set_sound_play then
 			xr_sound.set_sound_play(npc:id(), "kill_wounded")
@@ -580,6 +603,7 @@ function action_revival_help:finalize()
 	self.vid = nil
 	self.kneel = false
 	self.aim = nil
+	self.there = nil
 	action_base.finalize(self)
 end
 
