@@ -98,7 +98,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `src/gamedata/scripts/revival_system_places.script`: the sleep place list (ltx, shared lists, player file),
   editing API (`API` = 1, still checked by the old addon), export, game vertex lookup for map + position.
 - `src/gamedata/scripts/revival_system_editor.script` (1.2.0): the Sleep Place Editor, merged from the addon
-  `mods\revival-system-sleep-place-editor` (read its `CLAUDE.md` "Technical notes": every MCM crash rule there still
+  `D:\Claude Mods\_retired-mods\revival-system-sleep-place-editor` (read its `CLAUDE.md` "Technical notes": every MCM crash rule there still
   applies). MCM tab "Sleep places" = `mcm_tab()`, called from `revival_system_mcm.on_mcm_load`.
 - `src/gamedata/configs/misc/revival_system_bases.ltx`: `[revival_system_places]` (24 built-in places, owners
   auto), `[revival_system_map_names]`, Brain Scorcher levels.
