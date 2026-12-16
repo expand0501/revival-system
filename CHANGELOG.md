@@ -1,5 +1,10 @@
 # Changelog - Revival System by Expand
 
+- 1.7.9: fixed a crash when the player pays the rescuer or pays back a debt (player report, 2026-12-16).
+  - `LUA error: ! No such operator [__eq] defined in class [game_object]`, `dialogs.script(1377) : relocate_money`. Base GAMMA's `dialogs.script` (Darkasleif's Stop Selling Documents, 0.9.5.1 and `dev2`) compares `victim == db.actor` there; the engine defines no `==` for game objects.
+  - `revival_system_dialog.pay_to` transfers the money itself (`actor:transfer_money`) and shows the news line with `news_manager.relocate_money`, as the stash buy-back does.
+  - Reproduce: GAMMA's `dialogs.script` must win (not UDE or Companions Don't Die Reworked); get rescued by a neutral, choose to pay. Before: crash. Now: the money goes to the rescuer. The same with a debt paid later.
+
 - 1.7.8: the finisher (Expand's video, 2026-12-09: a merc walked away calmly for ~4 s after the knockdown, then ran up and aimed over the camera).
   - He sets off at once: `fin.start` no longer waits for `see_at` (the end of the first blink, 3.5 s + fall lag); the "alone" scan picks him on its first pass. `see_at` now only holds his aim and shot (`revival_system_help` hold: he stands over the player in `threat`) and a mutant's last attack; time limit and stuck check count from the end of the hold. `seq.fin_wait` is gone.
   - Aim: `state_mgr_direction.turn` takes the direction from his feet to `look_position`, so the camera point 0.45 m up came out level with his eyes (debug log: `at you 0`). The look point is moved down by his eye height (`EYE_Y` = 1.6 m, fixed), so he aims from his eyes at the camera.
