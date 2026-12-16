@@ -245,7 +245,7 @@ Moved from `CLAUDE.md` on 2026-12-08. Read only the section the task needs; the 
   mutant winner comes and attacks (its own AI, memory of the actor back on; MCM). 0.6.4 (Expand): the calculated
   rest of a real fight happens under a black screen, then the player sees what follows; the savior kneels and says
   the "heal wounded" line before the blackout.
-- 0.6.57 (Expand): every death gets the mod's full black screen, whatever the MCM settings ("Enable rescues" off too).
+- 0.6.57 (Expand): every death gets the mod's full black screen, whatever the MCM settings ("Enable rescues" off too). Since 1.8.0 MCM `death_black` (default on) turns it off, except when the screen is black already.
   The savior kneels close to the camera, in view. Every rescuer left wounded with nobody else = rescue lost. Danger is ignored until
   the blackout (grenades, enemies, wounds still win).
 - The savior runs to the player and kneels (generic scheme `revival_system_help`). Every risk handled: combat /

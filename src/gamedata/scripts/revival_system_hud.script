@@ -1,4 +1,4 @@
--- Revival System 1.7.9 by Expand
+-- Revival System 1.8.0 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are
@@ -545,21 +545,25 @@ end
 
 -- the black layer fx.BLINK.death_text s after the black screen started (its fade is over: no tracers over it), the
 -- reason on it fx.BLINK.reason_delay s after (0.6.26, Expand; 1.7.1: 0.8 s, was with the layer at 0.2 s), each only
--- if he died by then
-function reason_later(key)
+-- if he died by then. clear (1.8.0, MCM "Black screen on death" off): the reason only, no layer
+function reason_later(key, clear)
 	RemoveTimeEvent("revival_system_reason", "black")
-	CreateTimeEvent("revival_system_reason", "black", fx.BLINK.death_text, function()
-		local a = db.actor
-		if a and not a:alive() then
-			fx.show_black()
-		end
-		return true
-	end)
+	if not clear then
+		CreateTimeEvent("revival_system_reason", "black", fx.BLINK.death_text, function()
+			local a = db.actor
+			if a and not a:alive() then
+				fx.show_black()
+			end
+			return true
+		end)
+	end
 	RemoveTimeEvent("revival_system_reason", "show")
 	CreateTimeEvent("revival_system_reason", "show", fx.BLINK.reason_delay, function()
 		local a = db.actor
 		if a and not a:alive() then
-			fx.show_black()
+			if not clear then
+				fx.show_black()
+			end
 			reason(key)
 		end
 		return true

@@ -1,5 +1,10 @@
 # Changelog - Revival System by Expand
 
+- 1.8.0: MCM "Black screen on death" (`screen/death_black`, default on; a player's request, Expand 2026-12-16).
+  - Off: no black screen and no silence for a death without a rescue, a destroyed head (Body Health System), giving up and being finished off (stalker or mutant). The HUD stays hidden and the death reason is shown on its own static instead of the black layer (`clear_death`, `hud.reason_later(key, true)`).
+  - Unchanged: a death while the screen is black already (blackout, carry, calculated fight) stays black; successful rescues keep their blackout.
+  - The modded exes' first-person death (`first_person_death on`) has its own slow fade to black; the mod does not touch it.
+
 - 1.7.9: fixed a crash when the player pays the rescuer or pays back a debt (player report, 2026-12-16).
   - `LUA error: ! No such operator [__eq] defined in class [game_object]`, `dialogs.script(1377) : relocate_money`. Base GAMMA's `dialogs.script` (Darkasleif's Stop Selling Documents, 0.9.5.1 and `dev2`) compares `victim == db.actor` there; the engine defines no `==` for game objects.
   - `revival_system_dialog.pay_to` transfers the money itself (`actor:transfer_money`) and shows the news line with `news_manager.relocate_money`, as the stash buy-back does.

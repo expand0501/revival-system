@@ -58,7 +58,7 @@ It's not a free second life: rescuers can lose the fight, enemies can come to fi
 - Ironman: whether a revival costs one of your lives is up to you ("Revival costs a life", MCM configurable).
 
 ## 10. Death screen
-- Every real death fades to full black and silence and shows **why there was no rescue** (nobody came, rescuers lost, finished off, didn't survive the carry ...). "GAME OVER" and "Press Space to continue" are hidden. "Show why you died", "Hide 'GAME OVER'" and "Hide 'Press Space to continue'" are MCM configurable on the "Screen" tab.
+- Every real death fades to full black and silence and shows **why there was no rescue** (nobody came, rescuers lost, finished off, didn't survive the carry ...). "GAME OVER" and "Press Space to continue" are hidden. "Black screen on death", "Show why you died", "Hide 'GAME OVER'" and "Hide 'Press Space to continue'" are MCM configurable on the "Screen" tab.
 
 ## Install / remove
 - **Requires** Anomaly 1.5.3 with the modded exes, which G.A.M.M.A. includes. MCM is optional; without it the defaults are used. Install with Mod Organizer 2, anywhere in the load order.

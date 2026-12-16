@@ -1,4 +1,4 @@
--- Revival System 1.7.9 by Expand
+-- Revival System 1.8.0 by Expand
 -- Enemies forget the downed player (blinding), and the finishing: the nearest enemy finishes the player off
 -- (a stalker's shot, a mutant's attack) when the rescue is lost (0.6.2 / 0.6.3 / 0.6.13).
 --
@@ -349,16 +349,18 @@ local function kill(fmt, ...)
 end
 
 -- the shot is heard now: the screen goes black with it (0.2 s fade), the death follows FINISH.after_shot later
--- (a mutant's attack sound: the same, the death after "wait" ms)
+-- (a mutant's attack sound: the same, the death after "wait" ms). MCM "Black screen on death" off (1.8.0): no black
 local function shot(f, now, msg, wait)
 	unhook_shot()
 	f.t_kill = now + (wait or FINISH.after_shot)
 	f.kill_msg = msg
-	f.black = true
-	f.t_black = now
-	level.remove_pp_effector(fx.SHOT_PP)
-	level.add_pp_effector(fx.BLINK.death_pp, fx.SHOT_PP, false)
-	log("finish: %s, black screen", f.mutant and "attack sound" or "shot")
+	if cfg.death_black then
+		f.black = true
+		f.t_black = now
+		level.remove_pp_effector(fx.SHOT_PP)
+		level.add_pp_effector(fx.BLINK.death_pp, fx.SHOT_PP, false)
+	end
+	log("finish: %s%s", f.mutant and "attack sound" or "shot", f.black and ", black screen" or "")
 end
 
 local shot_sound  -- below

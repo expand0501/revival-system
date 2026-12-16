@@ -1,4 +1,4 @@
--- Revival System 1.7.9 by Expand
+-- Revival System 1.8.0 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -150,6 +150,7 @@ local DEFAULTS = {
 	black_time      = 3,     -- s of full black after the carry, before the wake-up
 	news_hide       = 10,    -- s the news window stays hidden after waking (old news expire meanwhile)
 	death_reason    = true,  -- a real death shows why there was no rescue (0.6.11)
+	death_black     = true,  -- a real death: black screen and silence; off = the world stays seen and heard (1.8.0)
 	hide_continue   = true,  -- no blinking "Press Space to continue" on the death screen (0.6.16, read by modxml)
 	hide_game_over  = true,  -- no red "GAME OVER" title on the death screen (0.6.18, read by modxml)
 	head_death      = true,  -- Body Health System head at 0: no rescue, instant black and silence (0.6.16)
@@ -242,7 +243,7 @@ local TAB = {
 	items = "items", keep_list = "items", keep_meds = "items", keep_food = "items", keep_ammo = "items",
 	keep_belt = "items", keep_mags = "items", head_death = "causes",
 	dark = "screen", pale = "screen", black_time = "screen", msg_time = "screen", news_hide = "screen",  -- 0.8.1
-	death_reason = "screen", hide_game_over = "screen", hide_continue = "screen",
+	death_reason = "screen", death_black = "screen", hide_game_over = "screen", hide_continue = "screen",
 	pay_dialog = "payment", pay_preset = "payment", pay_price = "payment", pay_goodwill = "payment", pay_hours = "payment", pay_cancel = "payment",
 	pay_interest = "payment",  -- 0.9.11
 	talk_look = "payment",  -- 0.9.15
@@ -993,6 +994,15 @@ local function black_death(key, vol, music, fade, black_now)
 	hud.reason_later(key)
 end
 
+-- MCM "Black screen on death" off (1.8.0, Expand): the game's own death, seen and heard; only the HUD stays hidden and
+-- the reason is shown (its custom static, no black layer). A screen that is black already never comes here (die).
+local function clear_death(key)
+	log("black screen on death is off: the world stays visible")
+	hud.hide_extras()
+	death_ui_hidden = true
+	hud.reason_later(key, true)
+end
+
 -- The rescue failed (rescuers dead, luck, nobody came): real death, still under the black screen and in silence.
 -- Ironman counts it once: saves.before_real_death() counts it in the save files if this knockdown didn't, or (without
 -- the taken-over vanilla count) takes back the count vanilla's handler made when the death was cancelled.
@@ -1027,7 +1037,11 @@ die = function()
 		key = (key == "alone" and "alone_" or "") .. (f.mutant and "mutant" or "finished")
 	end
 	-- black since the shot (0.6.35): that effect stays
-	black_death(key, vol, music, fade, f and f.black)
+	if fade and not cfg.death_black and not (f and f.black) then
+		clear_death(key)
+	else
+		black_death(key, vol, music, fade, f and f.black)
+	end
 	allow_death = true
 	actor:kill(killer or actor)
 	watch_death("a failed rescue")
@@ -1092,7 +1106,12 @@ local function head_death()
 	log("head destroyed (Body Health System): no rescue, instant death")
 	-- 0.6.23 (Expand): a bullet as the last hit (BHS takes the head down on its update right after it) = "shot"
 	local shot = time_global() - hit_t <= HIT_WINDOW and hit_type == hit.fire_wound
-	black_death(shot and "head_shot" or "head", fx.real_volume(), fx.music_volume())
+	local key = shot and "head_shot" or "head"
+	if cfg.death_black then
+		black_death(key, fx.real_volume(), fx.music_volume())
+	else
+		clear_death(key)
+	end
 	watch_death("the head death")
 end
 
@@ -1641,7 +1660,7 @@ local function actor_on_before_death(who_id, flags)
 		end
 		-- a mod registered after us (a later file name, a handler added at runtime) may still save the player: the
 		-- screen only once he is dead.
-		-- 0.6.58 (Expand): every death gets the mod's black screen and silence, whatever the MCM settings.
+		-- 0.6.58 (Expand): every death gets the mod's black screen and silence (1.8.0: unless MCM "death_black" is off).
 		-- 0.6.18: every death screen gets a line ("GAME OVER" may be hidden): rescues off = "other"
 		-- 0.6.58 (Expand): rescues off: the real cause too ("other" = unknown: "You died.")
 		if why == "disabled" and db.actor then
@@ -1672,8 +1691,12 @@ local function actor_on_before_death(who_id, flags)
 			if a:alive() then
 				return time_global() - t >= DEATH_WAIT
 			end
-			log("death without a rescue (%s): black screen", why)
-			black_death(why, vol, music, true)
+			log("death without a rescue (%s)", why)
+			if cfg.death_black then
+				black_death(why, vol, music, true)
+			else
+				clear_death(why)
+			end
 			return true
 		end)
 	end

@@ -163,6 +163,7 @@ function on_mcm_load()
 				{ id = "black_time", type = "track", val = 2, min = 1, max = 20, step = 1 },
 				{ id = "msg_time", type = "track", val = 2, min = 3, max = 60, step = 1 },
 				{ id = "news_hide", type = "track", val = 2, min = 0, max = 60, step = 1 },
+				{ id = "death_black", type = "check", val = 1 },  -- 1.8.0 (a player's request)
 				{ id = "death_reason", type = "check", val = 1 },
 				{ id = "hide_game_over", type = "check", val = 1 },  -- 0.6.18 (Expand)
 				{ id = "hide_continue", type = "check", val = 1 },  -- 0.6.16 (Expand)

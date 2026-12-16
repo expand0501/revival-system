@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.7.9"
+VERSION = "1.8.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -24,7 +24,7 @@ for _c in CAUSES:
     for _p in ("cause_", "fall_speed_", "survive_", "quick_"):
         TAB[_p + _c] = "causes"
 TAB["head_death"] = "causes"
-for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "death_reason", "hide_game_over", "hide_continue"):
+for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "death_black", "death_reason", "hide_game_over", "hide_continue"):
     TAB[_o] = "screen"
 for _o in ("pay_dialog", "talk_look", "pay_preset", "pay_price", "pay_goodwill", "pay_hours", "pay_interest", "pay_cancel"):
     TAB[_o] = "payment"
@@ -444,6 +444,14 @@ MCM = {
         "the carry runs out unseen. They stay in the PDA. 0 = off.",
         "Скрывает новости и сообщения о заданиях на это время после пробуждения, чтобы гора обновлений заданий после "
         "переноса прошла незаметно. В КПК они остаются. 0 = выкл."),
+    o("death_black"): ("Black screen on death", "Чёрный экран при смерти"),
+    o("death_black") + "_desc": (
+        "When you die for real, the screen goes black and silent. Off: you keep seeing and hearing the world. A death "
+        "after you have already blacked out (your rescuers were killed, you did not survive the carry) stays black. "
+        "The game's own first-person death may still darken the screen slowly.",
+        "Когда вы погибаете по-настоящему, экран становится чёрным, а звук пропадает. Выкл.: вы продолжаете видеть и "
+        "слышать мир. Если вы уже потеряли сознание (спасатели погибли, вы не пережили дорогу), экран остаётся чёрным. "
+        "Собственная смерть от первого лица в игре всё равно может медленно затемнять экран."),
     o("death_reason"): ("Show why you died", "Показать причину смерти"),
     o("death_reason") + "_desc": (
         "When you die for real, a line in the middle of the screen tells why there was no rescue: nobody came, your "

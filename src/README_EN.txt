@@ -1,4 +1,4 @@
-Revival System 1.7.9 by Expand
+Revival System 1.8.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -140,6 +140,8 @@ Credits:
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.8.0 - New MCM option "Black screen on death" (tab Screen, on by default). Off: you keep seeing and hearing the world when you die.
+A death after you have already blacked out stays black.
 1.7.9 - Fixed a crash when paying the rescuer or paying back a debt ("No such operator [__eq]", dialogs.script).
 1.7.8 - An enemy who comes to finish you off sets off at once instead of walking away calmly for a few seconds
 (he still waits for your eyes to open before he shoots), and he aims his gun at you, not over your head.
