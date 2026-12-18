@@ -443,3 +443,13 @@ Moved from `CLAUDE.md` on 2026-12-08. Read only the section the task needs; the 
   Rerun 20261203-134655 (`-Isolated`, same setup, 2 min): `ed_go_level` PASS (6 checks): Truck Cemetery -> Agroprom, player 0.50 m
   from `agr_army_sleep_id`'s wake-up point 4 s after the runner resumed (limit 1 m; **inference**: the 0.47 m sideways offset is
   movement after the placement, not a wrong target), 0 Lua errors, 0 FATAL. With that all 10 `places` scenarios have passed.
+
+## Quiet anomalies (1.9.0, moved from CLAUDE.md 2026-12-18)
+
+- `revival_system_zones.start(pos)` at the knockdown disables the enabled anomalies within 30 m (**fixed**; one scan,
+  Expand's OK) and replays their idle particles; `stop()` (core `stop_parts`, same-level carry, first update) enables
+  them again. MCM `screen/quiet_zones` (default on).
+- Own `save_state` / `load_state` (`m_data.revival_system_zones`, `v`): ids still off are saved and fixed after load;
+  MCM button `screen/zones_reset` (`button(ui)`) does it on demand.
+- Only our own ids, never all disabled zones: Dynamic Anomalies, `bind_anomaly_field` and quest effects switch zones
+  off on purpose.
