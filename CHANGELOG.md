@@ -1,5 +1,8 @@
 # Changelog - Revival System by Expand
 
+- 1.9.6: D.O.G.M.A's compass stays hidden while the player is down.
+  - HUD: `zzzz_dogma_gui_compass_05_hud` (the compass's HUD dialog) joins `HUD_WINDOWS`: hidden by name every tick while down, shown again at the wake-up, only when that mod is loaded. It follows only its own key / MCM state, never `main_hud_shown()`, so nothing hid it (Expand's screenshot). Autotest: `hud_windows` checks it too.
+
 - 1.9.5: nits 3-5 of the third code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.3.md`) and the way-on-foot timing.
   - Dialog: the tick of a payment dialog whose player is dead or missing ends it through `finish()` (cleanup only: no debt, no goodwill loss) instead of only clearing `cur`.
   - Comments only: the zones header says "since 1.9.0"; the `tick` comment names the modded exes' queue (accepts either return value; `return false` kept).

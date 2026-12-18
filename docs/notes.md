@@ -332,7 +332,7 @@ Moved from `CLAUDE.md` on 2026-12-08. Read only the section the task needs; the 
   in `v31.1 - radiation rework`) replaces `actor_status.main_hud_shown` with `return true`. `DoRenderDialogs` skips
   hidden dialogs, so since 0.1.4 the window itself was hidden while down. Same for G.A.M.M.A. Minimalist HUD's radiation bar
   (`ui_sidhud_mcm.HUD`: its Update always calls `self.dialog:Show(true)`), since 0.1.5 (`HUD_WINDOWS`), and Identification UI
-  (`factionID_hud_mcm.HUD`) since 0.2.2. 1.5.0 (B5, Expand): `HUD_WINDOWS` removed (back in 1.7.1, Expand 2026-12-03); those mods may hide themselves on the
+  (`factionID_hud_mcm.HUD`) since 0.2.2, D.O.G.M.A's compass (`zzzz_dogma_gui_compass_05_hud.HUD`, follows only its own key state) since 1.9.6. 1.5.0 (B5, Expand): `HUD_WINDOWS` removed (back in 1.7.1, Expand 2026-12-03); those mods may hide themselves on the
   callbacks `revival_system_on_down` / `revival_system_on_up` (`revival_system_hud.script` `send_down` / `send_up`); disguise meter = custom static `bar_disguise`. "Cur: 92" top left = Simple FPS Monitor.
 - **verified** `show_indicators(false)` in `start_sequence` also turns on the engine's runtime god mode
   (`AF_GODMODE_RT`, see `reference\notes.md` "Damage and hits"): while down no hit reaches the player. Every path

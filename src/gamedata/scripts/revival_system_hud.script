@@ -1,4 +1,4 @@
--- Revival System 1.9.5 by Expand
+-- Revival System 1.9.6 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are
@@ -25,7 +25,9 @@ local hud_down = false     -- revival_system_on_down sent, revival_system_on_up 
 --   Icons Always Shown" replaces that check with "always".
 -- * ui_sidhud_mcm: G.A.M.M.A. Minimalist HUD's radiation bar (bottom left); its Update always shows it.
 -- * factionID_hud_mcm: Identification UI (faction icon over the NPC you look at); it never checks the HUD state.
-local HUD_WINDOWS = { "actor_status", "ui_sidhud_mcm", "factionID_hud_mcm" }
+-- * zzzz_dogma_gui_compass_05_hud: D.O.G.M.A's compass (bottom of the screen); it follows only its own key / MCM state,
+--   not main_hud_shown() (1.9.6, Expand: it showed while down).
+local HUD_WINDOWS = { "actor_status", "ui_sidhud_mcm", "factionID_hud_mcm", "zzzz_dogma_gui_compass_05_hud" }
 local hidden_windows = {}  -- module name -> true: hidden by us, shown again at the end
 
 -- Body Health System custom statics (zzz_player_injuries.script HUDUpdate / ParamBar), each also with the "_43" /

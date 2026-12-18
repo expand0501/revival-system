@@ -1,4 +1,4 @@
-Revival System 1.9.5 by Expand
+Revival System 1.9.6 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -145,6 +145,7 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.9.6 - D.O.G.M.A's compass is hidden while you are down and comes back after the wake-up.
 1.9.5 - Small fixes: a payment dialog whose player is dead now ends cleanly. No other change in play.
 1.9.4 - New MCM option "Fight on the savior's way" (tab Rescue, 20 s): a fight that starts again on the savior's way to
 you really plays out for that long (it was calculated at once). A thief's asking price and beacon now count what was in
