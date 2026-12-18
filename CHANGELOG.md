@@ -1,5 +1,8 @@
 # Changelog - Revival System by Expand
 
+- 1.9.3: nit 3 of the second code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.1.md`).
+  - Core: a Lua error in a stage of the knockdown tick no longer repeats every 500 ms with the player down and input off: the rescue ends as a failed one (real death; a debug test only ends). If that death fails too, `watch_death` gives screen, sound and input back (`tick_failed`, `pcall` around the stage).
+
 - 1.9.2: fixes from the second code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.1.md`, findings 1-2).
   - Real fight: when only offline rescuers are left and enemies are still near, the fight is lost once the ground-time or no-hits timer runs out (Expand: "count it as lost"). 1.9.1 sent it to the calculation, which sees online fighters only and called it a rescue without a fight (`revival_system_rescue.update_fight`). A rescuer who comes back online before the timer still counts.
   - Stash value (finding 2): recorded after every batch of the item move, from the items really moved (`revival_system_items.step`). A move that ends early (box gone, item move timeout, level change) left the box without a value, and a thief offered it back for 0 RU; the value no longer counts items that had left the player before the move.

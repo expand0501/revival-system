@@ -1,4 +1,4 @@
-Revival System 1.9.2 by Expand
+Revival System 1.9.3 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -144,6 +144,7 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.9.3 - A rare script error while you are down no longer leaves you stuck on the ground: the rescue ends as a failed one.
 1.9.2 - Fixes from a second code review: when only rescuers out of sight (offline) are left against the enemies, the fight is lost
 once the time runs out (it counted as a rescue); a backpack whose packing was cut short keeps its value when a thief sells it back.
 1.9.1 - Fixes from a code review: a rescuer who only went out of sight (offline) no longer counts as dead in the fight; the backpack
