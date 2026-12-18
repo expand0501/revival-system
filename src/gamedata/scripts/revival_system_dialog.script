@@ -1,4 +1,4 @@
--- Revival System 1.9.4 by Expand
+-- Revival System 1.9.5 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
@@ -490,7 +490,7 @@ tick = function()
 	end
 	ResetTimeEvent("revival_system_dialog", "tick", 0.25)
 	if not (actor and actor:alive()) then
-		cur = nil
+		finish("the player is dead")
 		return true
 	end
 	local now = time_global()

@@ -129,8 +129,6 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ## Open items
 - 1.6.0 Ironman tests (7 `im_*` scenarios) written, not run: Expand wants all tests later.
-- Way on foot: measure the search time on zaton / jupiter (MCM "Debug", `way on foot ... ms` lines) at the next
-  approved game run; cap 20 000 cells since 1.9.4.
 - Left on purpose (code review 2026-12-03): the road's `valid` / `hostile` copies of the carry's, the two progress
   trackers of the savior's run. B4 savior walk fallback: skipped (Expand). B7: the player's own money never enters
   the price. Background: `docs/history.md`, "Moved from CLAUDE.md (2026-12-18)".

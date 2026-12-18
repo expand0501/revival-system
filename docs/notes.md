@@ -453,3 +453,9 @@ Moved from `CLAUDE.md` on 2026-12-08. Read only the section the task needs; the 
   MCM button `screen/zones_reset` (`button(ui)`) does it on demand.
 - Only our own ids, never all disabled zones: Dynamic Anomalies, `bind_anomaly_field` and quest effects switch zones
   off on purpose.
+
+## Way-on-foot search time (measured 2026-12-18, 1.9.5)
+Offline with the engine's LuaJIT (`external\luajit\luajit.exe`), farthest pair of ground cells per map:
+zaton 11 104 cells / 12-13 ms, k01_darkscape 9 482 / 8 ms, jupiter 9 046 / 7 ms, marsh 5 731 / 4 ms,
+escape 5 150 / 4 ms. Worst case (no path, whole area searched) about 20 ms; the 20 000-cell cap (1.9.4) never
+triggers on vanilla maps.

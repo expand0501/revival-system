@@ -80,6 +80,8 @@ below, carried over unchanged). Session 2 (this one): `revival_system_fight`, `_
   hitch at the blackout, not lasting cost.
 - Evidence: unknown (no timing). Measure the `pick()` time on the largest grid map before changing anything; if it is
   over ~100 ms, cap the expansions and fall back to the straight line.
+- Status: capped at 20 000 cells in 1.9.4; measured 2026-12-18: 4-13 ms on the biggest maps, worst case ~20 ms
+  (`docs/notes.md`, "Way-on-foot search time"). Closed.
 
 ### Nits
 

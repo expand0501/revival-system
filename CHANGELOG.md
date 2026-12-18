@@ -1,5 +1,10 @@
 # Changelog - Revival System by Expand
 
+- 1.9.5: nits 3-5 of the third code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.3.md`) and the way-on-foot timing.
+  - Dialog: the tick of a payment dialog whose player is dead or missing ends it through `finish()` (cleanup only: no debt, no goodwill loss) instead of only clearing `cur`.
+  - Comments only: the zones header says "since 1.9.0"; the `tick` comment names the modded exes' queue (accepts either return value; `return false` kept).
+  - Way on foot: measured offline with the engine's LuaJIT, farthest pair of ground cells per map: zaton 11 104 cells / 12-13 ms, k01_darkscape 9 482 / 8 ms, jupiter 9 046 / 7 ms, marsh 5 731 / 4 ms, escape 5 150 / 4 ms; worst case (no path) about 20 ms. The 20 000-cell cap never triggers on vanilla maps; item closed, no code change.
+
 - 1.9.4: third code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.3.md`, findings 1-2) and the open items Expand decided the same day.
   - Rescue: new MCM "Fight on the savior's way" (`rescue/reopen_time`, 0-60 s, default 20; finding 7 of the first review). A fight opened again because the savior met an enemy or another rescuer on his run may go on that long past the time on the ground before the rest is calculated (`seq.t_reopen_end`); before, it was calculated on the next tick. 0 = the old behavior.
   - Stash: value and beacon are read again when a stash box is closed (`ActorMenu_on_mode_changed` with `last_mode` 4; no decay then), so a thief asks for what was in it when the player left and marks only a beacon that is still in it.
