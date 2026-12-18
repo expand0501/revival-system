@@ -112,7 +112,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `src/gamedata/scripts/revival_system_theft.script`, `_buyback.script`, `_beacon.script` (1.1.0): stash theft, buying it
   back from the thief, the transmitting stash beacon.
 - `src/gamedata/scripts/revival_system_zones.script` (1.9.0): quiet anomalies within 30 m (**fixed**) while down, MCM
-  `screen/quiet_zones` (on), reset button `screen/zones_reset`. Only our own ids, never all disabled zones. Details:
+  `screen/quiet_zones` (off, experimental since 1.9.7), reset button `screen/zones_reset`. Only our own ids, never all disabled zones. Details:
   `docs/notes.md`, "Quiet anomalies".
 - `src/gamedata/scripts/revival_system_shots.script`: debug shot log (wraps `xr_combat_ignore.is_enemy` for the session).
 - `src/gamedata/scripts/revival_system_log.script`: shared log / debug helpers. `modxml_revival_system.script`: DXML

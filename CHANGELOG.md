@@ -1,5 +1,8 @@
 # Changelog - Revival System by Expand
 
+- 1.9.7: MCM "Quiet anomalies while down" is off by default and marked experimental (Expand).
+  - `DEFAULTS.quiet_zones` false (MCM `def` reads it). The option's description says: experimental, enable only with the rescue from anomalies allowed (Causes, Anomalies, "Can be rescued"). A player's saved value is not changed.
+
 - 1.9.6: D.O.G.M.A's compass stays hidden while the player is down.
   - HUD: `zzzz_dogma_gui_compass_05_hud` (the compass's HUD dialog) joins `HUD_WINDOWS`: hidden by name every tick while down, shown again at the wake-up, only when that mod is loaded. It follows only its own key / MCM state, never `main_hud_shown()`, so nothing hid it (Expand's screenshot). Autotest: `hud_windows` checks it too.
 

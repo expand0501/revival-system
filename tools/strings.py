@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.9.6"
+VERSION = "1.9.7"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -452,10 +452,12 @@ MCM = {
     o("quiet_zones") + "_desc": (
         "While you lie knocked down, the anomalies within 30 m stop bursting and sparking at you (they still do no "
         "damage either way); their idle glow stays visible, their idle sound and light go off. Meanwhile they don't "
-        "fire at NPCs and mutants either. Takes effect at the next knockdown.",
+        "fire at NPCs and mutants either. Takes effect at the next knockdown. EXPERIMENTAL: off by default; enable it "
+        "only if you allowed the rescue from anomalies (tab Causes, Anomalies, option 'Can be rescued').",
         "Пока вы лежите без сознания, аномалии в радиусе 30 м не срабатывают и не искрят (урона они не наносят в "
         "любом случае); их обычное свечение остаётся видно, а звук и свет пропадают. В это время они не "
-        "срабатывают и на NPC и мутантов. Действует со следующего падения."),
+        "срабатывают и на NPC и мутантов. Действует со следующего падения. ЭКСПЕРИМЕНТАЛЬНО: по умолчанию выключено; "
+        "включайте, только если разрешили спасение от аномалий (вкладка Причины, Аномалии, пункт 'Возможно спасение')."),
     o("zones_reset"): ("Switch anomalies back on", "Снова включить аномалии"),
     o("zones_reset") + "_desc": (
         "Switches on again the anomalies on this level that the mod switched off while you were down, if any stayed "

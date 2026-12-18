@@ -1,4 +1,4 @@
-Revival System 1.9.6 by Expand
+Revival System 1.9.7 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -65,7 +65,7 @@ What it does:
 - Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save.
 - Never rescued: deaths caused by an emission or a psi storm, deaths while you sleep, your last Ironman life (when MCM "Revival costs a life" is on),
   or when another mod has already saved you (for example the Seraphim artefact of Perk-Based Artefacts).
-- Anomalies within 30 m of the spot where you fall stop bursting and sparking while you are down; their idle glow stays (MCM "Quiet anomalies while down").
+- Anomalies within 30 m of the spot where you fall stop bursting and sparking while you are down; their idle glow stays (MCM "Quiet anomalies while down": experimental, off by default; turn it on only if you allowed the rescue from anomalies).
   If one ever stays off, MCM Screen "Switch anomalies back on" switches the mod's ones on again (other mods' anomalies are not touched).
 - Saving is blocked and the HUD is hidden while you are down (also on the black screen of a real death).
   In the game's debug mode the debug menu key works while you are down.
@@ -145,6 +145,7 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.9.7 - MCM "Quiet anomalies while down" is now off by default and marked experimental: enable it only together with the rescue from anomalies (Causes). Saved settings are kept.
 1.9.6 - D.O.G.M.A's compass is hidden while you are down and comes back after the wake-up.
 1.9.5 - Small fixes: a payment dialog whose player is dead now ends cleanly. No other change in play.
 1.9.4 - New MCM option "Fight on the savior's way" (tab Rescue, 20 s): a fight that starts again on the savior's way to

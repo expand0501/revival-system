@@ -448,7 +448,7 @@ Moved from `CLAUDE.md` on 2026-12-08. Read only the section the task needs; the 
 
 - `revival_system_zones.start(pos)` at the knockdown disables the enabled anomalies within 30 m (**fixed**; one scan,
   Expand's OK) and replays their idle particles; `stop()` (core `stop_parts`, same-level carry, first update) enables
-  them again. MCM `screen/quiet_zones` (default on).
+  them again. MCM `screen/quiet_zones` (default on until 1.9.6, off and experimental since 1.9.7).
 - Own `save_state` / `load_state` (`m_data.revival_system_zones`, `v`): ids still off are saved and fixed after load;
   MCM button `screen/zones_reset` (`button(ui)`) does it on demand.
 - Only our own ids, never all disabled zones: Dynamic Anomalies, `bind_anomaly_field` and quest effects switch zones
