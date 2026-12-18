@@ -1,4 +1,4 @@
--- Revival System 1.9.1 by Expand
+-- Revival System 1.9.2 by Expand
 -- Step 3 of the build plan: items the player doesn't keep go into a backpack stash at the knockdown spot.
 --
 -- Called by aaa_revival_system.script when a rescue succeeds (start of the blackout, screen black):
@@ -168,12 +168,17 @@ local function step()
 		if p and p:id() == actor:id() then
 			actor:transfer_item(item, box)
 			j.moved = j.moved + 1
+			j.sent[j.moved] = item:id()
 			n = n + 1
 		end
 	end
+	if n > 0 then
+		-- 1.1.0 buy-back price; 1.9.2 (review 2026-12-18): after every batch, of the items really moved, so a move that
+		-- ends early (box gone, ITEMS_MAX, level change) still leaves the box its value (was 0 RU at a buy-back)
+		revival_system_stash.note_value(j.box_id, j.sent)
+	end
 	if j.i > #ids then
 		log("items: %d moved into the stash (box %s)", j.moved, tostring(j.box_id))
-		revival_system_stash.note_value(j.box_id, ids)  -- 1.1.0 buy-back price
 		j.done = true
 		return true
 	end
@@ -242,7 +247,7 @@ function start(opts)
 		end
 	end
 	revival_system_stash.begin(se.id, pos, bcharge, bid)
-	job = { box_id = se.id, ids = ids, i = 1, moved = 0, t0 = time_global(), debug = opts.debug, done = false }
+	job = { box_id = se.id, ids = ids, i = 1, moved = 0, sent = {}, t0 = time_global(), debug = opts.debug, done = false }
 	log("items: stash box %s at %.1f, %.1f, %.1f, %d items to move", tostring(se.id), pos.x, pos.y, pos.z, #ids)
 	CreateTimeEvent("revival_system_items", "move", 0, step)
 	return true

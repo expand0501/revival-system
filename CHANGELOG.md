@@ -1,5 +1,9 @@
 # Changelog - Revival System by Expand
 
+- 1.9.2: fixes from the second code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.1.md`, findings 1-2).
+  - Real fight: when only offline rescuers are left and enemies are still near, the fight is lost once the ground-time or no-hits timer runs out (Expand: "count it as lost"). 1.9.1 sent it to the calculation, which sees online fighters only and called it a rescue without a fight (`revival_system_rescue.update_fight`). A rescuer who comes back online before the timer still counts.
+  - Stash value (finding 2): recorded after every batch of the item move, from the items really moved (`revival_system_items.step`). A move that ends early (box gone, item move timeout, level change) left the box without a value, and a thief offered it back for 0 RU; the value no longer counts items that had left the player before the move.
+
 - 1.9.1: fixes from the code review of 2026-12-18 (`docs/reviews/2026-12-18-full-review.md`, findings 1-6).
   - Real fight: a rescuer who only went offline no longer counts as dead; with no online rescuer left but one alive offline, the fight stays open until the ground-time / no-hits timers calculate it (`revival_system_rescue.update_fight`, `offline_alive` moved above it). Before: outcome "lost" at once, the enemies came to finish the player.
   - Items: when the stash box goes away after items were moved into it, the box, its spot and record are kept and the rest stays on the player; only a box that never held anything is released (the 1.7.6 path).

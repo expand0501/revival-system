@@ -1,5 +1,5 @@
--- Revival System 1.9.1 by Expand
--- Quiet anomalies while the player is down (1.9.1, Expand): anomalies near the knockdown spot must not burst, spark or
+-- Revival System 1.9.2 by Expand
+-- Quiet anomalies while the player is down (1.9.2, Expand): anomalies near the knockdown spot must not burst, spark or
 -- flash at the player lying in them (the mod already blocks the damage); the player is not moved out.
 -- * The zone reaction is engine-side (CCustomZone::feel_touch_contact checks IsVisibleForZones, no script binding), so
 --   the anomalies around the spot are switched off with game_object:disable_anomaly() at the knockdown and switched on

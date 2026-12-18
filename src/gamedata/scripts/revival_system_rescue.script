@@ -1,4 +1,4 @@
--- Revival System 1.9.1 by Expand
+-- Revival System 1.9.2 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -261,7 +261,13 @@ function update_fight(now)
 			end_fight(true)
 		else
 			local last = max(seq.t_fight, revival_system_fight.last_hit() or 0)
-			if now - seq.t_start >= seq.t_limit then
+			local over = now - seq.t_start >= seq.t_limit
+			if r == 0 and (over or cfg.stall_calc and now - last >= max(1, cfg.stall_time) * 1000) then
+				-- 1.9.2 (Expand, review 2026-12-18): only offline rescuers left against enemies here: lost (the calculation
+				-- sees online fighters only and would call it a rescue without a fight); e > 0 here, e == 0 ended above
+				log("only offline rescuers left against %d enemies: the fight is lost", e)
+				end_fight(false)
+			elseif over then
 				calc_rest(now, "time on the ground is up (%d rescuers, %d enemies left): calculating the rest", r, e)
 			elseif cfg.stall_calc and now - last >= max(1, cfg.stall_time) * 1000 then
 				calc_rest(now, "no hits in the fight for %.0f s (%d rescuers, %d enemies): calculating the rest",

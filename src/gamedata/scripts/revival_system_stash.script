@@ -1,4 +1,4 @@
--- Revival System 1.9.1 by Expand
+-- Revival System 1.9.2 by Expand
 -- Stash decay (1.1.0): items with a condition lose it while they lie in a rescue stash (the backpack that
 -- revival_system_items.script leaves where the player fell).
 --
@@ -450,7 +450,8 @@ local function set_value(rec, fixed, wear, n, why)
 	log("stash %d: value %d RU (%d wears, %d item(s), %s)", rec.id, rec.vfix + rec.vwear, rec.vwear, n, why)
 end
 
--- at creation: the items going into the box (ids), read from the objects (the transfers may not have arrived yet)
+-- at creation: the items moved into the box so far (ids; called after every batch of the move, 1.9.2), read from the
+-- objects (the transfers may not have arrived yet)
 function note_value(box_id, ids)
 	local rec = box_id and info(box_id)
 	if not (rec and ids) then
