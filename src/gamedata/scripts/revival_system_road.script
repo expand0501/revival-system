@@ -1,4 +1,4 @@
--- Revival System 1.9.0 by Expand
+-- Revival System 1.9.1 by Expand
 -- The carry as a journey (0.9.0, Expand): the Zone map with the way the rescuers take, and calculated ambushes on it.
 -- Adapted from The Long Road Ahead by Damage_Zedd (MIT License, see LICENSE_The_Long_Road_Ahead.txt; used with the author's
 -- permission): the idea, the pawn and the bootprints, the level bounds, the ambush range and the sneaking chance.
@@ -351,7 +351,8 @@ local function delay(j)
 		if a and b and b < a then
 			j.F = b
 			if b > 0 then
-				j.rate = j.rate + (ln(a) - ln(b)) / (1 - j.d / j.len)
+				-- 1.9.1 (review 2026-12-18): an ambush at the very end of the way (j.d = j.len) divided by zero
+				j.rate = j.rate + (ln(a) - ln(b)) / max(0.001, 1 - j.d / j.len)
 			end
 		end
 		log("road: %d min lost in the fight, survival chance %.0f %% -> %.0f %%", j.delay, (a or 0) * 100, (b or 0) * 100)

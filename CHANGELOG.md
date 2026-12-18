@@ -1,5 +1,13 @@
 # Changelog - Revival System by Expand
 
+- 1.9.1: fixes from the code review of 2026-12-18 (`docs/reviews/2026-12-18-full-review.md`, findings 1-6).
+  - Real fight: a rescuer who only went offline no longer counts as dead; with no online rescuer left but one alive offline, the fight stays open until the ground-time / no-hits timers calculate it (`revival_system_rescue.update_fight`, `offline_alive` moved above it). Before: outcome "lost" at once, the enemies came to finish the player.
+  - Items: when the stash box goes away after items were moved into it, the box, its spot and record are kept and the rest stays on the player; only a box that never held anything is released (the 1.7.6 path).
+  - Quiet anomalies: a listed anomaly that is offline when they are switched on again stays listed (saved, switched on by the next `stop()` or the MCM button) instead of being forgotten while still off. Header notes that an anomaly another mod switches off while the player is down is switched on with ours. MCM message text: "Still waiting (other levels, or too far away)".
+  - Carry: the way on foot (carry minutes, map line) ends at the point the player is put at (wake-up point, the base's smart terrain), not at the sleep zone (`way_to` ran before `resolve`).
+  - Road: an ambush at the very end of the way no longer divides by zero in the survival rate.
+  - Core: an error while the knockdown starts (input, HUD and damage already off, no tick yet) is caught: everything is undone (`cleanup`) and the death goes ahead (`try_revive` returns `error`).
+
 - 1.9.0: MCM "Quiet anomalies while down" (`screen/quiet_zones`, default on; Expand 2026-12-18). New `revival_system_zones.script`.
   - At the knockdown one `level.iterate_nearest` scan (30 m, fixed) switches off every enabled anomaly with `disable_anomaly()` (campfires and radiation / psy fields skipped); the core's `stop_parts`, the same-level carry and `actor_on_first_update` switch them on again (`enable_anomaly()`).
   - A disabled zone stops its idle particles, sound and light (engine slow mode); the zone section's `idle_particles` are replayed with our own `particles_object` at the zone position. Idle sound and light stay off.

@@ -1,4 +1,4 @@
--- Revival System 1.9.0 by Expand
+-- Revival System 1.9.1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -1612,7 +1612,14 @@ local function try_revive(who_id, debug)
 	local limbs = limbs_part.limbs_now(hit_t, HIT_WINDOW)
 	actor:set_health_ex(1)
 	local why, why_name = why_of(cause, killer_id, detail)
-	start_sequence(cause, killer_id, sides, debug)
+	-- 1.9.1 (review 2026-12-18): the start turns input, HUD and damage off before its tick exists; an error on the way
+	-- would leave the player frozen, so it is undone and the death goes ahead (once per knockdown, not a hot path)
+	local started, start_err = pcall(start_sequence, cause, killer_id, sides, debug)
+	if not started then
+		err("knockdown start failed, no rescue: %s", tostring(start_err))
+		cleanup()
+		return false, "error"
+	end
 	seq.why, seq.why_name, seq.limbs = why, why_name, limbs
 	if not debug then
 		saves.on_knockdown()  -- 1.6.0: Ironman cost decided now

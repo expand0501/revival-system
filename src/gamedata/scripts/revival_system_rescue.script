@@ -1,4 +1,4 @@
--- Revival System 1.9.0 by Expand
+-- Revival System 1.9.1 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -221,6 +221,21 @@ function update_calc_black(now)
 	return false
 end
 
+-- a rescuer who is only offline and alive (he still counts: he can come)
+local function offline_alive(rescuers)
+	local sim = alife()
+	for i = 1, #rescuers do
+		local id = rescuers[i]
+		if not level.object_by_id(id) then  -- online ones are counted by the fight script
+			local se = sim and sim:object(id)
+			if se and IsStalker(nil, se:clsid()) and se:alive() then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- called every tick (500 ms) on the ground until the fight is over
 function update_fight(now)
 	local f = seq.fight
@@ -234,7 +249,8 @@ function update_fight(now)
 		end
 	elseif f == "real" then
 		local r, e, rv = revival_system_fight.status()
-		if r == 0 then
+		-- 1.9.1 (review 2026-12-18): a rescuer who only went offline is alive: the fight stays open until the timers below
+		if r == 0 and not offline_alive(seq.rescuers) then
 			end_fight(false)
 		elseif e == 0 and (rv == 0 or revival_system_fight.free_rescuer()) then
 			-- 0.6.45 (Expand): rescuers still fighting each other keep the fight open until the timers below; nobody
@@ -437,21 +453,6 @@ local function stop_help(fmt, ...)
 	seq.help_done = true
 	seq.help = nil
 	log("run: " .. fmt, ...)
-end
-
--- a rescuer who is only offline and alive (he still counts: he can come)
-local function offline_alive(rescuers)
-	local sim = alife()
-	for i = 1, #rescuers do
-		local id = rescuers[i]
-		if not level.object_by_id(id) then  -- online ones are counted by the fight script
-			local se = sim and sim:object(id)
-			if se and IsStalker(nil, se:clsid()) and se:alive() then
-				return true
-			end
-		end
-	end
-	return false
 end
 
 -- the rescue is lost (outcome "lost" / "wounded"): no run, no quick revival

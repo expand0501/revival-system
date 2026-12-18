@@ -1,5 +1,5 @@
--- Revival System 1.9.0 by Expand
--- Quiet anomalies while the player is down (1.9.0, Expand): anomalies near the knockdown spot must not burst, spark or
+-- Revival System 1.9.1 by Expand
+-- Quiet anomalies while the player is down (1.9.1, Expand): anomalies near the knockdown spot must not burst, spark or
 -- flash at the player lying in them (the mod already blocks the damage); the player is not moved out.
 -- * The zone reaction is engine-side (CCustomZone::feel_touch_contact checks IsVisibleForZones, no script binding), so
 --   the anomalies around the spot are switched off with game_object:disable_anomaly() at the knockdown and switched on
@@ -8,6 +8,8 @@
 --   played again with our own particles_object at the zone's position (idle sound and light stay off).
 -- * One scan of the objects within RADIUS at the knockdown (Expand's OK). Only zones that are enabled at that moment are
 --   touched, so zones another mod keeps off stay off. Campfires and radiation / psy fields are left alone.
+--   shortcut: a zone another mod switches off while the player is down is switched on with ours (the engine can't
+--   tell who switched it off); a public API of that mod would be needed to do better.
 -- * Safety net (Expand): the engine saves a zone's off state with the save (CCustomZone::save). The ids we switched off
 --   are saved too (m_data.revival_system_zones, normally never written: saving is blocked while down), switched on
 --   again by the core's first update after a load (stop()), and by the MCM button "Switch anomalies back on" (button()).
@@ -51,8 +53,9 @@ local function idle_fx(sec, pos)
 	return fx
 end
 
--- the anomalies of the list on this level back on; entries of another level stay listed (a save made with zones
--- off, loaded elsewhere: they are fixed when that level is loaded). Returns how many were switched on.
+-- the anomalies of the list on this level back on; entries of another level, and offline ones on this level (1.9.1),
+-- stay listed (a save made with zones off, loaded elsewhere: they are fixed when that level is loaded). Returns how
+-- many were switched on.
 local function restore()
 	local n = #quiet
 	if n == 0 then
@@ -70,18 +73,25 @@ local function restore()
 		end
 		if here and q.lvl == here then
 			local zone = level.object_by_id(q.id)
-			-- shortcut: a zone that went offline meanwhile is skipped (the player lies still, RADIUS is far inside the
-			-- online radius, and the carry calls stop() before it moves the player); upgrade if one is ever seen stuck off
-			if zone and zone:section() == q.sec and zone.is_enabled_anomaly and not zone:is_enabled_anomaly() then
-				zone:enable_anomaly()
-				done = done + 1
+			if zone then
+				if zone:section() == q.sec and zone.is_enabled_anomaly and not zone:is_enabled_anomaly() then
+					zone:enable_anomaly()
+					done = done + 1
+				end
+			else
+				-- 1.9.1 (review 2026-12-18): offline now: still listed (saved, the next stop() or the MCM button switches
+				-- it on once it is online again), unless its id is gone or holds another object
+				local se = alife_object(q.id)
+				if se and se:section_name() == q.sec then
+					keep[#keep + 1] = q
+				end
 			end
 		else
 			keep[#keep + 1] = q
 		end
 	end
 	quiet = keep
-	log("zones: %d anomalies back on, %d listed for other levels", done, #keep)
+	log("zones: %d anomalies back on, %d still listed (other level or offline)", done, #keep)
 	return done
 end
 

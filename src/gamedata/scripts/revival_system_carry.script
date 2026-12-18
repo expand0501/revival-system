@@ -1,4 +1,4 @@
--- Revival System 1.9.0 by Expand
+-- Revival System 1.9.1 by Expand
 -- Step 4: the rescuers carry the player to a sleep place (off screen, under the black screen of the blackout).
 --
 -- pick()   : the destination. Candidates = the sleep places of revival_system_places.script (built-in ones from
@@ -379,7 +379,9 @@ local function way_to(sim, c, alid, apos, zones)
 			end
 		end
 	end
-	t[#t + 1] = point(c.lid, c.to_pos or c.pos)
+	-- 1.9.1 (review 2026-12-18): best_place measures the way before resolve() sets c.to_pos: end at the point resolve()
+	-- will pick (wake-up point, the base's smart terrain), not at the sleep zone
+	t[#t + 1] = point(c.lid, c.to_pos or c.exact or (not c.safe and c.smart_gvid and c.smart_pos) or c.pos)
 	return t
 end
 

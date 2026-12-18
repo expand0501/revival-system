@@ -1,4 +1,4 @@
-Revival System 1.9.0 by Expand
+Revival System 1.9.1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -144,6 +144,9 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.9.1 - Fixes from a code review: a rescuer who only went out of sight (offline) no longer counts as dead in the fight; the backpack
+is no longer deleted with items in it when it vanishes during packing; anomalies that were out of reach when you woke up are
+switched back on later; the carry time and the map's way end where you wake up; a rare error at the knockdown gives the controls back.
 1.9.0 - New MCM option "Quiet anomalies while down" (tab Screen, on by default): anomalies within 30 m no longer burst and spark
 while you lie in or next to them; their idle glow stays, idle sound and light go off. They work again when you wake up, are carried away or die. MCM button "Switch anomalies back on" for anomalies that stayed off.
 1.8.0 - New MCM option "Black screen on death" (tab Screen, on by default). Off: you keep seeing and hearing the world when you die.

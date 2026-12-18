@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -969,6 +969,8 @@ GAME = {
                                            "Тест Системы спасения: эта причина смерти выключена в MCM."),
     "st_revival_system_debug_fail_life": ("Revival System test: last Ironman life, no rescue.",
                                           "Тест Системы спасения: последняя жизнь Ironman, спасения нет."),
+    "st_revival_system_debug_fail_error": ("Revival System test: the knockdown failed to start (see the log).",
+                                           "Тест Системы спасения: падение не удалось начать (см. лог)."),
     "st_revival_system_debug_lives": ("Spare Ironman lives: %s.", "Запасных жизней Ironman: %s."),
     "st_revival_system_debug_report": ("Cause: %s. Rescuers: %s, enemies: %s. Savior: %s.",
                                        "Причина: %s. Спасателей: %s, врагов: %s. Спаситель: %s."),
@@ -1000,8 +1002,8 @@ GAME = {
     "st_revival_system_zones_no_game": ("Load a game first.", "Сначала загрузите игру."),
     "st_revival_system_zones_busy": ("Not while you are down.", "Не сейчас: вы без сознания."),
     "st_revival_system_zones_done": (
-        "Anomalies switched back on: %d. Still waiting on other levels: %d.",
-        "Снова включено аномалий: %d. Ждут на других уровнях: %d."),
+        "Anomalies switched back on: %d. Still waiting (other levels, or too far away): %d.",
+        "Снова включено аномалий: %d. Ещё ждут (на других уровнях или слишком далеко): %d."),
     "st_revival_system_road_title": ("%s is carrying you: %s", "%s несёт вас: %s"),
     "st_revival_system_road_title_none": ("You are being carried: %s", "Вас несут: %s"),
     "st_revival_system_road_start": ("You are lifted and carried away.", "Вас поднимают и несут прочь."),
