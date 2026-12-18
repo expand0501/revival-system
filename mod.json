@@ -1,6 +1,6 @@
 {
   "name": "Revival System",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "zip": "Revival_System_by_Expand_{version}",
   "versionFiles": [
     "src/README_EN.txt",
@@ -38,6 +38,7 @@
     "src/gamedata/scripts/revival_system_buyback.script",
     "src/gamedata/scripts/revival_system_beacon.script",
     "src/gamedata/scripts/revival_system_meds.script",
-    "src/gamedata/scripts/revival_system_stash.script"
+    "src/gamedata/scripts/revival_system_stash.script",
+    "src/gamedata/scripts/revival_system_zones.script"
   ]
 }

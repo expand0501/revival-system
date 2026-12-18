@@ -1,0 +1,191 @@
+-- Revival System 1.9.0 by Expand
+-- Quiet anomalies while the player is down (1.9.0, Expand): anomalies near the knockdown spot must not burst, spark or
+-- flash at the player lying in them (the mod already blocks the damage); the player is not moved out.
+-- * The zone reaction is engine-side (CCustomZone::feel_touch_contact checks IsVisibleForZones, no script binding), so
+--   the anomalies around the spot are switched off with game_object:disable_anomaly() at the knockdown and switched on
+--   again with enable_anomaly() when the sequence ends (wake-up, real death, carry, load).
+-- * A disabled zone drops to its slow mode, which stops its idle particles, sound and light; the idle particles are
+--   played again with our own particles_object at the zone's position (idle sound and light stay off).
+-- * One scan of the objects within RADIUS at the knockdown (Expand's OK). Only zones that are enabled at that moment are
+--   touched, so zones another mod keeps off stay off. Campfires and radiation / psy fields are left alone.
+-- * Safety net (Expand): the engine saves a zone's off state with the save (CCustomZone::save). The ids we switched off
+--   are saved too (m_data.revival_system_zones, normally never written: saving is blocked while down), switched on
+--   again by the core's first update after a load (stop()), and by the MCM button "Switch anomalies back on" (button()).
+--   Only our own ids: Dynamic Anomalies, dynamic anomaly fields and quests switch anomalies off on purpose.
+-- MCM "quiet_zones" (screen tab): off = no anomaly is switched off at the knockdown.
+
+local RADIUS = 30  -- fixed: metres around the knockdown spot
+local SKIP_HIT = { radiation = true, telepatic = true }
+local SAVE_VERSION = 1  -- m_data.revival_system_zones.v
+
+local sfind = string.find
+local log, errf = revival_system_log.log, revival_system_log.errf
+
+local enabled = true  -- MCM quiet_zones
+local quiet = {}      -- { id = zone id, sec = section, lvl = level name, fx = particles_object or nil }
+local warned = false  -- the missing-method error is logged once
+
+function set_options(cfg)
+	enabled = cfg.quiet_zones and true or false
+end
+
+local function skip_section(sec)
+	if sfind(sec, "campfire", 1, true) then
+		return true
+	end
+	local hit = ini_sys:r_string_ex(sec, "hit_type")
+	return hit and SKIP_HIT[hit] or false
+end
+
+local function idle_fx(sec, pos)
+	local name = ini_sys:r_string_ex(sec, "idle_particles")
+	if not name or name == "" then
+		return nil
+	end
+	local ok, fx = pcall(particles_object, name)
+	if not ok or not fx then
+		errf("zones: no particles %s (%s)", name, sec)
+		return nil
+	end
+	fx:play_at_pos(pos)
+	return fx
+end
+
+-- the anomalies of the list on this level back on; entries of another level stay listed (a save made with zones
+-- off, loaded elsewhere: they are fixed when that level is loaded). Returns how many were switched on.
+local function restore()
+	local n = #quiet
+	if n == 0 then
+		return 0
+	end
+	local here = level and level.name and level.name()
+	local keep, done = {}, 0
+	for i = 1, n do
+		local q = quiet[i]
+		if q.fx then
+			if q.fx:playing() then
+				q.fx:stop()
+			end
+			q.fx = nil
+		end
+		if here and q.lvl == here then
+			local zone = level.object_by_id(q.id)
+			-- shortcut: a zone that went offline meanwhile is skipped (the player lies still, RADIUS is far inside the
+			-- online radius, and the carry calls stop() before it moves the player); upgrade if one is ever seen stuck off
+			if zone and zone:section() == q.sec and zone.is_enabled_anomaly and not zone:is_enabled_anomaly() then
+				zone:enable_anomaly()
+				done = done + 1
+			end
+		else
+			keep[#keep + 1] = q
+		end
+	end
+	quiet = keep
+	log("zones: %d anomalies back on, %d listed for other levels", done, #keep)
+	return done
+end
+
+-- every quiet anomaly back on (safe to call any time)
+function stop()
+	restore()
+end
+
+-- the anomalies around pos go quiet (the knockdown)
+function start(pos)
+	stop()
+	if not enabled or not pos or not level or not level.iterate_nearest then
+		return
+	end
+	local here = level.name()
+	local ids = {}
+	level.iterate_nearest(pos, RADIUS, function(o)
+		if o and IsAnomaly(o) then
+			ids[#ids + 1] = o:id()
+		end
+		return false
+	end)
+	for i = 1, #ids do
+		local id = ids[i]
+		local zone = level.object_by_id(id)
+		if zone then
+			if not (zone.disable_anomaly and zone.enable_anomaly and zone.is_enabled_anomaly) then
+				if not warned then
+					warned = true
+					errf("zones: the engine has no disable_anomaly / enable_anomaly, anomalies stay as they are")
+				end
+				return
+			end
+			local sec = zone:section()
+			if not skip_section(sec) and zone:is_enabled_anomaly() then
+				zone:disable_anomaly()
+				quiet[#quiet + 1] = { id = id, sec = sec, lvl = here, fx = idle_fx(sec, zone:position()) }
+			end
+		end
+	end
+	log("zones: %d of %d anomalies quiet", #quiet, #ids)
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- MCM button "Switch anomalies back on" (screen tab): for bugged anomalies and before removing the mod
+------------------------------------------------------------------------------------------------------------------
+local function box(ui, text)
+	printf("[RevivalSystem] %s", text)
+	local mb = ui and ui.message_box
+	if mb then
+		mb:InitMessageBox("message_box_ok")
+		mb:SetText(text)
+		mb:ShowDialog(true)
+	end
+end
+
+function button(ui)
+	local tr = game.translate_string
+	if not db.actor or not level.present() then
+		box(ui, tr("st_revival_system_zones_no_game"))
+		return
+	end
+	if aaa_revival_system.is_active() then
+		box(ui, tr("st_revival_system_zones_busy"))
+		return
+	end
+	local n = restore()
+	box(ui, string.format(tr("st_revival_system_zones_done"), n, #quiet))
+end
+
+------------------------------------------------------------------------------------------------------------------
+-- save / load: only when anomalies are off (never in normal play, saving is blocked while down)
+------------------------------------------------------------------------------------------------------------------
+local function save_state(m_data)
+	if #quiet == 0 then
+		m_data.revival_system_zones = nil
+		return
+	end
+	local list = {}
+	for i = 1, #quiet do
+		local q = quiet[i]
+		list[i] = { id = q.id, sec = q.sec, lvl = q.lvl }
+	end
+	m_data.revival_system_zones = { v = SAVE_VERSION, list = list }
+end
+
+local function load_state(m_data)
+	quiet = {}
+	local d = m_data.revival_system_zones
+	if type(d) ~= "table" or d.v ~= SAVE_VERSION or type(d.list) ~= "table" then
+		return
+	end
+	for i = 1, #d.list do
+		local q = d.list[i]
+		if type(q) == "table" and type(q.id) == "number" and type(q.sec) == "string" and type(q.lvl) == "string" then
+			quiet[#quiet + 1] = { id = q.id, sec = q.sec, lvl = q.lvl }
+		end
+	end
+	if #quiet > 0 then
+		printf("[RevivalSystem] zones: the save holds %d anomalies switched off by the mod, switching them on again", #quiet)
+	end
+end
+
+function on_game_start()
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
+end

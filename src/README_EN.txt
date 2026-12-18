@@ -1,4 +1,4 @@
-Revival System 1.8.0 by Expand
+Revival System 1.9.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -64,6 +64,8 @@ What it does:
 - Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save.
 - Never rescued: deaths caused by an emission or a psi storm, deaths while you sleep, your last Ironman life (when MCM "Revival costs a life" is on),
   or when another mod has already saved you (for example the Seraphim artefact of Perk-Based Artefacts).
+- Anomalies within 30 m of the spot where you fall stop bursting and sparking while you are down; their idle glow stays (MCM "Quiet anomalies while down").
+  If one ever stays off, MCM Screen "Switch anomalies back on" switches the mod's ones on again (other mods' anomalies are not touched).
 - Saving is blocked and the HUD is hidden while you are down (also on the black screen of a real death).
   In the game's debug mode the debug menu key works while you are down.
 - Give up: while you lie on the ground, hold G for 2 s to die at once; the death screen says "You gave up."
@@ -137,9 +139,13 @@ Credits:
 - Map of the carry: adapted from The Long Road Ahead by Damage_Zedd (with permission; MIT License,
   LICENSE_The_Long_Road_Ahead.txt): idea, pawn and bootprint art, level bounds, ambush and sneaking rules.
 
+Uninstalling: on the level where you were last knocked down press MCM Screen "Switch anomalies back on" and save (only needed if an anomaly stayed off).
+
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.9.0 - New MCM option "Quiet anomalies while down" (tab Screen, on by default): anomalies within 30 m no longer burst and spark
+while you lie in or next to them; their idle glow stays, idle sound and light go off. They work again when you wake up, are carried away or die. MCM button "Switch anomalies back on" for anomalies that stayed off.
 1.8.0 - New MCM option "Black screen on death" (tab Screen, on by default). Off: you keep seeing and hearing the world when you die.
 A death after you have already blacked out stays black.
 1.7.9 - Fixed a crash when paying the rescuer or paying back a debt ("No such operator [__eq]", dialogs.script).

@@ -1,5 +1,12 @@
 # Changelog - Revival System by Expand
 
+- 1.9.0: MCM "Quiet anomalies while down" (`screen/quiet_zones`, default on; Expand 2026-12-18). New `revival_system_zones.script`.
+  - At the knockdown one `level.iterate_nearest` scan (30 m, fixed) switches off every enabled anomaly with `disable_anomaly()` (campfires and radiation / psy fields skipped); the core's `stop_parts`, the same-level carry and `actor_on_first_update` switch them on again (`enable_anomaly()`).
+  - A disabled zone stops its idle particles, sound and light (engine slow mode); the zone section's `idle_particles` are replayed with our own `particles_object` at the zone position. Idle sound and light stay off.
+  - Meanwhile the quiet zones don't react to NPCs and mutants either. The MCM switch takes effect at the next knockdown.
+  - Safety net (Expand): the engine saves a zone's off state (`CCustomZone::save`). The ids the mod switched off (with section and level) are saved in `m_data.revival_system_zones` (v 1; normally never written, saving is blocked while down) and switched on again at the first update after a load; entries of another level wait for that level.
+  - MCM button "Switch anomalies back on" (`screen/zones_reset`): the same for the current level, with a message box; refused in the main menu and while down. Only the mod's own ids: Dynamic Anomalies, dynamic anomaly fields and quest effects switch anomalies off on purpose, so no blanket re-enable.
+
 - 1.8.0: MCM "Black screen on death" (`screen/death_black`, default on; a player's request, Expand 2026-12-16).
   - Off: no black screen and no silence for a death without a rescue, a destroyed head (Body Health System), giving up and being finished off (stalker or mutant). The HUD stays hidden and the death reason is shown on its own static instead of the black layer (`clear_death`, `hud.reason_later(key, true)`).
   - Unchanged: a death while the screen is black already (blackout, carry, calculated fight) stays black; successful rescues keep their blackout.

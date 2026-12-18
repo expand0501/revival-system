@@ -113,6 +113,12 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
   items part releases a box that never came online.
 - `src/gamedata/scripts/revival_system_theft.script`, `_buyback.script`, `_beacon.script` (1.1.0): stash theft, buying it
   back from the thief, the transmitting stash beacon.
+- `src/gamedata/scripts/revival_system_zones.script` (1.9.0): quiet anomalies while down: `start(pos)` at the knockdown
+  disables the enabled anomalies within 30 m (**fixed**; one scan, Expand's OK) and replays their idle particles,
+  `stop()` (core `stop_parts`, same-level carry, first update) enables them again. MCM `screen/quiet_zones` (default on).
+  Own `save_state` / `load_state` (`m_data.revival_system_zones`, `v`): ids still off are saved and fixed after load;
+  MCM button `screen/zones_reset` (`button(ui)`) does it on demand. Only our own ids, never all disabled zones (Dynamic
+  Anomalies, `bind_anomaly_field`, quest effects switch zones off on purpose).
 - `src/gamedata/scripts/revival_system_shots.script`: debug shot log (wraps `xr_combat_ignore.is_enemy` for the session).
 - `src/gamedata/scripts/revival_system_log.script`: shared log / debug helpers. `modxml_revival_system.script`: DXML
   messages.

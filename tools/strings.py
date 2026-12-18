@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -24,7 +24,7 @@ for _c in CAUSES:
     for _p in ("cause_", "fall_speed_", "survive_", "quick_"):
         TAB[_p + _c] = "causes"
 TAB["head_death"] = "causes"
-for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "death_black", "death_reason", "hide_game_over", "hide_continue"):
+for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "quiet_zones", "zones_reset", "death_black", "death_reason", "hide_game_over", "hide_continue"):
     TAB[_o] = "screen"
 for _o in ("pay_dialog", "talk_look", "pay_preset", "pay_price", "pay_goodwill", "pay_hours", "pay_interest", "pay_cancel"):
     TAB[_o] = "payment"
@@ -444,6 +444,23 @@ MCM = {
         "the carry runs out unseen. They stay in the PDA. 0 = off.",
         "Скрывает новости и сообщения о заданиях на это время после пробуждения, чтобы гора обновлений заданий после "
         "переноса прошла незаметно. В КПК они остаются. 0 = выкл."),
+    o("quiet_zones"): ("Quiet anomalies while down", "Тихие аномалии, пока вы без сознания"),
+    o("quiet_zones") + "_desc": (
+        "While you lie knocked down, the anomalies within 30 m stop bursting and sparking at you (they still do no "
+        "damage either way); their idle glow stays visible, their idle sound and light go off. Meanwhile they don't "
+        "fire at NPCs and mutants either. Takes effect at the next knockdown.",
+        "Пока вы лежите без сознания, аномалии в радиусе 30 м не срабатывают и не искрят (урона они не наносят в "
+        "любом случае); их обычное свечение остаётся видно, а звук и свет пропадают. В это время они не "
+        "срабатывают и на NPC и мутантов. Действует со следующего падения."),
+    o("zones_reset"): ("Switch anomalies back on", "Снова включить аномалии"),
+    o("zones_reset") + "_desc": (
+        "Switches on again the anomalies on this level that the mod switched off while you were down, if any stayed "
+        "off (normally this happens by itself). Anomalies that other mods switch off are not touched. Before removing "
+        "the mod: press it on the level where you were last knocked down, save, then remove the mod. Not while you are down.",
+        "Снова включает аномалии на этом уровне, которые мод выключил, пока вы были без сознания, если какие-то "
+        "остались выключенными (обычно это происходит само). Аномалии, выключенные другими модами, не затрагиваются. "
+        "Перед удалением мода: нажмите на уровне, где вы последний раз падали, сохранитесь, затем удалите мод. Не "
+        "работает, пока вы без сознания."),
     o("death_black"): ("Black screen on death", "Чёрный экран при смерти"),
     o("death_black") + "_desc": (
         "When you die for real, the screen goes black and silent. Off: you keep seeing and hearing the world. A death "
@@ -980,6 +997,11 @@ GAME = {
                                                "На помощь никто не пришёл, и враг вас добил."),
     "st_revival_system_death_alone_mutant": ("Nobody came to help, and a mutant got to you.",
                                              "На помощь никто не пришёл, и до вас добрался мутант."),
+    "st_revival_system_zones_no_game": ("Load a game first.", "Сначала загрузите игру."),
+    "st_revival_system_zones_busy": ("Not while you are down.", "Не сейчас: вы без сознания."),
+    "st_revival_system_zones_done": (
+        "Anomalies switched back on: %d. Still waiting on other levels: %d.",
+        "Снова включено аномалий: %d. Ждут на других уровнях: %d."),
     "st_revival_system_road_title": ("%s is carrying you: %s", "%s несёт вас: %s"),
     "st_revival_system_road_title_none": ("You are being carried: %s", "Вас несут: %s"),
     "st_revival_system_road_start": ("You are lifted and carried away.", "Вас поднимают и несут прочь."),
