@@ -1,5 +1,15 @@
 # Changelog - Revival System by Expand
 
+- 1.9.4: third code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.3.md`, findings 1-2) and the open items Expand decided the same day.
+  - Rescue: new MCM "Fight on the savior's way" (`rescue/reopen_time`, 0-60 s, default 20; finding 7 of the first review). A fight opened again because the savior met an enemy or another rescuer on his run may go on that long past the time on the ground before the rest is calculated (`seq.t_reopen_end`); before, it was calculated on the next tick. 0 = the old behavior.
+  - Stash: value and beacon are read again when a stash box is closed (`ActorMenu_on_mode_changed` with `last_mode` 4; no decay then), so a thief asks for what was in it when the player left and marks only a beacon that is still in it.
+  - Stash: a record dropped because its stolen box is gone also removes the beacon's map spot on the thief.
+  - Stash decay: a box a thief dropped elsewhere records its new place (level type, ground, cover rays, anomalies) at its first opening (`rec.resite`, `record_place` split out of `begin`; Expand's choice "recompute everything", one cover scan per drop). The decay at that opening still uses the old place.
+  - Debts: a debt that grew keeps every stash with its part of the sum (`r.boxes`); an unpaid debt sets the grudge on each of them. Debts saved before 1.9.4 (`r.box`) are read as one stash for the whole sum.
+  - HUD: without Body Health System its ~100 picture statics are no longer looked up every tick while down (checked once per session).
+  - Way on foot: the search stops after 20 000 expanded cells (fixed; the biggest vanilla grid has 17 565) and the straight line is used; with MCM "Debug" each search logs its cells and time (2026-12-08 finding 6, to be measured).
+  - Damage balancer wrapper: comment only (nit 9 left as it is).
+
 - 1.9.3: nit 3 of the second code review of 2026-12-18 (`docs/reviews/2026-12-18-review-1.9.1.md`).
   - Core: a Lua error in a stage of the knockdown tick no longer repeats every 500 ms with the player down and input off: the rescue ends as a failed one (real death; a debug test only ends). If that death fails too, `watch_death` gives screen, sound and input back (`tick_failed`, `pcall` around the stage).
 

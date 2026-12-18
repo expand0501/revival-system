@@ -14,7 +14,9 @@ was checked against the source; rejected claims are listed at the end.
 ## Findings
 
 Status (2026-12-18, Expand: "Fix as 1.9.1"): findings 1-6 **fixed in 1.9.1** (3b accepted, noted in the
-zones header; 5 fixed with a pcall around `start_sequence` + `cleanup`, not by moving the tick). 7 and the nits: open.
+zones header; 5 fixed with a pcall around `start_sequence` + `cleanup`, not by moving the tick). 1.9.4 (Expand's
+choices): 7 → MCM `rescue/reopen_time` (20 s); 8 → BHS checked once; 9 → left as it is (comment); 10 → the whole place
+recorded again after a drop; 11 → a grown debt keeps every stash.
 
 ### Medium
 

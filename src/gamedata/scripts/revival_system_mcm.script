@@ -112,6 +112,7 @@ function on_mcm_load()
 				{ id = "fight_mode", type = "list", val = 0, content = { {"real", "real"}, {"calc", "calc"} } },
 				{ id = "stall_calc", type = "check", val = 1 },
 				{ id = "stall_time", type = "track", val = 2, min = 3, max = 60, step = 1 },
+				{ id = "reopen_time", type = "track", val = 2, min = 0, max = 60, step = 5 },  -- 1.9.4 (Expand)
 				{ id = "calc_black", type = "track", val = 2, min = 0, max = 15, step = 1 },
 				{ id = "rescuers_boost", type = "check", val = 1 },
 				{ id = "finish_lost", type = "check", val = 1 },

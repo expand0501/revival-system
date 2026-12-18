@@ -1,4 +1,4 @@
--- Revival System 1.9.3 by Expand
+-- Revival System 1.9.4 by Expand
 -- The way on foot between two points of a level (0.9.2): A* on the 8 m grid of revival_system_grid.script (ground of the vanilla
 -- levels, The Long Road Ahead's roads moved onto it). Used by the carry script for the distance and, through it, by the map.
 -- Runs only for a carry, under the black screen; every result is kept for the session. A level without a grid (mod maps, labs)
@@ -6,10 +6,14 @@
 
 local floor, min, max, sqrt, abs = math.floor, math.min, math.max, math.sqrt, math.abs
 local byte = string.byte
+local clock = os and os.clock
 
 local SNAP  = 12    -- cells: a point off the grid uses the nearest ground this close
 local LOOK  = 60    -- cells: longest straight piece
 local KEEP  = 400   -- results kept
+-- 1.9.4 (Expand, review 2026-12-08 finding 6): most cells one search expands, then "no path" (the caller takes the straight
+-- line). The biggest vanilla grid has 17 565 ground cells (zaton), so it only stops a search on a bigger grid added later.
+local MAX_EXPAND = 20000
 local COST  = { 0.6, 1, 2 }   -- road, ground, little ground
 local DI    = { 1, -1, 0, 0, 1, 1, -1, -1 }
 local DJ    = { 0, 0, 1, -1, 1, -1, 1, -1 }
@@ -69,6 +73,7 @@ local function search(g, s, t)
 	local ti, tj = (t - 1) % n, floor((t - 1) / n)
 	local cost, from, done = { [s] = 0 }, {}, {}
 	local hk, hv, hn = { 0 }, { s }, 1
+	local expanded = 0
 	while hn > 0 do
 		local u = hv[1]
 		-- pop
@@ -99,10 +104,14 @@ local function search(g, s, t)
 				rev[#rev + 1] = u
 				u = from[u]
 			end
-			return rev  -- from t to s
+			return rev, expanded  -- from t to s
 		end
 		if not done[u] then
 			done[u] = true
+			expanded = expanded + 1
+			if expanded > MAX_EXPAND then
+				return nil, expanded
+			end
 			local ui, uj, cu = (u - 1) % n, floor((u - 1) / n), cost[u]
 			for a = 1, 8 do
 				local i, j = ui + DI[a], uj + DJ[a]
@@ -132,7 +141,7 @@ local function search(g, s, t)
 			end
 		end
 	end
-	return nil
+	return nil, expanded
 end
 
 -- straight from cell a to cell b over cells no worse than worst
@@ -166,7 +175,16 @@ function find(lname, x1, z1, x2, z2)
 	local pts = cache[key]
 	if pts == nil then
 		pts = false
-		local rev = search(g, s, t)
+		-- 1.9.4 (Expand): time of each search in the debug log, to measure it on the biggest maps (os.clock: CPU seconds)
+		local c0 = clock and clock()
+		local rev, expanded = search(g, s, t)
+		if c0 then
+			revival_system_log.log("way on foot %s: %d cells expanded in %.1f ms%s", lname, expanded, (clock() - c0) * 1000,
+				rev and "" or (expanded > MAX_EXPAND and ", stopped at the limit: straight line" or ", no path"))
+		end
+		if expanded > MAX_EXPAND then
+			revival_system_log.errf("way on foot %s: search stopped after %d cells, straight line used", lname, MAX_EXPAND)
+		end
 		if rev then
 			pts = {}
 			local i = #rev

@@ -1,4 +1,4 @@
--- Revival System 1.9.3 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
+-- Revival System 1.9.4 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * Only rescue stashes (revival_system_stash.script records) are stolen, only while the player is far away (the box is
 --   offline). Checked every CHECK_MS real time (Expand's OK); the real work runs once per game hour passed: one roll per
@@ -20,7 +20,7 @@ local THIEF_R   = 200          -- m: thieves come from squads this close to the 
 local MOVE_R    = 20           -- m: the hidden box follows the thief once he is this far from it
 local GONE_R    = 15           -- m: the player at the empty spot gets the "gone" line
 local MARK_MIN  = 0.05         -- charge the beacon needs to send (power_critical of the item)
-local SPOT      = "treasure_player"
+local SPOT      = "treasure_player"  -- also in revival_system_items (MAP_SPOT) and _stash (THEFT_SPOT, 1.9.4)
 local NEWS_ICON = "ui_inGame2_PD_Otmecheniy_zonoy"
 local NEVER     = { zombied = true, monolith = true }  -- factions that never steal (fixed)
 
@@ -270,6 +270,7 @@ local function drop(rec, x, y, z, lv, gv, why, buyer, price)
 		rec.bset_id = st.bid or rec.bid  -- older saved thefts still have the transmitter in rec.bid
 	end
 	rec.stolen = nil
+	rec.resite = true  -- 1.9.4 (Expand): level type, ground, cover and anomalies of the new place, recorded at its first opening
 	if st.signal then
 		level.map_remove_object_spot(st.id, SPOT)
 	end

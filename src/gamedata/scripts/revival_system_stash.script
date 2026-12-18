@@ -1,4 +1,4 @@
--- Revival System 1.9.3 by Expand
+-- Revival System 1.9.4 by Expand
 -- Stash decay (1.1.0): items with a condition lose it while they lie in a rescue stash (the backpack that
 -- revival_system_items.script leaves where the player fell).
 --
@@ -6,8 +6,10 @@
 --   place: level type (configs\misc\revival_system_stash.ltx; underground from the game's weather data), the ground
 --   material (one ray down), how covered the spot is (about 90 rays over a half sphere, 8 m, spread over a few
 --   frames; Expand's OK 2026-12-02, method of base GAMMA's "Dynamic Emission Cover" by Utjan: bushes and water let
---   rays through) and the anomalies near it (closest distance per hit type).
--- * The decay itself is worked out only when the stash is opened (ActorMenu mode 4): game hours since the last time
+--   rays through) and the anomalies near it (closest distance per hit type). A box a thief dropped elsewhere gets its
+--   new place recorded at its first opening (1.9.4, rec.resite).
+-- * The decay itself is worked out only when the stash is opened (ActorMenu mode 4; at closing only value and beacon are
+--   read again, 1.9.4): game hours since the last time
 --   x MCM rate x factors, plus a loss per emission / psi storm passed. No polling, nothing runs while it lies there.
 --   Factors are read from MCM at that moment, so changed settings count from then on.
 -- * Decays: weapons, outfits and helmets, devices (charge), parts with a condition (tch_part_con: cond_part), artefacts.
@@ -24,6 +26,8 @@ local LTX            = "misc\\revival_system_stash.ltx"
 local DATA_VERSION   = 1
 local BEACON      = "revival_system_beacon"
 local BOX_SECTION    = "inv_backpack"
+local THEFT_SPOT     = "treasure_player"  -- the spot revival_system_theft.script puts on a thief (its SPOT; no load-time
+                                          -- reads between the parts)
 local MOVE_TOL       = 3      -- m: a box farther than this from its spot is not ours (its id was reused)
 local RAY_RANGE      = 8      -- m: cover rays
 local RAY_START      = 0.5    -- m above the ground
@@ -192,22 +196,16 @@ local function scan_step()
 	return false
 end
 
--- box_id: the new stash box (server id), pos: its spot on the ground (level vertex position),
--- bcharge, bid: charge and id of the fullest stash beacon going into it (nil = none)
-function begin(box_id, pos, bcharge, bid)
-	if not (box_id and pos) then
-		return
-	end
+-- the place of rec at pos (the player is there): level type, ground, anomalies now, cover over the next frames.
+-- Run at the creation (begin) and, 1.9.4, at the first opening after a thief dropped the box (apply_online).
+local function record_place(rec, pos)
 	local ok, why = pcall(function()
 		local c = read_ltx()
-		local rec = {
-			id = box_id, x = pos.x, y = pos.y, z = pos.z, lvl = level.name(),
-			t0 = utils_data.CTime_to_table(game.get_game_time()), done_h = 0, em = em_count,
-			ltype = "normal", surf = "unknown", mat = "-", cover = nil, anom = {},
-			beacon = bcharge, bid = bid,  -- 1.1.0 theft (revival_system_theft.script): stolen = { ... } while stolen
-		}
+		rec.lvl = level.name()
+		rec.ltype, rec.surf, rec.mat, rec.anom = "normal", "unknown", "-", {}
+		local rays = true  -- a cover found before stays until the new scan ends (a new stash has none: counts as 0)
 		if GetEvent("underground") then
-			rec.ltype, rec.cover = "underground", 1
+			rec.ltype, rec.cover, rays = "underground", 1, false
 		elseif c.levels[rec.lvl] == "wet" then
 			rec.ltype = "wet"
 		end
@@ -237,15 +235,14 @@ function begin(box_id, pos, bcharge, bid)
 				end
 			end
 		end
-		stashes[#stashes + 1] = rec
 		local parts = {}
 		for ht, d in pairs(rec.anom) do
 			parts[#parts + 1] = ht .. " " .. d .. " m"
 		end
-		log("stash %d recorded: level %s (%s), ground %s (%s), anomalies: %s", box_id, rec.lvl, rec.ltype, rec.mat, rec.surf,
+		log("stash %d recorded: level %s (%s), ground %s (%s), anomalies: %s", rec.id, rec.lvl, rec.ltype, rec.mat, rec.surf,
 			#parts > 0 and table.concat(parts, ", ") or "none")
 		-- cover: rays over the next frames (underground counts as covered)
-		if rec.cover == nil then
+		if rays then
 			scan = { rec = rec, pos = vector():set(pos.x, pos.y + RAY_START, pos.z), i = 1, hit = 0, tot = 0, rays = 0 }
 			RemoveTimeEvent("revival_system_stash", "scan")
 			CreateTimeEvent("revival_system_stash", "scan", 0, scan_step)
@@ -254,6 +251,22 @@ function begin(box_id, pos, bcharge, bid)
 	if not ok then
 		err("stash: recording the place failed: %s", tostring(why))
 	end
+end
+
+-- box_id: the new stash box (server id), pos: its spot on the ground (level vertex position),
+-- bcharge, bid: charge and id of the fullest stash beacon going into it (nil = none)
+function begin(box_id, pos, bcharge, bid)
+	if not (box_id and pos) then
+		return
+	end
+	local rec = {
+		id = box_id, x = pos.x, y = pos.y, z = pos.z, lvl = level.name(),
+		t0 = utils_data.CTime_to_table(game.get_game_time()), done_h = 0, em = em_count,
+		ltype = "normal", surf = "unknown", mat = "-", cover = nil, anom = {},
+		beacon = bcharge, bid = bid,  -- 1.1.0 theft (revival_system_theft.script): stolen = { ... } while stolen
+	}
+	stashes[#stashes + 1] = rec
+	record_place(rec, pos)
 end
 
 ------------------------------------------------------------------------------------------------------------------
@@ -396,6 +409,11 @@ local function prune()
 			keep[#keep + 1] = rec
 		else
 			log("stash %d: gone, forgotten", rec.id)
+			local st = rec.stolen
+			if st and st.signal and tonumber(st.id) then
+				-- 1.9.4 (review 2026-12-18): the beacon's spot on the thief (revival_system_theft.script) goes with the record
+				level.map_remove_object_spot(st.id, THEFT_SPOT)
+			end
 		end
 	end
 	stashes = keep
@@ -530,8 +548,8 @@ function value_now(rec)
 	return floor(fixed + wear + 0.5)
 end
 
--- applies the decay to every stash box that is online now
-function apply_online()
+-- applies the decay to every stash box that is online now; closing: only its value and beacon are read again (1.9.4)
+function apply_online(closing)
 	if #stashes == 0 then
 		return
 	end
@@ -540,9 +558,19 @@ function apply_online()
 		local rec = stashes[i]
 		local box = level.object_by_id(rec.id)
 		if box then
-			local ok, why = pcall(apply, rec, box)
-			if not ok then
-				err("stash %d: decay failed: %s", rec.id, tostring(why))
+			local ok, why
+			if not closing then
+				ok, why = pcall(apply, rec, box)
+				if not ok then
+					err("stash %d: decay failed: %s", rec.id, tostring(why))
+				end
+				if rec.resite then
+					-- 1.9.4 (Expand, review 2026-12-18): dropped by a thief: the new place is recorded at its first opening (the
+					-- player is there, so its anomalies are online and the rays hit loaded ground). shortcut: the decay above
+					-- still used the old place for the time since the drop; it counts from this opening on
+					rec.resite = nil
+					record_place(rec, box:position())
+				end
 			end
 			ok, why = pcall(beacon_seen, rec, box)
 			if not ok then
@@ -626,9 +654,13 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- callbacks
 ------------------------------------------------------------------------------------------------------------------
-local function on_mode_changed(mode)
+-- mode 4 = a box is open. 1.9.4 (review 2026-12-18): read again when it closes (last_mode 4), so a stash the player
+-- emptied, or a beacon put in / taken out, counts at a later theft (was the state at the opening)
+local function on_mode_changed(mode, last_mode)
 	if mode == 4 then
 		apply_online()
+	elseif last_mode == 4 then
+		apply_online(true)
 	end
 end
 

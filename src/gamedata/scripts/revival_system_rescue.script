@@ -1,4 +1,4 @@
--- Revival System 1.9.3 by Expand
+-- Revival System 1.9.4 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -261,7 +261,7 @@ function update_fight(now)
 			end_fight(true)
 		else
 			local last = max(seq.t_fight, revival_system_fight.last_hit() or 0)
-			local over = now - seq.t_start >= seq.t_limit
+			local over = now - seq.t_start >= seq.t_limit and now >= (seq.t_reopen_end or 0)
 			if r == 0 and (over or cfg.stall_calc and now - last >= max(1, cfg.stall_time) * 1000) then
 				-- 1.9.2 (Expand, review 2026-12-18): only offline rescuers left against enemies here: lost (the calculation
 				-- sees online fighters only and would call it a rescue without a fight); e > 0 here, e == 0 ended above
@@ -576,6 +576,9 @@ local function reopen_fight(now, who, id)
 	s.reopened = true
 	s.help, s.help_done, s.early, s.outcome = nil, nil, nil, nil
 	s.t_fight = now
+	-- 1.9.4 (Expand, review 2026-12-18): the time on the ground is usually up by now; MCM reopen_time gives this fight
+	-- its own time before the rest is calculated (0 = at once, as before)
+	s.t_reopen_end = now + max(0, cfg.reopen_time) * 1000
 	if cfg.fight_mode == "calc" then
 		s.fight = "calc"
 	else

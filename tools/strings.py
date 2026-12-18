@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.9.3"
+VERSION = "1.9.4"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -244,6 +244,10 @@ MCM = {
     o("stall_time") + "_desc": (
         'With "Settle a fight with no hits": how many seconds without a hit between rescuers and enemies end the real fight. Lower = shorter stand-offs, but a fight may be calculated while they are still looking for each other.',
         'При "Рассчитать бой без попаданий": сколько секунд без попаданий между спасателями и врагами завершают настоящий бой. Меньше = короче затишья, но бой может быть рассчитан, пока они ещё ищут друг друга.'),
+    o("reopen_time"): ("Fight on the savior's way (s)", "Бой на пути спасателя (с)"),
+    o("reopen_time") + "_desc": (
+        'Real fight only: if your savior runs into an enemy or another rescuer on his way to you, the fight starts again once. It may go on this many seconds, even when the time on the ground is already up; whatever is left then is settled by calculation. 0 = calculated at once.',
+        'Только для настоящего боя: если спасатель по пути к вам встретит врага или другого спасателя, бой начинается снова (один раз). Он может идти столько секунд, даже если время на земле уже вышло; всё, что осталось, решает расчёт. 0 = расчёт сразу.'),
     o("calc_black"): ("Black screen while calculated (s)", "Чёрный экран на время расчёта (с)"),
     o("calc_black") + "_desc": (
         "Real fight only: when the rest of the fight is calculated (time on the ground is up, or no hits), you black out for this long, so the calculated deaths aren't seen, then come to again and see what follows: your rescuer coming to you, or the winners coming to finish you off. 0 = off, the result is applied at once.",

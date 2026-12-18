@@ -1,4 +1,4 @@
-Revival System 1.9.3 by Expand
+Revival System 1.9.4 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -14,7 +14,8 @@ What it does:
 - Your rescuers fight the enemies around you: a real fight up to the time on the ground, then the rest is
   calculated, or calculated right away (MCM). Rescuers get a secret boost ("Rescuers boost", MCM).
   While the rest of a real fight is calculated you black out ("Black screen while calculated", MCM), then come to
-  again and see what follows.
+  again and see what follows. If your savior runs into an enemy or another rescuer on his way to you, the fight
+  starts again once and may go on for "Fight on the savior's way" (MCM, 20 s) before the rest is calculated.
 - With "Only if seen or heard" (MCM) a stalker helps only if he noticed you (saw or heard you, or came within
   "Notice radius", 15 m); rescuers are then looked for up to 150 m. If G.A.M.M.A.'s disguise system exposes you while you lie there,
   rescuers who are hostile to your real faction stop helping and become enemies; if nobody is left to protect
@@ -144,6 +145,12 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.9.4 - New MCM option "Fight on the savior's way" (tab Rescue, 20 s): a fight that starts again on the savior's way to
+you really plays out for that long (it was calculated at once). A thief's asking price and beacon now count what was in
+the backpack when you last closed it (an emptied backpack no longer costs its full value); a backpack a thief dropped
+elsewhere decays by its new place; a debt that grew keeps every backpack for the savior's grudge; a lost stolen backpack
+no longer leaves its map mark on the thief. Small speed-ups: Body Health System HUD lookups only with that mod
+installed; the way on foot search has an upper limit.
 1.9.3 - A rare script error while you are down no longer leaves you stuck on the ground: the rescue ends as a failed one.
 1.9.2 - Fixes from a second code review: when only rescuers out of sight (offline) are left against the enemies, the fight is lost
 once the time runs out (it counted as a rescue); a backpack whose packing was cut short keeps its value when a thief sells it back.
