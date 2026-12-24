@@ -1,4 +1,4 @@
--- Revival System 1.10.0 by Expand
+-- Revival System 2.0.0 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -42,19 +42,36 @@ function set_seq(s)
 	seq = s
 end
 
+-- 2.0.0: an enemy who joined the fight later can finish the player like the first ones (fin.pick reads seq.enemies)
+local function note_enemy(id)
+	fin.blind(id)
+	for i = 1, #seq.enemies do
+		if seq.enemies[i] == id then
+			return
+		end
+	end
+	seq.enemies[#seq.enemies + 1] = id
+end
+
+-- enemies from outside the radius who joined by a hit
+local function note_joined()
+	local joined = revival_system_fight.take_joined()
+	for i = 1, #joined do
+		note_enemy(joined[i])
+	end
+end
+
 function scan_enemies()
 	local found = revival_system_fight.enemies_near(db.actor:position(), cfg.radius, {})
 	local real = (seq.fight == "real")
 	for id in pairs(found) do
 		fin.blind(id)
 		if real and revival_system_fight.add_enemy(id) then
+			note_enemy(id)
 			log("enemy %d joined the fight", id)
 		end
 	end
-	local joined = revival_system_fight.take_joined()  -- from outside the radius, by a hit
-	for i = 1, #joined do
-		fin.blind(joined[i])
-	end
+	note_joined()
 end
 
 -- Disguise: rescuers who turned hostile (the G.A.M.M.A. disguise system exposed the player) are enemies now and
@@ -153,6 +170,7 @@ end
 -- the fight is over: outcome "none" (no enemy fought) / "won" / "lost" (all rescuers dead). The survival roll
 -- (outcome "luck" when it fails) comes after the blackout, when the carry time is known.
 function end_fight(won)
+	note_joined()  -- since the last scan: he may be the one who killed the last rescuer
 	local nk, nl, kills = revival_system_fight.finish()
 	seq.kills, seq.lost = nk, nl
 	seq.bill = make_bill(kills)
@@ -251,7 +269,10 @@ function update_fight(now)
 			end_fight(revival_system_fight.resolve())
 		end
 	elseif f == "real" then
-		local r, e, rv = revival_system_fight.status()
+		local r, e, rv, alive = revival_system_fight.status()
+		if r == 0 then
+			e = alive  -- 2.0.0: nobody here to fight them, but they are no win for a rescuer who is offline
+		end
 		-- 1.9.1 (review 2026-12-18): a rescuer who only went offline is alive: the fight stays open until the timers below
 		if r == 0 and not offline_alive(seq.rescuers) then
 			end_fight(false)

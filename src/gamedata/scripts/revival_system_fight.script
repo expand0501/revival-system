@@ -1,4 +1,4 @@
--- Revival System 1.10.0 by Expand
+-- Revival System 2.0.0 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
@@ -602,11 +602,12 @@ local function end_real()
 end
 
 -- Returns the number of rescuers alive (and online), the number of enemies still fighting one of them, and the number
--- of rescuer pairs fighting each other (counted only when no enemy is left).
+-- of rescuer pairs fighting each other (counted only when no enemy is left), and the number of enemies alive (and
+-- online), fighting or not.
 -- Called every 500 ms while the real fight runs.
 function status()
 	if not F then
-		return 0, 0, 0
+		return 0, 0, 0, 0
 	end
 	local rs, es = {}, {}
 	for id, side in pairs(F.side) do
@@ -626,7 +627,7 @@ function status()
 			end
 		end
 	end
-	return #rs, fighting, fighting == 0 and rival_pairs() or 0
+	return #rs, fighting, fighting == 0 and rival_pairs() or 0, #es
 end
 
 -- time_global() of the last hit between a rescuer and an enemy (or a hostile rescuer) in the real fight (nil = none yet)

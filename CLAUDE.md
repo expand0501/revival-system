@@ -130,7 +130,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `tests/unit/`: offline tests, not shipped (workspace `tools\lua-test.ps1`).
 
 ## Open items
-- 1.10.0 (balance preset, two distances, joining enemy): offline tests pass, not tested in game.
+- 1.10.0 (balance preset, two distances, joining enemy) and 2.0.0 (offline rescuer, joined enemies finish the player): offline tests pass, not tested in game.
 - 1.6.0 Ironman tests (7 `im_*` scenarios) written, not run: Expand wants all tests later.
 - Left on purpose (code review 2026-12-03): the road's `valid` / `hostile` copies of the carry's, the two progress
   trackers of the savior's run. B4 savior walk fallback: skipped (Expand). B7: the player's own money never enters

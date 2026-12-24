@@ -1,4 +1,4 @@
-Revival System 1.10.0 by Expand
+Revival System 2.0.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -147,6 +147,10 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+2.0.0 - Balance overhaul: one "Balance preset" (MCM tab Main: Easy / Normal / Hard) sets every chance, time, price and distance of the mod. Easy / Normal / Hard:
+  a neutral stalker helps 75 / 50 / 25 %; time on the ground 45 / 30 / 20 s; quick revival cooldown 12 / 24 / 48 h; a carry of 120 / 60 / 30 min halves your survival chance; at most 1 / 2 / 3 ambushes per carry; health after waking 35 / 20 / 10 %;
+  rescue price 50 / 100 / 150 %; 7 / 3 / 2 days to pay a debt; backpack items decay 1 / 2 / 4 % per day; backpack theft 5 / 10 / 20 % per day. What changed on Normal: see 1.10.0 below.
+  Fixes: when the last rescuer near you went too far away while enemies were still there, the fight no longer counts as won. Enemies who join the fight later can now finish you off too.
 1.10.0 - One "Balance preset" (Easy / Normal / Hard, MCM tab Main) sets all balance values; it replaces the search and payment presets. The sliders are hidden until you turn on "Custom balance".
   Sliders you changed earlier don't count until then, and "Mild" / "Harsh" payment starts on Normal.
   Normal changed: a long carry is more dangerous (survival halves every 60 min, was 120), devices and stash beacons in the backpack lose less charge per emission (10 % extra, was 25 %), with "Only if seen or heard" off friendly and neutral rescuers come from up to 80 m (was 60 m).

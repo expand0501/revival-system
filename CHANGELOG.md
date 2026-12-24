@@ -1,5 +1,10 @@
 # Changelog - Revival System by Expand
 
+- 2.0.0: the balance release (Expand): 1.10.0 was never public, so this is the first public version with the balance presets; plus findings 1 and 2 of the code review of 2026-12-24 (`docs/reviews/2026-12-24-review-1.10.0.md`).
+  - Fight: with only an offline rescuer left and enemies still here, the real fight no longer ends as won at once. `fight.status()` also returns the living online enemies; `update_fight` uses that number when no rescuer is online, so the 1.9.2 rule works now: open until the timers, then lost. No enemy left = won, a rescuer who comes back fights on.
+  - Finishing: enemies who join during the fight (walked in, or by a hit) are added to `seq.enemies`, so they can finish the player and count as the killer. Those who joined since the last scan are added when the fight ends.
+  - Tests: new `tests/unit/rescue_test.lua` (7 tests; 5 of them fail on 1.10.0).
+
 - 1.10.0: one balance preset (Expand's balance review; numbers approved 2026-12-24, `docs/notes.md` "Balance presets").
   - Changed sliders stop counting until "Custom balance" is on; "Mild" / "Harsh" payment starts on Normal.
   - New `revival_system_balance.script`: values per preset (`presets`, Normal = defaults) and `fixed` values. MCM `main/balance`, `main/custom_balance`; with the checkbox off `load_settings` takes the preset, never the saved sliders. Search and payment presets removed.

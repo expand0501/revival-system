@@ -1,5 +1,5 @@
--- Revival System 1.10.0 by Expand
--- Balance values (1.10.0; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
+-- Revival System 2.0.0 by Expand
+-- Balance values (2.0.0; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
 -- presets: MCM "Balance preset". They decide while "Custom balance" is off; on = the sliders decide (aaa_revival_system
 -- load_settings). normal is also the defaults. fixed: the same for everybody, no MCM option.
 
