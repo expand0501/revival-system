@@ -3,7 +3,8 @@
 -- copy here). An option without def: its id is missing from DEFAULTS.
 -- Tabs: Main / Causes / Rescue / Screen (0.8.1) / Items (Expand) / Stash (1.1.0) / Payment (0.7.0) / Sleep places (1.2.0).
 -- Option paths are revival_system/<tab>/<option>; Sleep places has its own row of tabs (revival_system/places/<tab>/<option>).
--- "Search preset" and "Payment preset" are MCM's "preset" widget: picking one fills the sliders on the same page.
+-- 1.10.0: "Balance preset" (tab Main) sets every balance value (revival_system_balance.script); its sliders on the other
+-- tabs show only with "Custom balance" on. MCM keeps unapplied values over a change of the tab.
 
 local HDR = { 255, 200, 200, 200 }
 
@@ -23,24 +24,85 @@ local function with_defaults(node, D)
 	return node
 end
 
--- radius (m); "custom" changes nothing (the wait times went into "Time on the ground", 0.6.7)
-local PRESETS = {
-	close  = { radius = 40 },
-	normal = { radius = 60 },
-	wide   = { radius = 100 },
-	max    = { radius = 150 },  -- 0.6.11 (Expand)
-	custom = {},
-}
+local MAIN = "revival_system/main"
+local menu       -- main menu object; it holds the MCM window
+local drawing    -- tab Main is being drawn, from the preset to the first option after the checkbox
+local tab_of = {}  -- balance slider -> its option path without the id (filled by balance_sliders)
 
-local PAY_PRESETS = {
-	mild   = { pay_price = 50, pay_goodwill = 50, pay_hours = 168, pay_interest = 25 },   -- pay_interest since 0.9.12 (Expand)
-	normal = { pay_price = 100, pay_goodwill = 100, pay_hours = 72, pay_interest = 50 },
-	harsh  = { pay_price = 200, pay_goodwill = 200, pay_hours = 24, pay_interest = 100 },
-	custom = {},
-}
+local function on_main_menu(mm)
+	menu = mm
+end
+
+local function start_drawing()
+	drawing = true
+	return true
+end
+
+local function end_drawing()
+	drawing = false
+	return true
+end
+
+-- the balance sliders are shown while the checkbox is ticked in the menu, applied or not
+local function custom()
+	local dlg, shown = menu and menu.mcm_dlg
+	if dlg then
+		shown = dlg:GetCurrentValue(MAIN, "custom_balance", { val = 1 })
+	end
+	if shown == nil then
+		shown = ui_mcm.get(MAIN .. "/custom_balance")
+	end
+	return shown
+end
+
+-- MCM fills only the sliders of the open page from a picked preset: fill all of them, so that the checkbox starts from
+-- the preset (also from the Default button of this page, which changes values while it draws)
+local function on_preset(_, _, name)
+	local dlg = menu and menu.mcm_dlg
+	if not dlg then
+		return
+	end
+	for key, value in pairs(revival_system_balance.presets[name] or {}) do
+		local path = tab_of[key]
+		if path then
+			dlg:CacheValue(path, key, value, dlg:GetOption(path .. "/" .. key))
+		end
+	end
+end
+
+-- redraws the open page inside the click: safe for a checkbox only (skill gamma-mcm)
+local function on_custom_click()
+	local dlg = menu and menu.mcm_dlg
+	if drawing or not dlg or dlg.last_path ~= MAIN then
+		return
+	end
+	local pos = dlg.scroll_opt:GetCurrentScrollPos()
+	dlg:Reset_opt(dlg.last_curr_tree, dlg.last_path)
+	dlg.scroll_opt:SetScrollPos(pos)
+end
+
+-- every option with a value in the presets is a balance slider: hidden unless custom()
+local function balance_sliders(tabs)
+	local normal = revival_system_balance.presets.normal
+	for i = 1, #tabs do
+		local gr = tabs[i].gr
+		for j = 1, #gr do
+			if normal[gr[j].id] ~= nil then
+				gr[j].precondition = { custom }
+				tab_of[gr[j].id] = "revival_system/" .. tabs[i].id
+			end
+		end
+	end
+end
 
 local function title(id)
 	return { id = id, type = "title", text = "ui_mcm_revival_system_" .. id, align = "l", clr = HDR }
+end
+
+-- a title or text line that belongs to balance sliders only
+local function with_sliders(node)
+	node.precondition = { custom }
+	return node
 end
 
 local function causes_page()
@@ -54,7 +116,6 @@ local function causes_page()
 		local c = causes[i]
 		gr[#gr + 1] = title("hdr_cause_" .. c)
 		gr[#gr + 1] = { id = "cause_" .. c, type = "check", val = 1 }
-		gr[#gr + 1] = { id = "fall_speed_" .. c, type = "track", val = 2, min = 50, max = 200, step = 10 }
 		gr[#gr + 1] = { id = "survive_" .. c, type = "track", val = 2, min = 0, max = 100, step = 5 }
 		gr[#gr + 1] = { id = "quick_" .. c, type = "check", val = 1 }
 	end
@@ -77,6 +138,9 @@ local function places_tab()
 end
 
 function on_mcm_load()
+	RegisterScriptCallback("main_menu_on_init", on_main_menu)  -- MCM loads its options before the menu sends it
+	local give_up = title("hdr_give_up")  -- 1.0.1 (Expand)
+	give_up.precondition = { end_drawing }
 	local tree = {
 		id = "revival_system", gr = {
 			{ id = "main", sh = true, text = "ui_mcm_revival_system_tab_main", gr = {
@@ -85,7 +149,11 @@ function on_mcm_load()
 				{ id = "enabled", type = "check", val = 1 },
 				{ id = "carry", type = "check", val = 1 },
 				{ id = "ironman_life", type = "check", val = 1 },
-				title("hdr_give_up"),  -- 1.0.1 (Expand)
+				title("hdr_balance"),  -- 1.10.0 (Expand)
+				{ id = "balance", type = "preset", val = 0, content = { {"easy", "easy"}, {"normal", "normal"}, {"hard", "hard"} },
+					presets = revival_system_balance.presets, precondition = { start_drawing }, on_selection_functor = { on_preset } },
+				{ id = "custom_balance", type = "check", val = 1, on_selection_functor = { on_custom_click } },
+				give_up,
 				{ id = "give_up_key", type = "key_bind", val = 2 },
 				{ id = "give_up_hold", type = "track", val = 2, min = 0, max = 5, step = 0.5, prec = 1 },
 				{ id = "give_up_hint", type = "check", val = 1 },
@@ -98,35 +166,32 @@ function on_mcm_load()
 
 			{ id = "rescue", sh = true, text = "ui_mcm_revival_system_tab_rescue", gr = {
 				title("hdr_search"),
-				{ id = "search_preset", type = "preset", val = 0,
-					content = { {"close", "close"}, {"normal", "normal"}, {"wide", "wide"}, {"max", "max"}, {"custom", "custom"} },
-					presets = PRESETS },
-				{ id = "radius", type = "track", val = 2, min = 20, max = 150, step = 5 },
 				{ id = "down_time", type = "track", val = 2, min = 10, max = 180, step = 5 },
 				{ id = "always_down", type = "check", val = 1 },
 				{ id = "neutral_chance", type = "track", val = 2, min = 0, max = 100, step = 5 },
 				{ id = "seen_heard", type = "check", val = 1 },
+				{ id = "rescue_radius", type = "track", val = 2, min = 20, max = 150, step = 5 },  -- 1.10.0 (Expand)
 				{ id = "found_radius", type = "track", val = 2, min = 0, max = 60, step = 5 },
 
 				title("hdr_fight"),
 				{ id = "fight_mode", type = "list", val = 0, content = { {"real", "real"}, {"calc", "calc"} } },
+				{ id = "radius", type = "track", val = 2, min = 20, max = 150, step = 5 },
 				{ id = "stall_calc", type = "check", val = 1 },
-				{ id = "stall_time", type = "track", val = 2, min = 3, max = 60, step = 1 },
 				{ id = "reopen_time", type = "track", val = 2, min = 0, max = 60, step = 5 },  -- 1.9.4 (Expand)
 				{ id = "calc_black", type = "track", val = 2, min = 0, max = 15, step = 1 },
 				{ id = "rescuers_boost", type = "check", val = 1 },
 				{ id = "finish_lost", type = "check", val = 1 },
 				{ id = "finish_mutants", type = "check", val = 1 },
 
-				title("hdr_quick"),
-				{ id = "desc_quick", type = "desc", text = "ui_mcm_revival_system_desc_quick" },
+				with_sliders(title("hdr_quick")),
+				with_sliders({ id = "desc_quick", type = "desc", text = "ui_mcm_revival_system_desc_quick" }),
 				{ id = "quick_min", type = "track", val = 2, min = 0, max = 100, step = 5 },
 				{ id = "meds_bonus", type = "track", val = 2, min = 0, max = 50, step = 5 },
 				{ id = "wait_loss", type = "track", val = 2, min = 0, max = 100, step = 5 },
 				{ id = "quick_cooldown", type = "track", val = 2, min = 0, max = 168, step = 1 },
 
-				title("hdr_carry"),
-				{ id = "desc_carry", type = "desc", text = "ui_mcm_revival_system_desc_carry" },
+				with_sliders(title("hdr_carry")),
+				with_sliders({ id = "desc_carry", type = "desc", text = "ui_mcm_revival_system_desc_carry" }),
 				{ id = "base_more", type = "track", val = 2, min = 0, max = 100, step = 5 },
 				{ id = "carry_speed", type = "track", val = 2, min = 1, max = 10, step = 1 },
 				{ id = "falloff_half", type = "track", val = 2, min = 30, max = 600, step = 30 },
@@ -192,29 +257,9 @@ function on_mcm_load()
 				{ id = "decay_rate", type = "track", val = 2, min = 0, max = 20, step = 0.5, prec = 1 },
 				{ id = "decay_floor", type = "track", val = 2, min = 0, max = 100, step = 5 },
 				{ id = "decay_grace", type = "track", val = 2, min = 0, max = 168, step = 1 },
-				title("hdr_decay_items"),
-				{ id = "decay_weapon", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_outfit", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_device", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_part", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_artefact", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				title("hdr_decay_place"),
-				{ id = "decay_wet", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_normal", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_underground", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "decay_indoor", type = "track", val = 2, min = 0, max = 100, step = 5 },
-				title("hdr_decay_ground"),
-				{ id = "surf_water", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "surf_soil", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "surf_hard", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "surf_metal", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				{ id = "surf_wood", type = "track", val = 2, min = 0, max = 300, step = 10 },
-				title("hdr_decay_anomaly"),
-				{ id = "anom_max", type = "track", val = 2, min = 100, max = 500, step = 10 },
-				{ id = "anom_radius", type = "track", val = 2, min = 3, max = 50, step = 1 },
 				{ id = "em_loss", type = "track", val = 2, min = 0, max = 20, step = 0.5, prec = 1 },
 				{ id = "em_device", type = "track", val = 2, min = 0, max = 100, step = 5 },
-				title("hdr_beacon"),
+				with_sliders(title("hdr_beacon")),
 				{ id = "beacon_carry_hours", type = "track", val = 2, min = 0, max = 720, step = 12 },
 				{ id = "beacon_trade_chance", type = "track", val = 2, min = 0, max = 100, step = 5 },
 				{ id = "beacon_hours", type = "track", val = 2, min = 0, max = 240, step = 6 },
@@ -229,7 +274,6 @@ function on_mcm_load()
 				{ id = "buy_savior_extra", type = "track", val = 2, min = 0, max = 200, step = 5 },
 				{ id = "buy_bargain_cut", type = "track", val = 2, min = 0, max = 90, step = 5 },
 				{ id = "buy_threat_cut", type = "track", val = 2, min = 0, max = 90, step = 5 },
-				{ id = "buy_threat_gw", type = "track", val = 2, min = 0, max = 500, step = 25 },
 				{ id = "buy_threat_hostile", type = "track", val = 2, min = 0, max = 100, step = 5 },
 			} },
 
@@ -237,9 +281,6 @@ function on_mcm_load()
 				{ id = "desc_payment", type = "desc", text = "ui_mcm_revival_system_desc_payment" },
 				{ id = "pay_dialog", type = "check", val = 1 },
 				{ id = "talk_look", type = "check", val = 1 },  -- 0.9.15 (Expand)
-				{ id = "pay_preset", type = "preset", val = 0,
-					content = { {"mild", "mild"}, {"normal", "normal"}, {"harsh", "harsh"}, {"custom", "custom"} },
-					presets = PAY_PRESETS },
 				{ id = "pay_price", type = "track", val = 2, min = 10, max = 500, step = 10 },
 				{ id = "pay_goodwill", type = "track", val = 2, min = 0, max = 300, step = 10 },
 				{ id = "pay_hours", type = "track", val = 2, min = 6, max = 168, step = 6 },
@@ -250,6 +291,7 @@ function on_mcm_load()
 
 		}
 	}
+	balance_sliders(tree.gr)
 	with_defaults(tree, aaa_revival_system.defaults())
 	tree.gr[#tree.gr + 1] = places_tab()  -- the Sleep Place Editor's options keep their own defaults
 	return tree

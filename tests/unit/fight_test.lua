@@ -82,4 +82,80 @@ T.test("price_factor: goodwill -> 0.75 .. 1.25", function()
 	T.eq(dialog.price_factor("stalker"), 1)
 end)
 
+-- 1.10.0: two distances and the enemy who joins by a hit. A line of people at x metres from the player.
+local ENEMY, NEUTRAL, FRIEND = 2, 1, 0
+local function world(list)
+	local objs, actor, hooks = {}, { rel = {} }, {}
+	for i, d in ipairs(list) do
+		local o = { mem = d.mem or 0, health = 1 }
+		function o.id() return i end
+		function o.alive() return true end
+		function o.position() return { distance_to_sqr = function() return d.x * d.x end } end
+		function o.relation(_, who) return who == actor and d.rel or (d.rel == ENEMY) ~= (list[who:id()].rel == ENEMY) and ENEMY or FRIEND end
+		function o.has_info() return d.comp or false end
+		function o.wounded() return false end
+		function o.critically_wounded() return false end
+		function o.character_community() return "stalker" end
+		function o.memory_time() return o.mem end
+		function o.character_rank() return 1000 end
+		function o.rank() return 1000 end
+		function o.set_health_ex(self, h) self.health = h end
+		objs[i] = o
+	end
+	local env = T.load_script("revival_system_fight", {
+		AC_ID = 0, db = { actor = actor }, time_global = function() return 1000 end,
+		game_object = { friend = FRIEND, neutral = NEUTRAL, enemy = ENEMY },
+		IsStalker = function(o) return o ~= nil and o ~= actor end, IsMonster = function() return false end,
+		get_object_story_id = function() return nil end,
+		RegisterScriptCallback = function(name, f) hooks[name] = f end,
+		revival_system_log = { log = function() end },
+		level = { object_by_id = function(id) return objs[id] end,
+			iterate_nearest = function(_, r, f) for i, d in ipairs(list) do if d.x <= r then f(objs[i]) end end end },
+	})
+	return env, objs, hooks
+end
+local function ids(t) table.sort(t) return table.concat(t, ",") end
+
+T.test("pick_sides: enemies by radius, others by their own distance, companions up to 150 m", function()
+	local list = { { x = 50, rel = ENEMY }, { x = 70, rel = ENEMY }, { x = 50, rel = FRIEND }, { x = 70, rel = FRIEND },
+		{ x = 90, rel = NEUTRAL }, { x = 140, rel = FRIEND, comp = true }, { x = 160, rel = FRIEND, comp = true } }
+	local fight2 = world(list)
+	local s = fight2.pick_sides({}, 60, 100, nil, nil, true, { rescue_radius = 80 })
+	T.eq(ids(s.enemies), "1") T.eq(ids(s.rescuers), "3,4,6")
+	s = fight2.pick_sides({}, 60, 100, nil, nil, true, { rescue_radius = 60 })
+	T.eq(ids(s.rescuers), "3,6") -- the rescuer distance may be the smaller one
+	s = fight2.pick_sides({}, 150, 100, nil, nil, true, { rescue_radius = 60 })
+	T.eq(ids(s.enemies), "1,2") T.eq(ids(s.rescuers), "3,6")
+end)
+
+T.test("pick_sides: seen or heard = up to 150 m, only who noticed the player or is very close", function()
+	local fight2 = world({ { x = 10, rel = ENEMY }, { x = 14, rel = FRIEND }, { x = 40, rel = FRIEND },
+		{ x = 145, rel = FRIEND, mem = 500 }, { x = 155, rel = FRIEND, mem = 500 } })
+	local s = fight2.pick_sides({}, 60, 100, nil, nil, true, { since = 400, rescue_radius = fight2.RESCUE_R_MAX, found_r = 15 })
+	T.eq(ids(s.rescuers), "2,4")
+end)
+
+T.test("an enemy from outside the radius joins once, by a hit on a rescuer", function()
+	local fight2, objs, hooks = world({ { x = 50, rel = ENEMY }, { x = 90, rel = ENEMY }, { x = 20, rel = FRIEND }, { x = 30, rel = NEUTRAL } })
+	local s = fight2.pick_sides({}, 60, 0, nil, nil, true, { rescue_radius = 80 })
+	T.eq(#fight2.take_joined(), 0) -- no fight yet
+	fight2.start(s, 2)
+	fight2.begin_real()
+	local hit = hooks.npc_on_before_hit
+	local function shot(to, from)
+		local shit = { draftsman = objs[from], power = 1 }
+		hit(objs[to], shit)
+		return shit.power
+	end
+	shot(1, 2) shot(3, 4)
+	T.eq(#fight2.take_joined(), 0) -- hits on others, or by someone who is no enemy
+	T.eq(shot(3, 2), 0.5) -- the rescuer still takes half
+	shot(3, 2)
+	T.eq(ids(fight2.take_joined()), "2")
+	T.eq(#fight2.take_joined(), 0)
+	T.eq(shot(2, 3), 2) -- and deals double damage to him
+	T.eq(fight2.add_enemy(2), false)
+	hit(objs[3], { power = 1 }) -- nobody's hit (fall, anomaly)
+end)
+
 return T.run()

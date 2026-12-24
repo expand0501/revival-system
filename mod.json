@@ -1,6 +1,6 @@
 {
   "name": "Revival System",
-  "version": "1.9.7",
+  "version": "1.10.0",
   "zip": "Revival_System_by_Expand_{version}",
   "versionFiles": [
     "src/README_EN.txt",
@@ -8,6 +8,7 @@
     "src/gamedata/scripts/aaa_revival_system.script",
     "src/gamedata/scripts/zzz_revival_system.script",
     "src/gamedata/scripts/revival_system_fight.script",
+    "src/gamedata/scripts/revival_system_balance.script",
     "src/gamedata/configs/text/eng/ui_st_revival_system_mcm.xml",
     "src/gamedata/configs/text/rus/ui_st_revival_system_mcm.xml",
     "src/gamedata/configs/text/eng/st_revival_system.xml",

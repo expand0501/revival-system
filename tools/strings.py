@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "1.9.7"
+VERSION = "1.10.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -16,24 +16,22 @@ M = "ui_mcm_revival_system_"
 # MCM tab of every option (option string id = ui_mcm_revival_system_<tab>_<option>, MCM path revival_system/<tab>/<option>)
 CAUSES = ["stalker", "mutant", "explosion", "anomaly", "fall", "radiation", "psy", "bleeding", "hunger", "other"]
 TAB = {}
-for _o in ("enabled", "carry", "ironman_life", "debug", "debug_key", "give_up_key", "give_up_hold", "give_up_hint"):
+for _o in ("enabled", "balance", "custom_balance", "carry", "ironman_life", "debug", "debug_key", "give_up_key", "give_up_hold", "give_up_hint"):
     TAB[_o] = "main"
 for _o in ("items", "keep_list", "keep_meds", "keep_food", "keep_ammo", "keep_belt", "keep_mags"):
     TAB[_o] = "items"
 for _c in CAUSES:
-    for _p in ("cause_", "fall_speed_", "survive_", "quick_"):
+    for _p in ("cause_", "survive_", "quick_"):
         TAB[_p + _c] = "causes"
 TAB["head_death"] = "causes"
 for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "quiet_zones", "zones_reset", "death_black", "death_reason", "hide_game_over", "hide_continue"):
     TAB[_o] = "screen"
-for _o in ("pay_dialog", "talk_look", "pay_preset", "pay_price", "pay_goodwill", "pay_hours", "pay_interest", "pay_cancel"):
+for _o in ("pay_dialog", "talk_look", "pay_price", "pay_goodwill", "pay_hours", "pay_interest", "pay_cancel"):
     TAB[_o] = "payment"
-for _o in ("decay", "decay_rate", "decay_floor", "decay_grace", "decay_weapon", "decay_outfit", "decay_device",
-           "decay_part", "decay_artefact", "decay_wet", "decay_normal", "decay_underground", "decay_indoor",
-           "surf_water", "surf_soil", "surf_hard", "surf_metal", "surf_wood", "anom_max", "anom_radius",
+for _o in ("decay", "decay_rate", "decay_floor", "decay_grace",
            "em_loss", "em_device", "beacon_carry_hours", "beacon_trade_chance", "beacon_hours", "theft",
            "theft_chance", "theft_grace", "theft_savior", "buy_nobeacon", "buy_greed", "buy_savior_extra",
-           "buy_bargain_cut", "buy_threat_cut", "buy_threat_gw", "buy_threat_hostile"):
+           "buy_bargain_cut", "buy_threat_cut", "buy_threat_hostile"):
     TAB[_o] = "stash"  # 1.1.0
 
 
@@ -82,14 +80,6 @@ MCM = {
     o("talk_look") + "_desc": (
         "Your view turns smoothly to the rescuer's face while he talks to you after you wake up. Does nothing when Dynamic Dialog UI is installed: it turns the view itself.",
         "Взгляд плавно поворачивается к лицу спасителя, пока он говорит с вами после пробуждения. Ничего не делает, если установлен Dynamic Dialog UI: он сам поворачивает взгляд."),
-    o("pay_preset"): ("Payment preset", "Готовые настройки оплаты"),
-    o("pay_preset") + "_desc": (
-        "Fills the sliders below. Mild: half price, half goodwill loss, 7 days, debt surcharge up to 25 %. Normal: 100 %, 3 days, up to 50 %. Harsh: double price, double goodwill loss, 1 day, up to 100 %. Custom: changes nothing, set the sliders yourself.",
-        "Заполняет ползунки ниже. Мягко: половина цены и потери отношения, 7 дней, наценка за долг до 25 %. Обычно: 100 %, 3 дня, до 50 %. Жёстко: двойная цена и потеря отношения, 1 день, до 100 %. Свои: ничего не меняет, задайте ползунки сами."),
-    "revival_system_payment_pay_preset_lst_mild": ("Mild", "Мягко"),
-    "revival_system_payment_pay_preset_lst_normal": ("Normal", "Обычно"),
-    "revival_system_payment_pay_preset_lst_harsh": ("Harsh", "Жёстко"),
-    "revival_system_payment_pay_preset_lst_custom": ("Custom", "Свои"),
     o("pay_price"): ("Price (%)", "Цена (%)"),
     o("pay_price") + "_desc": (
         "100 % = 3 000 RU from a friend or 6 000 RU from a neutral, plus 500 to 3 000 RU per enemy killed for you and 1 000 RU per 10 minutes of carrying. Good relations with the rescuer's faction lower it, bad ones raise it (by up to 25 %). At most 30 000 RU at 100 %.",
@@ -150,6 +140,18 @@ MCM = {
         "Off: rescues are free and also work on your last life.",
         "Только для режима Ironman: спасение тратит одну из запасных жизней. На последней жизни спасения нет. "
         "Выкл.: спасение бесплатно и работает и на последней жизни."),
+    M + "hdr_balance": ("Balance", "Баланс"),
+    o("balance"): ("Balance preset", "Пресет баланса"),
+    o("balance") + "_desc": (
+        "Sets every balance value of the mod. Easy: help comes more often, you survive long carries, wake up healthier, pay less, and your backpack is safer. Normal: the intended experience. Hard: help is rarer and must come fast, carries are dangerous, rescues cost more, and the backpack wears out and gets stolen sooner. On/off switches are not changed.",
+        "Задаёт все значения баланса мода. Лёгкий: помощь приходит чаще, вы переживаете долгий перенос, просыпаетесь здоровее, платите меньше, а рюкзак в большей сохранности. Обычный: как задумано. Сложный: помощь приходит реже и должна успеть быстро, перенос опасен, спасение дороже, а рюкзак быстрее портится и чаще пропадает. Переключатели не меняются."),
+    "revival_system_main_balance_lst_easy": ("Easy", "Лёгкий"),
+    "revival_system_main_balance_lst_normal": ("Normal", "Обычный"),
+    "revival_system_main_balance_lst_hard": ("Hard", "Сложный"),
+    o("custom_balance"): ("Custom balance", "Своя настройка баланса"),
+    o("custom_balance") + "_desc": (
+        "Off: the balance preset decides. On: sliders for every balance value appear on the tabs Causes, Rescue, Stash and Payment, and they decide instead. They start from the preset you picked.",
+        "Выкл.: всё решает пресет баланса. Вкл.: на вкладках с причинами, спасением, тайником и оплатой появляются ползунки для всех значений баланса, и решают они. Ползунки начинают с выбранного пресета."),
     M + "hdr_give_up": ("Give up", "Сдаться"),
     o("give_up_key"): ("Revival System: give up", "Система спасения: сдаться"),
     o("give_up_key") + "_desc": (
@@ -175,12 +177,8 @@ MCM = {
 
     # ---------------------------------------------------------------- causes (per-cause entries added below)
     M + "desc_causes": (
-        "For each cause of death: whether you can be rescued, how fast you fall, your survival chance and whether a "
-        "quick revival on the spot is allowed. Deaths caused by an emission or a psi storm are never rescued. A test "
-        "knockdown uses the cause of the last hit.",
-        "Для каждой причины смерти: возможно ли спасение, как быстро вы падаете, шанс выжить и разрешено ли быстрое "
-        "спасение на месте. Гибель от Выброса или пси-шторма не спасается никогда. Тестовое падение берёт причину "
-        "последнего попадания."),
+        "For each cause of death: whether you can be rescued and whether a quick revival on the spot is allowed. With \"Custom balance\" on (tab Main) also your survival chance. Deaths caused by an emission or a psi storm are never rescued. A test knockdown uses the cause of the last hit.",
+        "Для каждой причины смерти: возможно ли спасение и разрешено ли быстрое спасение на месте. С включённой \"Своей настройкой баланса\" (вкладка \"Основное\") также шанс выжить. Гибель от Выброса или пси-шторма не спасается никогда. Тестовое падение берёт причину последнего попадания."),
     M + "hdr_head": ("Head wounds", "Ранения головы"),
     o("head_death"): ("Destroyed head = death", "Разрушенная голова = смерть"),
     o("head_death") + "_desc": (
@@ -191,43 +189,32 @@ MCM = {
 
     # ---------------------------------------------------------------- rescue
     M + "hdr_search": ("Who comes to help", "Кто приходит на помощь"),
-    o("search_preset"): ("Search preset", "Готовые настройки поиска"),
-    o("search_preset") + "_desc": (
-        'Fills the search radius below. Close: 40 m. Normal: 60 m. Wide: 100 m. Max: 150 m. Custom: changes nothing, set the slider yourself.',
-        'Заполняет радиус поиска ниже. Близко: 40 м. Обычно: 60 м. Широко: 100 м. Максимум: 150 м. Свои: ничего не меняет, задайте ползунок сами.'),
-    "revival_system_rescue_search_preset_lst_close": ("Close", "Близко"),
-    "revival_system_rescue_search_preset_lst_normal": ("Normal", "Обычно"),
-    "revival_system_rescue_search_preset_lst_wide": ("Wide", "Широко"),
-    "revival_system_rescue_search_preset_lst_max": ("Max", "Максимум"),
-    "revival_system_rescue_search_preset_lst_custom": ("Custom", "Свои"),
-    o("radius"): ("Search radius (m)", "Радиус поиска (м)"),
+    o("rescue_radius"): ("Rescuer distance (m)", "Дальность спасателей (м)"),
+    o("rescue_radius") + "_desc": (
+        "Only with \"Only if seen or heard\" off: how close a friendly or neutral stalker must be to help you. Larger = more help. With it on, stalkers up to 150 m away help if they noticed you. Companions always help, up to 150 m away.",
+        "Только при выключенной опции \"Только если видели или слышали\": насколько близко должен быть дружественный или нейтральный сталкер, чтобы помочь. Больше = больше помощи. Если она включена, помогают заметившие вас сталкеры не дальше 150 м. Спутники помогают всегда, до 150 м."),
+    o("radius"): (
+        "Enemy distance (m)",
+        "Дальность врагов (м)"),
     o("radius") + "_desc": (
-        "How far from you, in metres, rescuers and enemies are looked for while you are down. Larger = more help, but "
-        "also more enemies. With \"Only if seen or heard\" rescuers are looked for up to 150 m and this radius counts "
-        "for enemies only.",
-        "На каком расстоянии от вас (в метрах) ищутся спасатели и враги, пока вы без сознания. Больше = больше помощи, "
-        "но и больше врагов. При \"Только если видели или слышали\" спасатели ищутся до 150 м, а этот радиус "
-        "действует только для врагов."),
+        "Enemies this close to you count in the fight your rescuers must win. An enemy farther away joins once he hits a rescuer; whoever downed you always counts. Larger = more enemies to beat.",
+        "Враги ближе этого расстояния от вас участвуют в бою, который должны выиграть спасатели. Враг, который дальше, вступает в бой, когда попадёт в спасателя; тот, кто вас свалил, участвует всегда. Больше = больше врагов."),
     o("down_time"): ("Time on the ground (s)", "Время на земле (с)"),
     o("down_time") + "_desc": (
         'The longest time you lie on the ground before the blackout, the same for every knockdown. Rescuers must come within it, or you die. A real fight still going at the end is settled by calculation. If the fight ends sooner, your rescuer comes at once. From the fall to the end of this time every blink leaves the screen a bit darker and paler and the sounds a bit quieter, and the heartbeat slows down. The quick revival chance falls over this time.',
         'Наибольшее время, которое вы лежите на земле до потери сознания, одинаковое при каждом падении. Спасатели должны прийти за это время, иначе вы умираете. Настоящий бой, не закончившийся к этому моменту, решает расчёт. Если бой кончился раньше, спасатель идёт к вам сразу. От падения до конца этого времени после каждого моргания экран чуть темнее и бледнее, звуки чуть тише, а сердце бьётся всё медленнее. Шанс быстрого спасения падает за это время.'),
     o("always_down"): ("Always go down", "Всегда терять сознание"),
     o("always_down") + "_desc": (
-        'On: you always go down and wait for rescuers to come into the search radius (with "Only if seen or heard": up to 150 m); if nobody comes within the time on the ground, you die. Off: with nobody near who can help, you simply die.',
-        'Включено: вы всегда теряете сознание и ждёте, пока спасатели войдут в радиус поиска (с опцией "Только если видели или слышали": до 150 м); если никто не придёт за время на земле, вы умираете. Выключено: если рядом некому помочь, вы просто умираете.'),
+        "On: you always go down and wait for rescuers to come near enough; if nobody comes within the time on the ground, you die. Off: with nobody near who can help, you simply die.",
+        "Включено: вы всегда теряете сознание и ждёте, пока спасатели подойдут достаточно близко; если никто не придёт за время на земле, вы умираете. Выключено: если рядом некому помочь, вы просто умираете."),
     o("neutral_chance"): ("Neutral stalkers help (%)", "Помощь нейтралов (%)"),
     o("neutral_chance") + "_desc": (
         "Chance for each neutral stalker nearby to help you. Companions and friendly stalkers always help.",
         "Шанс, что каждый нейтральный сталкер рядом придёт на помощь. Спутники и дружественные сталкеры помогают всегда."),
     o("seen_heard"): ("Only if seen or heard", "Только если видели или слышали"),
     o("seen_heard") + "_desc": (
-        "On: a stalker helps only if he noticed you: he saw or heard you from shortly before your fall on, or he comes "
-        "within the notice radius. Uses the game's own memory, checked every second, so a short glimpse counts. Rescuers are "
-        "then looked for up to 150 m. Companions always help.",
-        "Вкл.: сталкер помогает, только если заметил вас: видел или слышал вас начиная с момента незадолго до падения, "
-        "или подошёл ближе радиуса обнаружения. Используется память самой игры, проверка каждую секунду, так что короткий взгляд "
-        "засчитывается. Спасатели тогда ищутся до 150 м. Спутники помогают всегда."),
+        "On: a stalker up to 150 m away helps, but only if he noticed you: he saw or heard you from shortly before your fall on, or he is very close. Uses the game's own memory, checked every second, so a short glimpse counts. Off: every friendly or neutral stalker near enough can help (how near: balance preset). Companions always help, up to 150 m away.",
+        "Вкл.: помогает сталкер не дальше 150 м, но только если заметил вас: видел или слышал вас начиная с момента незадолго до падения или находится совсем рядом. Используется память самой игры, проверка каждую секунду, так что короткий взгляд засчитывается. Выкл.: помочь может любой дружественный или нейтральный сталкер достаточно близко (насколько близко, решает пресет баланса). Спутники помогают всегда, до 150 м."),
 
     M + "hdr_fight": ("Fight", "Бой"),
     o("fight_mode"): ("Fight", "Бой"),
@@ -240,10 +227,6 @@ MCM = {
     o("stall_calc") + "_desc": (
         'Real fight only: if rescuers and enemies trade no hits for the time below, the rest of the fight is settled by calculation instead of waiting for the end of the time on the ground.',
         'Только для настоящего боя: если спасатели и враги не попадают друг в друга в течение времени ниже, остаток боя рассчитывается сразу, без ожидания конца времени на земле.'),
-    o("stall_time"): ("No hits time (s)", "Время без попаданий (с)"),
-    o("stall_time") + "_desc": (
-        'With "Settle a fight with no hits": how many seconds without a hit between rescuers and enemies end the real fight. Lower = shorter stand-offs, but a fight may be calculated while they are still looking for each other.',
-        'При "Рассчитать бой без попаданий": сколько секунд без попаданий между спасателями и врагами завершают настоящий бой. Меньше = короче затишья, но бой может быть рассчитан, пока они ещё ищут друг друга.'),
     o("reopen_time"): ("Fight on the savior's way (s)", "Бой на пути спасателя (с)"),
     o("reopen_time") + "_desc": (
         'Real fight only: if your savior runs into an enemy or another rescuer on his way to you, the fight starts again once. It may go on this many seconds, even when the time on the ground is already up; whatever is left then is settled by calculation. 0 = calculated at once.',
@@ -524,25 +507,17 @@ MCM = {
     # ---------------------------------------------------------------- stash (1.1.0)
     M + "tab_stash": ("Stash", "Тайник"),
     M + "desc_stash": (
-        "Items left in the backpack after a rescue wear out while it lies there: weapons, outfits, helmets, weapon and armor "
-        "parts, artefacts, and devices lose charge. Food, ammo, meds and items without a condition bar never change. All factors "
-        "multiply: 100 % = no change, 200 % = twice as fast.",
-        "Вещи, оставшиеся в рюкзаке после спасения, портятся, пока он лежит: оружие, броня, шлемы, детали оружия и брони, "
-        "артефакты, а устройства теряют заряд. Еда, патроны, медикаменты и вещи без шкалы состояния не меняются. Все множители "
-        "перемножаются: 100 % = без изменений, 200 % = вдвое быстрее."),
+        "Items left in the backpack after a rescue wear out while it lies there: weapons, outfits, helmets, weapon and armor parts, artefacts, and devices lose charge. Food, ammo, meds and items without a condition bar never change. Wet places, water and soil under the backpack and anomalies nearby speed it up, a roof slows it down.",
+        "Вещи, оставшиеся в рюкзаке после спасения, портятся, пока он лежит: оружие, броня, шлемы, детали оружия и брони, артефакты, а устройства теряют заряд. Еда, патроны, медикаменты и вещи без шкалы состояния не меняются. Сырые места, вода и земля под рюкзаком и аномалии рядом ускоряют порчу, крыша замедляет."),
     M + "hdr_decay": ("Decay", "Порча вещей"),
-    M + "hdr_decay_items": ("Item groups", "Группы вещей"),
-    M + "hdr_decay_place": ("Where the stash lies", "Где лежит тайник"),
-    M + "hdr_decay_ground": ("Ground under the stash", "Поверхность под тайником"),
-    M + "hdr_decay_anomaly": ("Anomalies and emissions", "Аномалии и Выбросы"),
     o("decay"): ("Items decay in the stash", "Вещи портятся в тайнике"),
     o("decay") + "_desc": (
         "On: items in your rescue backpack lose condition over time. Worked out when you open the backpack, so it costs nothing while it lies there.",
         "Вкл.: вещи в рюкзаке после спасения со временем теряют состояние. Рассчитывается, когда вы открываете рюкзак, поэтому, пока он лежит, ничего не тратится."),
     o("decay_rate"): ("Decay per day (%)", "Порча за сутки (%)"),
     o("decay_rate") + "_desc": (
-        "Condition lost per game day by an item at 100 % in every factor below. 2 % = an item loses about 14 % in a week.",
-        "Сколько состояния вещь теряет за игровые сутки, если все множители ниже равны 100 %. 2 % = около 14 % за неделю."),
+        "Condition an item loses per game day in an ordinary place. 2 % = about 14 % in a week. The place, the ground and anomalies nearby change it.",
+        "Сколько состояния вещь теряет за игровые сутки в обычном месте. 2 % = около 14 % за неделю. Место, поверхность и аномалии рядом меняют это значение."),
     o("decay_floor"): ("Lowest condition (%)", "Наименьшее состояние (%)"),
     o("decay_floor") + "_desc": (
         "Decay never takes an item below this. An item that is already lower stays as it is.",
@@ -551,57 +526,6 @@ MCM = {
     o("decay_grace") + "_desc": (
         "Game hours after the rescue during which nothing decays, so a quick trip back costs nothing.",
         "Игровые часы после спасения, когда ничего не портится, чтобы быстрое возвращение ничего не стоило."),
-    o("decay_weapon"): ("Weapons (%)", "Оружие (%)"),
-    o("decay_weapon") + "_desc": ("How fast weapons decay. 100 % = the base rate, 0 % = never.",
-                                  "Как быстро портится оружие. 100 % = базовая скорость, 0 % = никогда."),
-    o("decay_outfit"): ("Outfits and helmets (%)", "Броня и шлемы (%)"),
-    o("decay_outfit") + "_desc": ("How fast outfits and helmets decay. 100 % = the base rate, 0 % = never.",
-                                  "Как быстро портятся броня и шлемы. 100 % = базовая скорость, 0 % = никогда."),
-    o("decay_device"): ("Devices (%)", "Устройства (%)"),
-    o("decay_device") + "_desc": ("How fast detectors, flashlights, PDAs and batteries lose charge. 100 % = the base rate, 0 % = never.",
-                                  "Как быстро детекторы, фонари, КПК и батареи теряют заряд. 100 % = базовая скорость, 0 % = никогда."),
-    o("decay_part"): ("Weapon and armor parts (%)", "Детали оружия и брони (%)"),
-    o("decay_part") + "_desc": ("How fast parts with a condition bar decay. Plain parts (scrap, screws ...) have none and never change.",
-                                "Как быстро портятся детали со шкалой состояния. У простых деталей (лом, винты ...) её нет, они не меняются."),
-    o("decay_artefact"): ("Artefacts (%)", "Артефакты (%)"),
-    o("decay_artefact") + "_desc": ("How fast artefacts decay. 100 % = the base rate, 0 % = never.",
-                                    "Как быстро портятся артефакты. 100 % = базовая скорость, 0 % = никогда."),
-    o("decay_wet"): ("Wet levels (%)", "Сырые локации (%)"),
-    o("decay_wet") + "_desc": ("Great Swamps, Zaton, Yantar (list in configs\\misc\\revival_system_stash.ltx).",
-                               "Болота, Затон, Янтарь (список в configs\\misc\\revival_system_stash.ltx)."),
-    o("decay_normal"): ("Other surface levels (%)", "Остальные локации на поверхности (%)"),
-    o("decay_normal") + "_desc": ("Every outdoor level that is not wet, also levels added by other mods.",
-                                  "Все наземные локации, кроме сырых, в том числе добавленные другими модами."),
-    o("decay_underground"): ("Underground levels (%)", "Подземные локации (%)"),
-    o("decay_underground") + "_desc": (
-        "Labs and tunnels. A stash there always counts as fully covered, and emissions don't reach it.",
-        "Лаборатории и подземелья. Тайник там всегда считается полностью укрытым, и Выбросы его не задевают."),
-    o("decay_indoor"): ("Under a roof (%)", "Под крышей (%)"),
-    o("decay_indoor") + "_desc": (
-        "Rate in a fully covered spot. A half covered spot (porch, ledge) gets a rate in between. Measured once when the stash "
-        "is made, while the screen is black.",
-        "Скорость в полностью укрытом месте. Наполовину укрытое место (навес, выступ) получает скорость между ними. Измеряется "
-        "один раз, когда появляется тайник, пока экран чёрный."),
-    o("surf_water"): ("In water (%)", "В воде (%)"),
-    o("surf_water") + "_desc": ("Stash lying in shallow water or a puddle.", "Тайник лежит в мелкой воде или луже."),
-    o("surf_soil"): ("On soil (%)", "На земле (%)"),
-    o("surf_soil") + "_desc": ("Earth, dirt, grass, sand: they hold moisture.", "Земля, грязь, трава, песок: они держат влагу."),
-    o("surf_hard"): ("On stone (%)", "На камне (%)"),
-    o("surf_hard") + "_desc": ("Concrete, asphalt, brick, tiles, gravel.", "Бетон, асфальт, кирпич, плитка, гравий."),
-    o("surf_metal"): ("On metal (%)", "На металле (%)"),
-    o("surf_metal") + "_desc": ("Metal floors and roofs: condensation.", "Металлические полы и крыши: конденсат."),
-    o("surf_wood"): ("On wood or cloth (%)", "На дереве или ткани (%)"),
-    o("surf_wood") + "_desc": ("Wooden floors, boards, cloth: dry.", "Деревянные полы, доски, ткань: сухо."),
-    o("anom_max"): ("Next to an anomaly (%)", "Рядом с аномалией (%)"),
-    o("anom_max") + "_desc": (
-        "Rate within 2 m of an anomaly, for the item group it hurts most: acid ruins outfits, electricity drains devices, "
-        "radiation only devices. Only the strongest anomaly counts.",
-        "Скорость в пределах 2 м от аномалии для группы вещей, которой она вредит сильнее всего: кислота портит броню, "
-        "электричество разряжает устройства, радиация действует только на устройства. Учитывается только самая сильная аномалия."),
-    o("anom_radius"): ("Anomaly reach (m)", "Радиус влияния аномалии (м)"),
-    o("anom_radius") + "_desc": (
-        "From this distance on an anomaly has no effect; closer, its effect grows smoothly up to full strength at 2 m.",
-        "Начиная с этого расстояния аномалия не влияет; ближе её влияние плавно растёт до полной силы на 2 м."),
     o("em_loss"): ("Loss per emission (%)", "Потеря за Выброс (%)"),
     o("em_loss") + "_desc": (
         "Condition every decaying item loses for each emission or psi storm that passes while the stash lies on the surface.",
@@ -685,12 +609,6 @@ MCM = {
         "rank is over his and the less his faction likes you. A failed threat raises the price by 25 %.",
         "Насколько удачная угроза снижает цену. Угрожать можно один раз; это удаётся чаще, чем выше ваш ранг по "
         "сравнению с его рангом и чем хуже к вам относится его группировка. Неудачная угроза поднимает цену на 25 %."),
-    o("buy_threat_gw"): ("Threat: goodwill lost", "Угроза: потеря отношения"),
-    o("buy_threat_gw") + "_desc": (
-        "Goodwill you lose with the thief's faction for threatening him, whether it works or not. Scaled by the "
-        "goodwill setting of the Payment tab.",
-        "Сколько отношения группировки вора вы теряете за угрозу, удачную или нет. Умножается на настройку отношения "
-        "во вкладке \"Оплата\"."),
     o("buy_threat_hostile"): ("Threat: neutral turns hostile (%)", "Угроза: нейтрал становится врагом (%)"),
     o("buy_threat_hostile") + "_desc": (
         "Chance that a neutral thief turns on you after a failed threat. Then you can only get the backpack by killing "
@@ -705,12 +623,6 @@ for _c in CAUSES:
     MCM[o("cause_" + _c)] = ("Can be rescued", "Возможно спасение")
     MCM[o("cause_" + _c) + "_desc"] = (w_en + " Off = a death from this cause is always final.",
                                        w_ru + " Выкл. = смерть от этой причины всегда окончательна.")
-    MCM[o("fall_speed_" + _c)] = ("Fall speed (%)", "Скорость падения (%)")
-    MCM[o("fall_speed_" + _c) + "_desc"] = (
-        "How fast you collapse to the ground. 100 % = normal speed, lower = slower, higher = faster. "
-        "Executables without camera speed support always use 100 %.",
-        "Как быстро вы падаете на землю. 100 % = обычная скорость, меньше = медленнее, больше = быстрее. "
-        "Движок без поддержки скорости камеры всегда использует 100 %.")
     MCM[o("survive_" + _c)] = ("Survival chance (%)", "Шанс выжить (%)")
     MCM[o("survive_" + _c) + "_desc"] = (
         "Chance to survive a rescue from this cause. Rolled when it is known where you are carried: medicine for the "

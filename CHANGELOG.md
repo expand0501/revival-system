@@ -1,5 +1,14 @@
 # Changelog - Revival System by Expand
 
+- 1.10.0: one balance preset (Expand's balance review; numbers approved 2026-12-24, `docs/notes.md` "Balance presets").
+  - Changed sliders stop counting until "Custom balance" is on; "Mild" / "Harsh" payment starts on Normal.
+  - New `revival_system_balance.script`: values per preset (`presets`, Normal = defaults) and `fixed` values. MCM `main/balance`, `main/custom_balance`; with the checkbox off `load_settings` takes the preset, never the saved sliders. Search and payment presets removed.
+  - Normal changed: `falloff_half` 120 -> 60 min (half of the carries on one map take 15 min or less), `em_device` 25 -> 10 % (a beacon in a stash was nearly empty after 2 days), rescuer distance with "Only if seen or heard" off 60 -> 80 m.
+  - Two distances instead of one: `rescue_radius` (new, friendly and neutral rescuers with "Only if seen or heard" off) and `radius` (now enemies only). Companions always up to 150 m, also with that option off (was `radius`).
+  - An enemy from outside `radius` joins the real fight when he hits a rescuer; before, the fight could be won while he was still shooting. Like the others he then forgets the player.
+  - Fixed, no slider: 10 fall speeds, "No hits time", the threat's base goodwill loss, 16 decay factors (item, place, ground, anomaly).
+  - Tests: unit tests for the distances and the joining enemy; workspace `mcm_balance_test.lua` (now also mods with several pages).
+
 - 1.9.7: MCM "Quiet anomalies while down" is off by default and marked experimental (Expand).
   - `DEFAULTS.quiet_zones` false (MCM `def` reads it). The option's description says: experimental, enable only with the rescue from anomalies allowed (Causes, Anomalies, "Can be rescued"). A player's saved value is not changed.
 

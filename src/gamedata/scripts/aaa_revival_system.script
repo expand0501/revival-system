@@ -1,4 +1,4 @@
--- Revival System 1.9.7 by Expand
+-- Revival System 1.10.0 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -102,6 +102,8 @@ local FALL_K_MIN, FALL_K_MAX = 0.5, 2.0  -- MCM "Fall speed" range (50 .. 200 %)
 -- settings changed by MCM (revival_system_mcm.script); these are the defaults without MCM
 local DEFAULTS = {
 	enabled         = true,
+	balance         = "normal",  -- MCM "Balance preset": revival_system_balance.script
+	custom_balance  = false,     -- on: the balance sliders decide instead of the preset
 	cause_stalker   = true,  -- shot, stabbed or blown up by a stalker
 	cause_mutant    = true,
 	cause_explosion = true,  -- explosions nobody threw (barrels, mines, own grenade)
@@ -112,22 +114,7 @@ local DEFAULTS = {
 	cause_bleeding  = true,
 	cause_hunger    = true,  -- hunger and thirst
 	cause_other     = true,  -- anything not recognised
-	-- %: speed of the fall animation per cause (100 = normal speed, as built; Expand's values, 0.6.5)
-	fall_speed_stalker   = 120,
-	fall_speed_mutant    = 140,
-	fall_speed_explosion = 160,
-	fall_speed_anomaly   = 180,
-	fall_speed_fall      = 140,
-	fall_speed_radiation = 80,
-	fall_speed_psy       = 80,
-	fall_speed_bleeding  = 80,
-	fall_speed_hunger    = 60,
-	fall_speed_other     = 100,
-	radius          = 60,    -- m around the player where rescuers and enemies are looked for
-	neutral_chance  = 50,    -- % chance that a neutral stalker helps
 	always_down     = true,  -- go down even with nobody near and wait for rescuers to come
-	down_time       = 30,    -- s on the ground at most (0.6.7): nobody came by then = real death; a real fight still
-	                         --   going is calculated; the quick revival chance falls over this time
 	pale            = 50,    -- %: colours fade toward gray while down (0 = off)
 	dark            = 50,    -- %: strength of the blinks and the run-out dimming while down (100 = shut eyes
 	                         -- fully black, 0 = off; default 80 until 0.6.17, Expand: too black)
@@ -136,19 +123,8 @@ local DEFAULTS = {
 	finish_lost     = true,  -- lost fight, no rescuer alive: the nearest enemy stalker with a gun finishes you off
 	finish_mutants  = true,  -- the same when the nearest such enemy is a mutant: it comes and attacks you
 	calc_black      = 4,     -- s of black screen while the rest of a real fight is calculated (0 = off)
-	search_preset   = "normal", -- MCM preset that fills radius (not read by the script)
 	seen_heard      = true,  -- rescuers only if they saw or heard the player (search up to RESCUE_R_MAX)
-	found_radius    = 15,    -- m: with seen_heard, a stalker this close always counts (0.6.5, was fixed 15 m)
 	stall_calc      = true,  -- real fight: no hits between the sides for stall_time s = settle it by calculation
-	stall_time      = 8,     -- s without hits for stall_calc (0.6.8, was fixed 8 s)
-	reopen_time     = 20,    -- s a fight opened again by the savior's run may still go on past down_time (1.9.4, Expand;
-	                         --   0 = calculated at once, as before)
-	meds_bonus      = 15,    -- %: added to the survival chance when there is medicine for the cause
-	wait_loss       = 30,    -- %: share of the cause's survival chance lost by waiting the whole time on the ground (0.9.10)
-	quick_min       = 10,    -- %: lowest quick revival chance, reached at the end of down_time (0.6.6)
-	quick_cooldown  = 24,    -- game hours between quick revivals (0 = none); reset at a base or by sleeping
-	falloff_half    = 120,   -- game minutes of carrying that halve the survival chance
-	falloff_floor   = 30,    -- %: the chance never drops below this share of its start value
 	black_time      = 3,     -- s of full black after the carry, before the wake-up
 	news_hide       = 10,    -- s the news window stays hidden after waking (old news expire meanwhile)
 	death_reason    = true,  -- a real death shows why there was no rescue (0.6.11)
@@ -167,72 +143,24 @@ local DEFAULTS = {
 	keep_mags       = true,  -- carried magazines (Mags Redux / Mags Reloaded only)
 	-- stash decay (1.1.0, revival_system_stash.script; Expand's design 2026-12-02); factors in %
 	decay           = true,  -- items with a condition decay in a rescue stash
-	decay_rate      = 2,     -- % condition per game day at factor 100 %
-	decay_floor     = 15,    -- %: never below this (an item already below it is left alone)
-	decay_grace     = 12,    -- game hours without decay after the stash is made
-	decay_weapon    = 100,
-	decay_outfit    = 100,   -- outfits and helmets
-	decay_device    = 100,   -- devices: charge
-	decay_part      = 100,   -- weapon / armor parts with a condition
-	decay_artefact  = 100,
-	decay_wet       = 150,   -- level types (configs\misc\revival_system_stash.ltx)
-	decay_normal    = 100,
-	decay_underground = 70,
-	decay_indoor    = 50,    -- at a fully covered spot (rays); in between by how covered it is
-	surf_water      = 200,   -- ground under the stash (ltx groups)
-	surf_soil       = 130,
-	surf_hard       = 100,
-	surf_metal      = 110,
-	surf_wood       = 90,
-	anom_max        = 200,   -- next to an anomaly (x hit-type factor of the item group, ltx)
-	anom_radius     = 15,    -- m: no anomaly effect from here on (full strength within 2 m)
-	em_loss         = 3,     -- % per emission / psi storm passed, every item that decays
-	em_device       = 25,    -- % more charge per emission / psi storm, devices
-	beacon_carry_hours  = 168, -- game hours a full stash beacon lasts while carried (1.1.0, revival_system_beacon.script)
-	beacon_trade_chance = 35,  -- % per trader restock: a technician / general trader stocks one beacon
 	theft           = true,  -- stalkers steal rescue stashes (1.1.0, revival_system_theft.script)
-	theft_chance    = 10,    -- % per game day for a stash lying on the ground (rolled once per game hour; Expand 2026-12-03)
-	theft_grace     = 0,     -- game hours before a stash can be stolen (Expand 2026-12-03)
-	theft_savior    = 50,    -- % per game day: the savior steals the stash after a refused payment / a debt not paid (1.1.0)
 	buy_nobeacon    = true,  -- the thief offers the backpack back even when no beacon led the player to him (1.1.0)
-	buy_greed       = 50,    -- %: buy-back price = the stash's value x this x goodwill factor (1.1.0)
-	buy_savior_extra = 25,   -- %: the savior thief asks the unpaid sum + this (1.1.0)
-	buy_bargain_cut = 25,    -- %: price cut of a successful bargain (1.1.0)
-	buy_threat_cut  = 50,    -- %: price cut of a successful threat (1.1.0)
-	buy_threat_gw   = 100,   -- goodwill lost with the thief's faction for a threat (x "pay_goodwill"; 1.1.0)
-	buy_threat_hostile = 50, -- %: a neutral thief turns hostile after a failed threat (1.1.0)
-	beacon_hours    = 48,    -- game hours a full beacon sends from a stolen stash
 	carry           = true,  -- carried to the nearest usable base (revival_system_bases.ltx); off = wake where you fell
-	base_more       = 30,    -- %: a base less than this much farther than the nearest safe spot is preferred (0.8.0)
 	wake_dist       = 1.8,   -- m: how far in front of the player the savior waits at the wake-up (0.8.0)
 	kneel_dist      = 1.12,  -- m from the camera to the kneeling savior (0.8.0)
-	wake_health     = 20,    -- %: health after waking (0.8.1, was fixed)
-	limb_health     = 50,    -- %: health of the Body Health System limbs hurt by the knockdown, after waking (0.8.1)
 	limb_bone       = true,  -- the limb hurt by a knockdown hit = the bone really hit, not BHS's random redirect (0.9.10)
-	limb_other      = 100,   -- %: the other limbs wake up with this share of their health at the knockdown (0.8.2)
-	carry_speed     = 3,     -- km/h: the game time skipped by the carry distance
 	road            = true,  -- the carry is shown on the map (revival_system_road.script, 0.9.0)
 	road_rate       = 60,    -- s of the map per game hour of the carry (a fight adds about 5 s; at least 4 s)
 	road_max        = 120,    -- s: never longer (without fights)
 	road_roll       = true,  -- the survival roll is made while the map is shown (off: one roll before it)
-	road_delay      = 10,    -- game min lost by a won fight
 	road_volume     = 60,    -- %: steps and fights on the way
 	road_ambush     = true,  -- hostile squads near the way can attack (calculated fight)
-	road_range      = 75,    -- m from the way
-	road_fights     = 2,     -- at most this many fights per carry
-	road_sneak      = 40,    -- %: base chance to pass a squad unseen (+ savior's rank, night, weather)
-	road_sneak_max  = 85,    -- %: never more than this
 	msg_time        = 10,    -- s: how long the message after waking up stays on screen
 	ironman_life    = true,  -- a revival costs an Ironman life
 	pay_dialog      = true,  -- the savior asks for payment in his talk after the wake-up (revival_system_dialog.script, 0.7.0;
 	                         -- since 0.9.15 the talk opens anyway, off = story and thanks only)
 	talk_look       = true,  -- the camera turns to the savior's face in that talk, unless Dynamic Dialog UI does it (0.9.15)
-	pay_preset      = "normal", -- MCM preset that fills the three below (not read by the script)
-	pay_price       = 100,   -- %: price of a rescue
-	pay_goodwill    = 100,   -- %: goodwill lost for refusing / for a debt not paid
 	pay_cancel      = false, -- before uninstalling: every debt task is closed, nobody asks for payment (0.8.3)
-	pay_hours       = 72,    -- game hours to pay a debt
-	pay_interest    = 50,    -- %: a debt costs this much more at the lowest goodwill that isn't hostile, 0 at the highest (0.9.11)
 	debug         = false, -- log lines + report after waking + test key
 	debug_key       = -1,    -- test key (needs debug): knock yourself down without dying
 	give_up_key     = DIK_keys and DIK_keys.DIK_G or 34,  -- held while down: give up and die (1.0.1, Expand); -1 = off
@@ -242,32 +170,32 @@ local DEFAULTS = {
 local CAUSES = revival_system_log.CAUSES
 -- MCM tab of each setting (revival_system/<tab>/<key>); everything not listed is on the "rescue" tab
 local TAB = {
-	enabled = "main", carry = "main", ironman_life = "main", debug = "main", debug_key = "main",
+	enabled = "main", balance = "main", custom_balance = "main", carry = "main", ironman_life = "main", debug = "main", debug_key = "main",
 	give_up_key = "main", give_up_hold = "main", give_up_hint = "main",  -- 1.0.1
 	items = "items", keep_list = "items", keep_meds = "items", keep_food = "items", keep_ammo = "items",
 	keep_belt = "items", keep_mags = "items", head_death = "causes",
 	dark = "screen", pale = "screen", black_time = "screen", msg_time = "screen", news_hide = "screen",  -- 0.8.1
 	quiet_zones = "screen",  -- 1.9.0
 	death_reason = "screen", death_black = "screen", hide_game_over = "screen", hide_continue = "screen",
-	pay_dialog = "payment", pay_preset = "payment", pay_price = "payment", pay_goodwill = "payment", pay_hours = "payment", pay_cancel = "payment",
+	pay_dialog = "payment", pay_price = "payment", pay_goodwill = "payment", pay_hours = "payment", pay_cancel = "payment",
 	pay_interest = "payment",  -- 0.9.11
 	talk_look = "payment",  -- 0.9.15
 }
-for _, k in ipairs({ "decay", "decay_rate", "decay_floor", "decay_grace", "decay_weapon", "decay_outfit", "decay_device",
-	"decay_part", "decay_artefact", "decay_wet", "decay_normal", "decay_underground", "decay_indoor", "surf_water",
-	"surf_soil", "surf_hard", "surf_metal", "surf_wood", "anom_max", "anom_radius", "em_loss", "em_device",
-	"beacon_carry_hours", "beacon_trade_chance", "theft", "theft_chance", "theft_grace", "beacon_hours", "theft_savior", "buy_nobeacon", "buy_greed",
-	"buy_savior_extra", "buy_bargain_cut", "buy_threat_cut", "buy_threat_gw", "buy_threat_hostile" }) do
+for _, k in ipairs({ "decay", "decay_rate", "decay_floor", "decay_grace", "em_loss", "em_device",
+	"beacon_carry_hours", "beacon_trade_chance", "theft", "theft_chance", "theft_grace", "beacon_hours", "theft_savior",
+	"buy_nobeacon", "buy_greed", "buy_savior_extra", "buy_bargain_cut", "buy_threat_cut", "buy_threat_hostile" }) do
 	TAB[k] = "stash"  -- 1.1.0
 end
 for i = 1, #CAUSES do
 	local c = CAUSES[i]
-	DEFAULTS["survive_" .. c] = 100  -- %: survival chance per cause (before the medicine bonus and the carry falloff)
 	DEFAULTS["quick_" .. c] = true   -- quick revival on the spot allowed for this cause
-	TAB["cause_" .. c], TAB["fall_speed_" .. c] = "causes", "causes"
+	TAB["cause_" .. c] = "causes"
 	TAB["survive_" .. c], TAB["quick_" .. c] = "causes", "causes"
 end
--- the settings in use: every key of DEFAULTS, always of its default's type (the defaults from on_game_start,
+for k, v in pairs(revival_system_balance.presets.normal) do
+	DEFAULTS[k] = v
+end
+-- the settings in use: the fixed values and every key of DEFAULTS, always of its default's type (the defaults from on_game_start,
 -- the MCM values from load_settings; 1.7.0: read as cfg.<key>, no fallbacks where they are used)
 local cfg = {}
 
@@ -339,6 +267,7 @@ end
 
 -- MCM values (or the defaults without MCM), converted once to the type of their default: a number setting is always a
 -- number, a value of the wrong type (a broken axr_options entry) gives the default. Everything reads cfg.<key> as is.
+-- 1.10.0: with "Custom balance" off the preset's values, never the saved sliders (they can be stale)
 local function load_settings()
 	for k, d in pairs(DEFAULTS) do
 		local v = get_opt(k)
@@ -349,6 +278,12 @@ local function load_settings()
 			v = d
 		end
 		cfg[k] = v
+	end
+	if not cfg.custom_balance then
+		local presets = revival_system_balance.presets
+		for k, v in pairs(presets[cfg.balance] or presets.normal) do
+			cfg[k] = v
+		end
 	end
 	push_settings()
 end
@@ -2040,6 +1975,9 @@ function on_game_start()
 	rescue.bind(core)
 	-- the defaults until load_settings on the first update (ui_mcm.get must not run during script load): the parts
 	-- never read an empty table (stash load_state runs before the first update)
+	for k, v in pairs(revival_system_balance.fixed) do
+		cfg[k] = v
+	end
 	for k, v in pairs(DEFAULTS) do
 		cfg[k] = v
 	end

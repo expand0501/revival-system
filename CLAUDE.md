@@ -47,8 +47,8 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - During that talk the camera turns to the savior's face (0.9.15, MCM `talk_look`), unless Dynamic Dialog UI tracks the NPC.
 - Companions ask nothing. Friendlies, and neutrals more, ask payment from: faction relation, fight difficulty (kill
   count, stalker rank / mutant class), drag distance.
-- Player options: pay / take a debt task with a timer (24 h to 1 week, by harshness preset) / refuse (goodwill loss
-  with that faction). MCM harshness presets scale price, goodwill loss and debt time.
+- Player options: pay / take a debt task with a timer (2 to 7 days) / refuse (goodwill loss with that faction). The balance preset
+  scales price, goodwill loss, debt time and surcharge.
 - The debt is paid to the rescuer (he keeps a map marker). Rescuer dies → debt task cancelled, no penalty.
 - Debt timer runs out unpaid: only a goodwill loss with that faction, bigger than for refusing (scaled by preset).
   No hostility, no bounty hunters.
@@ -100,6 +100,8 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
   applies). MCM tab "Sleep places" = `mcm_tab()`, called from `revival_system_mcm.on_mcm_load`.
 - `src/gamedata/configs/misc/revival_system_bases.ltx`: `[revival_system_places]` (24 built-in places, owners
   auto), `[revival_system_map_names]`, Brain Scorcher levels.
+- `src/gamedata/scripts/revival_system_balance.script` (1.10.0): Easy / Normal / Hard values and the fixed ones; a balance value lives here,
+  not in `DEFAULTS`. Numbers and reasons: `docs/notes.md`, "Balance presets".
 - `src/gamedata/scripts/revival_system_mcm.script`: MCM (id `revival_system`, tabs main / causes / rescue / screen / items / stash /
   payment / places, paths `revival_system/<tab>/<opt>`); defaults must match `DEFAULTS` (tab map `TAB` in the core).
   Tab `places` is a group, not a page: its pages are MCM tree level 3 (`revival_system/places/new`, `.../m_<level>`).
@@ -128,6 +130,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `tests/unit/`: offline tests, not shipped (workspace `tools\lua-test.ps1`).
 
 ## Open items
+- 1.10.0 (balance preset, two distances, joining enemy): offline tests pass, not tested in game.
 - 1.6.0 Ironman tests (7 `im_*` scenarios) written, not run: Expand wants all tests later.
 - Left on purpose (code review 2026-12-03): the road's `valid` / `hostile` copies of the carry's, the two progress
   trackers of the savior's run. B4 savior walk fallback: skipped (Expand). B7: the player's own money never enters
@@ -136,6 +139,6 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 ## More detail (read only the section the task needs)
 - Current version: `mod.json`; version notes: `CHANGELOG.md`.
 - `docs/notes.md` (design details, technical findings): "Stash decay, theft, beacon"; "0.6.0 decisions"; "Technical
-  design"; "Technical findings"; "Sleep Place Editor merged"; "Quiet anomalies".
+  design"; "Technical findings"; "Sleep Place Editor merged"; "Quiet anomalies"; "Balance presets".
 - `docs/history.md` (versions, build progress, test runs, regression plans): "Build progress"; "Version"; "Moved from
   CLAUDE.md (2026-12-18)".

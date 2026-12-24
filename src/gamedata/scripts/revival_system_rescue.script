@@ -1,4 +1,4 @@
--- Revival System 1.9.7 by Expand
+-- Revival System 1.10.0 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -12,7 +12,6 @@ local min, max = math.min, math.max
 NOTICE_BEFORE  = 3000  -- ms: "seen or heard" also counts a stalker who noticed the player this long before the fall
 RESCUERS_BOOST = 2     -- "Rescuers boost" on: x2 damage dealt, half damage taken (the carry's ambushes too)
 local NOTICE_BEFORE, BOOST = NOTICE_BEFORE, RESCUERS_BOOST
-local RESCUE_R_MAX  = 150    -- m: rescuer search radius with MCM "Only if seen or heard" (Expand: max radius)
 local ARRIVE_DIST   = 2.5    -- m: the savior has arrived
 local CALC_AT       = 2000   -- ms: calculated fight is settled now (while the screen is dark after the impact)
 -- the savior kneels next to the player (0.6.4): at least KNEEL_MIN ms and until his "heal wounded" line ends,
@@ -52,6 +51,10 @@ function scan_enemies()
 			log("enemy %d joined the fight", id)
 		end
 	end
+	local joined = revival_system_fight.take_joined()  -- from outside the radius, by a hit
+	for i = 1, #joined do
+		fin.blind(joined[i])
+	end
 end
 
 -- Disguise: rescuers who turned hostile (the G.A.M.M.A. disguise system exposed the player) are enemies now and
@@ -90,9 +93,9 @@ end
 
 function rescue_opts(since)
 	if not cfg.seen_heard then
-		return nil
+		return { rescue_radius = cfg.rescue_radius }
 	end
-	return { since = since, rescue_radius = RESCUE_R_MAX, found_r = cfg.found_radius }
+	return { since = since, rescue_radius = revival_system_fight.RESCUE_R_MAX, found_r = cfg.found_radius }
 end
 
 -- Who rescued the player (0.6.41): name and section kept for the message and the wake-up (he may be offline then).

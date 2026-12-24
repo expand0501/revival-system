@@ -1,4 +1,4 @@
--- Revival System 1.9.7 by Expand
+-- Revival System 1.10.0 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
@@ -37,6 +37,7 @@ local SKIP_COMMUNITY = { trader = true, zombied = true }
 local FOUND_R = 15          -- m: a stalker this close always finds the player (Expand; default of MCM found_radius)
 
 -- game_object relation values (engine ALife::ERelationType)
+RESCUE_R_MAX = 150  -- m: how far rescuers are looked for with MCM "Only if seen or heard" on; companions always
 local REL_FRIEND  = game_object.friend
 local REL_NEUTRAL = game_object.neutral
 local REL_ENEMY   = game_object.enemy
@@ -123,14 +124,16 @@ end
 -- rolled (optional table, id -> bool): neutral chance results kept between scans, so waiting for rescuers doesn't
 -- roll the same neutral again every scan. allow_empty: return the sides (enemies only) even without a rescuer.
 -- opts (optional): since = time_global() value: only stalkers who noticed the player since then (see the header);
--- rescue_radius = how far rescuers are looked for (default: radius; enemies always within radius).
+-- rescue_radius = how far friendly and neutral rescuers are looked for (default: radius; 1.10.0: may be smaller).
+-- Enemies always within radius, companions always within RESCUE_R_MAX (Expand, 2026-12-24).
 function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty, opts)
 	local actor = db.actor
 	if not (actor and pos) then
 		return nil
 	end
 	local since = opts and opts.since
-	local r_res = max(radius, opts and opts.rescue_radius or radius)
+	local r_res = opts and opts.rescue_radius or radius
+	local r_scan = max(radius, r_res, RESCUE_R_MAX)
 	local found = opts and tonumber(opts.found_r) or FOUND_R  -- MCM "Notice radius" (0.6.5)
 	local r2_en, r2_res, r2_found = radius * radius, r_res * r_res, found * found
 
@@ -138,7 +141,7 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 	local companions, friends, neutrals, enemies = {}, {}, {}, {}
 	local phantoms = 0     -- ignored, for the debug log
 
-	level.iterate_nearest(pos, r_res, function(obj)
+	level.iterate_nearest(pos, r_scan, function(obj)
 		-- class check first: alive() logs an error on items and other non-living objects
 		local id = obj and obj:id()
 		if not id or id == AC_ID then
@@ -164,14 +167,8 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 					if not (d2 <= r2_res and can_rescue(obj) and get_object_story_id(id) == nil) then
 						return false
 					end
-					-- MCM "Saw or heard you": close by, or the player in his memory since the fall; else within radius
-					local noticed
-					if since then
-						noticed = d2 <= r2_found or (obj:memory_time(actor) or 0) >= since
-					else
-						noticed = d2 <= r2_en
-					end
-					if not noticed then
+					-- MCM "Saw or heard you": close by, or the player in his memory since the fall; else anyone in r_res
+					if since and d2 > r2_found and (obj:memory_time(actor) or 0) < since then
 						return false
 					end
 					objs[id] = obj
@@ -273,7 +270,8 @@ end
 -- fight state (one at a time)
 ------------------------------------------------------------------------------------------------------------------
 -- F = { side = {[id] = "r" | "e"}, comp = {[id] = true}, mutual = {[key] = bool}, pre = {[id] = health},
---       kills = {[id] = {name, stalker, killer}}, nkills, lost = {[id] = true}, nlost, real = bool }
+--       kills = {[id] = {name, stalker, killer}}, nkills, lost = {[id] = true}, nlost, real = bool,
+--       joined = {id, ...}: enemies who joined by a hit since the last take_joined }
 local F = nil
 local W = nil       -- debug log: { npc = {[id] = state}, hit = {[id] = last hit} } (0.6.33)
 local WATCH_R = 150  -- m: dead companions around the player are listed this far
@@ -481,11 +479,20 @@ function add_enemy(id)
 	return true
 end
 
+-- enemies who joined by hitting a rescuer since the last call (the rescue part makes them forget the player)
+function take_joined()
+	local t = F and F.joined or {}
+	if F then
+		F.joined = {}
+	end
+	return t
+end
+
 -- Sets up the fight. sides: result of pick_sides; boost: rescuers' health and damage multiplier (1 = none).
 -- Returns the number of enemies that fight.
 function start(sides, boost)
 	F = { side = {}, comp = sides.comp or {}, mutual = {}, pre = {}, kills = {}, nkills = 0, lost = {}, nlost = 0,
-		met = {}, rival = {}, t0 = time_global(), calc = {}, real = false, boost = max(1, tonumber(boost) or 1) }
+		met = {}, rival = {}, joined = {}, t0 = time_global(), calc = {}, real = false, boost = max(1, tonumber(boost) or 1) }
 	for i = 1, #sides.rescuers do
 		F.side[sides.rescuers[i]] = "r"
 	end
@@ -531,6 +538,12 @@ local function npc_hit_post(npc, shit, bone_id, flags)
 	end
 	local who = shit.draftsman
 	local wside = who and F.side[who:id()]
+	if side == "r" and who and not wside and (IsStalker(who) or IsMonster(who)) and who:relation(db.actor) == REL_ENEMY
+	and add_enemy(who:id()) then
+		wside = "e"  -- 1.10.0 (Expand): an enemy from outside the enemy distance joins once he hits a rescuer
+		F.joined[#F.joined + 1] = who:id()
+		revival_system_log.log("enemy %d hit rescuer %d: joined the fight", who:id(), id)
+	end
 	if wside and wside ~= side then
 		local wid = who:id()
 		F.met[side == "r" and (id * 65536 + wid) or (wid * 65536 + id)] = true
@@ -978,8 +991,11 @@ function enemy_of(id)
 	if not (eo and actor) or (IsMonster(eo) and is_phantom(eo)) then
 		return nil
 	end
-	if F.side[eid] ~= "e" and not (eo:relation(actor) == REL_ENEMY and add_enemy(eid)) then
-		return nil, eid
+	if F.side[eid] ~= "e" then
+		if not (eo:relation(actor) == REL_ENEMY and add_enemy(eid)) then
+			return nil, eid
+		end
+		F.joined[#F.joined + 1] = eid  -- 1.10.0: may be outside the enemy distance, he forgets the player too
 	end
 	F.mutual[id * 65536 + eid] = nil  -- asked again: they may have become hostile since
 	if mutual(id, eid, o, eo) then

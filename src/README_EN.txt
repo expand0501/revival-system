@@ -1,4 +1,4 @@
-Revival System 1.9.7 by Expand
+Revival System 1.10.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -7,7 +7,7 @@ What it does:
 - A death from a cause enabled in MCM, with at least one possible rescuer nearby, is cancelled.
   With "Always go down" (MCM, on by default) you go down even with nobody near and wait for rescuers to come
   ("Time on the ground", MCM, 30 s); if nobody comes in time, you die for real.
-- You collapse to the ground (speed per cause of death: MCM "Fall speed"), your eyes close as your head hits it, then you lie there slowly blinking
+- You collapse to the ground (how fast depends on the cause of death), your eyes close as your head hits it, then you lie there slowly blinking
   every 6-10 s: the screen turns pale ("Pale screen while down", MCM), the screen goes dark with each blink ("Knockdown darkness", MCM) and the world sound fades out and back in, you hear your heartbeat. You can't be hurt, and enemies forget you.
   From the fall to the end of the time on the ground every blink leaves the screen a bit darker and paler and the
   world sound a bit quieter, and the heartbeat slows down smoothly.
@@ -42,6 +42,8 @@ What it does:
   Always kept: items in slots and quest items. Kept by default (MCM "Items" switches): the game's stash keep list
   (PDA, flashlight, bolts ...), meds, food and drinks, ammo for your guns, belt artefacts, carried magazines
   (Mags Redux / Mags Reloaded).
+- Balance: MCM "Balance preset" (tab Main), Easy / Normal / Hard, sets every chance, time, price and distance of the mod. The
+  numbers in this readme are Normal. "Custom balance" shows the sliders on the other tabs, and they decide instead.
 - Then your rescuers carry you to the nearest sleep place (with medicine for the cause: a base or a secret sleep
   spot; without it: a base only) where nobody hostile
   to you or to them lives right now (checked at the time: the squads living within 60 m; no mutants either). The way
@@ -56,9 +58,9 @@ What it does:
   quick revivals are free: you only thank him (after a quick revival he stays where he knelt, in front of you, and tells you
   what happened). Pay, owe it or refuse. Friends ask 3 000 RU, neutrals 6 000 RU, plus 500 to 3 000 RU per enemy
   killed and 1 000 RU per 10 minutes of carrying; good relations with his faction make it up to 25 % cheaper, bad ones
-  up to 25 % dearer; at most 30 000 RU (MCM "Payment": price, goodwill loss, time to pay, presets, or everything off).
+  up to 25 % dearer; at most 30 000 RU (MCM "Payment": ask for payment or not; the sums follow the balance preset).
   A debt costs more, by your goodwill with his faction: nothing extra at the highest goodwill, up to 50 % more at the lowest
-  goodwill at which he is still not hostile to you (MCM "Debt surcharge", also set by the presets: Mild 25 %, Harsh 100 %); he says how much when he names the price.
+  goodwill at which he is still not hostile to you; he says how much when he names the price.
   Refusing costs 200 goodwill with his faction. A debt is a PDA task with a marker on him: pay him within 3 days
   (talk to him) or lose 400 goodwill; cancelling the task counts as not paying. If he dies, nothing is owed.
   Saving is blocked until the talk is over.
@@ -77,7 +79,7 @@ What it does:
 - The backpack left after a rescue (MCM tab "Stash"):
   Decay: while it lies there, items with a condition lose it: 2 % per game day after 12 game hours, never below 15 %;
   faster on wet levels and near anomalies, slower underground or under a roof (checked once when the backpack is
-  left). Each emission or psi storm costs 3 % more (devices lose 25 % charge). The loss is applied when you open it.
+  left). Each emission or psi storm costs 3 % more (devices 10 % more charge). The loss is applied when you open it.
   Theft: stalkers of that level may steal it while you are away (10 % per game day). Without a beacon in it the
   backpack is simply gone, and you learn it when you come back to the spot. A friendly or neutral thief offers it back
   when you meet him: pay his price (half its value by default), bargain once, or threaten him once (chances from your
@@ -145,6 +147,10 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+1.10.0 - One "Balance preset" (Easy / Normal / Hard, MCM tab Main) sets all balance values; it replaces the search and payment presets. The sliders are hidden until you turn on "Custom balance".
+  Sliders you changed earlier don't count until then, and "Mild" / "Harsh" payment starts on Normal.
+  Normal changed: a long carry is more dangerous (survival halves every 60 min, was 120), devices and stash beacons in the backpack lose less charge per emission (10 % extra, was 25 %), with "Only if seen or heard" off friendly and neutral rescuers come from up to 80 m (was 60 m).
+  Companions always come from up to 150 m. An enemy from farther away joins the fight once he hits one of your rescuers. Fall speeds and the item, place and ground factors of the decay are fixed now.
 1.9.7 - MCM "Quiet anomalies while down" is now off by default and marked experimental: enable it only together with the rescue from anomalies (Causes). Saved settings are kept.
 1.9.6 - D.O.G.M.A's compass is hidden while you are down and comes back after the wake-up.
 1.9.5 - Small fixes: a payment dialog whose player is dead now ends cleanly. No other change in play.

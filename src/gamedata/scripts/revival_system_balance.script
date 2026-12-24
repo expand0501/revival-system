@@ -1,0 +1,91 @@
+-- Revival System 1.10.0 by Expand
+-- Balance values (1.10.0; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
+-- presets: MCM "Balance preset". They decide while "Custom balance" is off; on = the sliders decide (aaa_revival_system
+-- load_settings). normal is also the defaults. fixed: the same for everybody, no MCM option.
+
+local CAUSES = revival_system_log.CAUSES
+
+-- easy, normal, hard
+local VALUES = {
+	neutral_chance      = { 75, 50, 25 },  -- % chance that a neutral stalker helps
+	down_time           = { 45, 30, 20 },  -- s on the ground at most (0.6.7): nobody came by then = real death; a real fight still going is calculated; the quick revival chance falls over this time
+	wait_loss           = { 15, 30, 45 },  -- %: share of the cause's survival chance lost by waiting the whole time on the ground (0.9.10)
+	meds_bonus          = { 20, 15, 10 },  -- %: added to the survival chance when there is medicine for the cause
+	quick_min           = { 25, 10, 0 },  -- %: lowest quick revival chance, reached at the end of down_time (0.6.6)
+	quick_cooldown      = { 12, 24, 48 },  -- game hours between quick revivals (0 = none); reset at a base or by sleeping
+	falloff_half        = { 120, 60, 30 },  -- game minutes of carrying that halve the survival chance (120 until 1.9.7: half of the carries take 15 min or less)
+	falloff_floor       = { 50, 30, 15 },  -- %: the chance never drops below this share of its start value
+	road_fights         = { 1, 2, 3 },  -- at most this many fights per carry
+	road_range          = { 50, 75, 100 },  -- m from the way
+	road_sneak          = { 60, 40, 20 },  -- %: base chance to pass a squad unseen (+ savior's rank, night, weather)
+	road_sneak_max      = { 95, 85, 75 },  -- %: never more than this
+	wake_health         = { 35, 20, 10 },  -- %: health after waking (0.8.1)
+	limb_health         = { 75, 50, 25 },  -- %: health of the Body Health System limbs hurt by the knockdown, after waking (0.8.1)
+	rescue_radius       = { 100, 80, 60 },  -- m: friendly and neutral rescuers with seen_heard off (with it on: RESCUE_R_MAX of the fight script)
+	pay_price           = { 50, 100, 150 },  -- %: price of a rescue
+	pay_goodwill        = { 50, 100, 150 },  -- %: goodwill lost for refusing / for a debt not paid / for a threat
+	pay_hours           = { 168, 72, 48 },  -- game hours to pay a debt
+	pay_interest        = { 25, 50, 75 },  -- %: a debt costs this much more at the lowest goodwill that isn't hostile, 0 at the highest (0.9.11)
+	decay_rate          = { 1, 2, 4 },  -- % condition per game day
+	decay_floor         = { 30, 15, 10 },  -- %: never below this (an item already below it is left alone); a stash beacon needs more than 5 % to send
+	decay_grace         = { 24, 12, 0 },  -- game hours without decay after the stash is made
+	em_loss             = { 1.5, 3, 4 },  -- % per emission / psi storm passed, every item that decays (about 2 per game day)
+	em_device           = { 5, 10, 15 },  -- % more charge per emission / psi storm, devices (25 until 1.9.7: a stash beacon was nearly empty after 2 days)
+	beacon_carry_hours  = { 240, 168, 96 },  -- game hours a full stash beacon lasts while carried (1.1.0)
+	beacon_trade_chance = { 50, 35, 20 },  -- % per trader restock: a technician / general trader stocks one beacon
+	beacon_hours        = { 72, 48, 24 },  -- game hours a full beacon sends from a stolen stash
+	theft_chance        = { 5, 10, 20 },  -- % per game day for a stash lying on the ground (rolled once per game hour; Expand 2026-12-03)
+	theft_grace         = { 24, 0, 0 },  -- game hours before a stash can be stolen (Expand 2026-12-03)
+	theft_savior        = { 25, 50, 75 },  -- % per game day: the savior steals the stash after a refused payment / a debt not paid (1.1.0)
+	buy_greed           = { 35, 50, 75 },  -- %: buy-back price = the stash's value x this x goodwill factor (1.1.0)
+	buy_savior_extra    = { 10, 25, 50 },  -- %: the savior thief asks the unpaid sum + this (1.1.0)
+	buy_bargain_cut     = { 35, 25, 15 },  -- %: price cut of a successful bargain (1.1.0)
+	buy_threat_cut      = { 60, 50, 40 },  -- %: price cut of a successful threat (1.1.0)
+	buy_threat_hostile  = { 25, 50, 75 },  -- %: a neutral thief turns hostile after a failed threat (1.1.0)
+	radius              = { 60, 60, 60 },  -- m around the player: enemies this close count in the fight, others only once they hit a rescuer
+	found_radius        = { 15, 15, 15 },  -- m: with seen_heard, a stalker this close always counts (0.6.5)
+	reopen_time         = { 20, 20, 20 },  -- s a fight opened again by the savior's run may still go on past down_time (1.9.4; 0 = calculated at once)
+	base_more           = { 30, 30, 30 },  -- %: a base less than this much farther than the nearest safe spot is preferred (0.8.0)
+	carry_speed         = { 3, 3, 3 },  -- km/h: the game time skipped by the carry distance
+	road_delay          = { 10, 10, 10 },  -- game min lost by a won fight
+	limb_other          = { 100, 100, 100 },  -- %: the other limbs wake up with this share of their health at the knockdown (0.8.2)
+}
+for i = 1, #CAUSES do
+	VALUES["survive_" .. CAUSES[i]] = { 100, 100, 100 }  -- %: survival chance per cause, before the wait, medicine and carry
+end
+
+presets = { easy = {}, normal = {}, hard = {} }
+for k, v in pairs(VALUES) do
+	presets.easy[k], presets.normal[k], presets.hard[k] = v[1], v[2], v[3]
+end
+
+fixed = {
+	fall_speed_stalker   = 120,
+	fall_speed_mutant    = 140,
+	fall_speed_explosion = 160,
+	fall_speed_anomaly   = 180,
+	fall_speed_fall      = 140,
+	fall_speed_radiation = 80,
+	fall_speed_psy       = 80,
+	fall_speed_bleeding  = 80,
+	fall_speed_hunger    = 60,
+	fall_speed_other     = 100,
+	stall_time           = 8,  -- s without hits for stall_calc (0.6.8, was fixed 8 s)
+	buy_threat_gw        = 100,  -- goodwill lost with the thief's faction for a threat (x "pay_goodwill"; 1.1.0)
+	decay_weapon         = 100,
+	decay_outfit         = 100,  -- outfits and helmets
+	decay_device         = 100,  -- devices: charge
+	decay_part           = 100,  -- weapon / armor parts with a condition
+	decay_artefact       = 100,
+	decay_wet            = 150,  -- level types (configs\misc\revival_system_stash.ltx)
+	decay_normal         = 100,
+	decay_underground    = 70,
+	decay_indoor         = 50,  -- at a fully covered spot (rays); in between by how covered it is
+	surf_water           = 200,  -- ground under the stash (ltx groups)
+	surf_soil            = 130,
+	surf_hard            = 100,
+	surf_metal           = 110,
+	surf_wood            = 90,
+	anom_max             = 200,  -- next to an anomaly (x hit-type factor of the item group, ltx)
+	anom_radius          = 15,  -- m: no anomaly effect from here on (full strength within 2 m)
+}

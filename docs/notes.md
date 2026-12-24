@@ -459,3 +459,60 @@ Offline with the engine's LuaJIT (`external\luajit\luajit.exe`), farthest pair o
 zaton 11 104 cells / 12-13 ms, k01_darkscape 9 482 / 8 ms, jupiter 9 046 / 7 ms, marsh 5 731 / 4 ms,
 escape 5 150 / 4 ms. Worst case (no path, whole area searched) about 20 ms; the 20 000-cell cap (1.9.4) never
 triggers on vanilla maps.
+
+## Balance presets (1.10.0, Expand 2026-12-24)
+
+**MCM** `main/balance` Easy / Normal / Hard, `main/custom_balance` (off). Source: `revival_system_balance.script`. All values below are hidden sliders.
+
+| Value | Easy | Normal | Hard |
+|---|---|---|---|
+| `neutral_chance` | 75 | 50 | 25 |
+| `down_time` | 45 | 30 | 20 |
+| `wait_loss` | 15 | 30 | 45 |
+| `meds_bonus` | 20 | 15 | 10 |
+| `quick_min` | 25 | 10 | 0 |
+| `quick_cooldown` | 12 | 24 | 48 |
+| `falloff_half` | 120 | 60 | 30 |
+| `falloff_floor` | 50 | 30 | 15 |
+| `road_fights` | 1 | 2 | 3 |
+| `road_range` | 50 | 75 | 100 |
+| `road_sneak` | 60 | 40 | 20 |
+| `road_sneak_max` | 95 | 85 | 75 |
+| `wake_health` | 35 | 20 | 10 |
+| `limb_health` | 75 | 50 | 25 |
+| `rescue_radius` | 100 | 80 | 60 |
+| `pay_price` | 50 | 100 | 150 |
+| `pay_goodwill` | 50 | 100 | 150 |
+| `pay_hours` | 168 | 72 | 48 |
+| `pay_interest` | 25 | 50 | 75 |
+| `decay_rate` | 1 | 2 | 4 |
+| `decay_floor` | 30 | 15 | 10 |
+| `decay_grace` | 24 | 12 | 0 |
+| `em_loss` | 1.5 | 3 | 4 |
+| `em_device` | 5 | 10 | 15 |
+| `beacon_carry_hours` | 240 | 168 | 96 |
+| `beacon_trade_chance` | 50 | 35 | 20 |
+| `beacon_hours` | 72 | 48 | 24 |
+| `theft_chance` | 5 | 10 | 20 |
+| `theft_grace` | 24 | 0 | 0 |
+| `theft_savior` | 25 | 50 | 75 |
+| `buy_greed` | 35 | 50 | 75 |
+| `buy_savior_extra` | 10 | 25 | 50 |
+| `buy_bargain_cut` | 35 | 25 | 15 |
+| `buy_threat_cut` | 60 | 50 | 40 |
+| `buy_threat_hostile` | 25 | 50 | 75 |
+| `radius` | 60 | 60 | 60 |
+| `found_radius` | 15 | 15 | 15 |
+| `reopen_time` | 20 | 20 | 20 |
+| `base_more` | 30 | 30 | 30 |
+| `carry_speed` | 3 | 3 | 3 |
+| `road_delay` | 10 | 10 | 10 |
+| `limb_other` | 100 | 100 | 100 |
+| `survive_<cause>` | 100 | 100 | 100 |
+
+- Fixed, no slider: `fall_speed_<cause>`, `stall_time`, `buy_threat_gw` (100, x `pay_goodwill`), the decay factors of item, place, ground and anomaly.
+- Why Normal changed: walking distance from random ground to the nearest place on the same map: median 244 m (15 min), 90 % within 609 m (22 min), so a half-life of 120 min hardly mattered. GAMMA's emissions (24 h) and psi storms (48 h) average about 2 per game day.
+- `decay_floor` stays above 5 % in every preset: a beacon needs more than that to send.
+- Goodwill 150 % on Hard: an unpaid debt costs 600; at 200 % (800) one debt nearly makes a neutral faction hostile (about -1000).
+- Distances: with "Only if seen or heard" on, friendly and neutral rescuers up to 150 m who noticed the player (or within `found_radius`), the same in every preset; off, anyone within `rescue_radius`. Companions up to 150 m always. Enemies within `radius`, whoever downed the player, and any enemy who hits a rescuer in the real fight.
+- No enemy within `radius` when help is found = no fight (as before 1.10.0): the hit rule needs a running real fight. An enemy the savior meets on his run still opens it again (`enemy_of`).
