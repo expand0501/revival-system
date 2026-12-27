@@ -28,6 +28,10 @@ local MAIN = "revival_system/main"
 local menu       -- main menu object; it holds the MCM window
 local drawing    -- tab Main is being drawn, from the preset to the first option after the checkbox
 local tab_of = {}  -- balance slider -> its option path without the id (filled by balance_sliders)
+local filled = {}  -- balance slider -> the value the last picked preset gave it
+-- MCM's own list of what a preset sets, empty on purpose: it looks for the options on the preset's tab only and logs
+-- "not valid" for every slider on another tab. on_preset sets them.
+local NO_VALUES = { easy = {}, normal = {}, hard = {} }
 
 local function on_main_menu(mm)
 	menu = mm
@@ -66,7 +70,27 @@ local function on_preset(_, _, name)
 		local path = tab_of[key]
 		if path then
 			dlg:CacheValue(path, key, value, dlg:GetOption(path .. "/" .. key))
+			filled[key] = value
 		end
+	end
+end
+
+-- MCM's Reset clears the open tab only: on tab Main the sliders a picked preset filled on the other tabs go back too,
+-- except those moved by hand since.
+-- shortcut: MCM sends this only when something on tab Main itself is pending, so not after picking the saved preset again
+-- (Discard works); needs a change in MCM.
+local function on_reset()
+	local dlg = menu and menu.mcm_dlg
+	if not dlg or dlg.last_path ~= MAIN then
+		return
+	end
+	for key, value in pairs(filled) do
+		local path = tab_of[key]
+		local opt = dlg:GetOption(path .. "/" .. key)
+		if dlg:GetCurrentValue(path, key, opt) == value then
+			dlg:CacheValue(path, key, nil, opt)  -- nil: no pending change
+		end
+		filled[key] = nil
 	end
 end
 
@@ -139,6 +163,7 @@ end
 
 function on_mcm_load()
 	RegisterScriptCallback("main_menu_on_init", on_main_menu)  -- MCM loads its options before the menu sends it
+	RegisterScriptCallback("mcm_option_reset", on_reset)
 	local give_up = title("hdr_give_up")  -- 1.0.1 (Expand)
 	give_up.precondition = { end_drawing }
 	local tree = {
@@ -151,7 +176,7 @@ function on_mcm_load()
 				{ id = "ironman_life", type = "check", val = 1 },
 				title("hdr_balance"),  -- 1.10.0 (Expand)
 				{ id = "balance", type = "preset", val = 0, content = { {"easy", "easy"}, {"normal", "normal"}, {"hard", "hard"} },
-					presets = revival_system_balance.presets, precondition = { start_drawing }, on_selection_functor = { on_preset } },
+					presets = NO_VALUES, precondition = { start_drawing }, on_selection_functor = { on_preset } },
 				{ id = "custom_balance", type = "check", val = 1, on_selection_functor = { on_custom_click } },
 				give_up,
 				{ id = "give_up_key", type = "key_bind", val = 2 },

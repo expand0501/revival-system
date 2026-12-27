@@ -1,4 +1,4 @@
--- Revival System 2.0.0 by Expand (since 1.1.0): buying a stolen rescue stash back from its thief.
+-- Revival System 2.0.1 by Expand (since 1.1.0): buying a stolen rescue stash back from its thief.
 -- Expand's decisions 2026-12-03 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * A friendly / neutral thief who is near (online) offers the backpack back in a start dialog (gameplay\
 --   dialogs_revival_system.xml, "revival_system_buyback"): pay, bargain once, threaten once, or come back later. A hostile
@@ -269,12 +269,9 @@ function on_threat(a, b)
 	log("buy-back: threat %s (roll %.2f vs %.2f): %d -> %d RU%s", st.threat, roll, c, p, st.price, st.turned and ", he turns hostile" or "")
 end
 
--- his last answer to a failed threat: he turns on the player
-function on_hostile(a, b)
-	local rec, st, o = find(a, b)
-	if not (rec and st.turned and o) then
-		return
-	end
+-- st.turned (saved with the stash): true = the threat failed, he is to turn hostile; "done" = he did (once only: a
+-- later peace with him stays)
+local function make_hostile(st, o)
 	-- set_relation(enemy) only sets his personal goodwill to -1000; the relation adds his faction's goodwill, so with a friendly
 	-- faction he stayed neutral (autotest run 20261203-091841; engine relation_registry_inline.h). -5000 as vanilla dialogs do
 	-- (dialogs_agr_u, dialogs_lostzone). His own start dialog comes back on the next update(), once the talk is over.
@@ -283,7 +280,16 @@ function on_hostile(a, b)
 	else
 		o:set_relation(game_object.enemy, db.actor)
 	end
+	st.turned = "done"
 	log("buy-back: %s is hostile now", tostring(st.name))
+end
+
+-- his last answer to a failed threat: he turns on the player
+function on_hostile(a, b)
+	local rec, st, o = find(a, b)
+	if rec and st.turned and o then
+		make_hostile(st, o)
+	end
 end
 
 ------------------------------------------------------------------------------------------------------------------
@@ -298,7 +304,17 @@ function update(list)
 	for i = 1, #list do
 		local rec = list[i]
 		local st = rec.stolen
-		if detectable(st) and not st.turned then
+		if st and st.turned == true then
+			-- the talk was closed (Esc) before his last answer
+			local o = level.object_by_id(st.id)
+			if o and IsStalker(o) and o:alive() and (not st.name or o:character_name() == st.name) and not o:is_talking() then
+				if o:relation(actor) == game_object.enemy then
+					st.turned = "done"  -- a save made before 2.0.1, or he became an enemy another way
+				else
+					make_hostile(st, o)
+				end
+			end
+		elseif detectable(st) and not st.turned then
 			local o = level.object_by_id(st.id)
 			if o and IsStalker(o) and o:alive() and (not st.name or o:character_name() == st.name)
 				and o:relation(actor) ~= game_object.enemy and not IsWounded(o) and not revival_system_dialog.busy_with(st.id)
@@ -313,10 +329,12 @@ function update(list)
 	if want then
 		for id, rec in pairs(want) do
 			local o = level.object_by_id(id)
-			if armed[id] ~= rec and o and not o:is_talking() then
-				o:set_start_dialog(DIALOG)
-				armed[id], paid[id] = rec, nil
-				log("buy-back: %s (%d) offers the backpack", o:character_name(), id)
+			if o and not o:is_talking() then
+				o:set_start_dialog(DIALOG)  -- on every check: his meet manager may have set its own since
+				if armed[id] ~= rec then
+					armed[id], paid[id] = rec, nil
+					log("buy-back: %s (%d) offers the backpack", o:character_name(), id)
+				end
 			end
 		end
 	end

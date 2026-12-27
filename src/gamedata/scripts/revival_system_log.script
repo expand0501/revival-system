@@ -1,11 +1,12 @@
--- Revival System 2.0.0 by Expand
+-- Revival System 2.0.1 by Expand
 -- The mod's own debug log (0.6.9, Expand: easier to follow than the shared xray log).
 -- MCM "Debug" on: every debug line goes to appdata\logs\revival_system.log (next to the xray logs), flushed at once
 -- so it can be read while the game runs and survives a crash. One header per game launch; a file above MAX_SIZE is
--- started anew. Errors always go to the xray log, and to this file too once it is open.
+-- started anew. Errors always go to the xray log, and to this file too once it is open. So do the few lines of info()
+-- (2.0.1: start and end of a rescue), so a player's xray log shows them without "Debug".
 -- Only used while debugging (lines are written one by one), never in normal play.
 
-local VERSION  = "2.0.0"
+local VERSION  = "2.0.1"
 local TAG      = "[RevivalSystem]"
 local NAME     = "revival_system.log"
 local MAX_SIZE = 2 * 1024 * 1024  -- bytes: an older file this big is replaced at the next launch
@@ -82,6 +83,15 @@ end
 function log(fmt, ...)
 	if debug_on then
 		dbg(sformat(fmt, ...))
+	end
+end
+
+-- a formatted line for every xray log, with the version (2.0.1); with MCM "Debug" on in our file too
+function info(fmt, ...)
+	local text = sformat(fmt, ...)
+	printf("%s %s: %s", TAG, VERSION, text)
+	if debug_on and open() then
+		put(text)
 	end
 end
 

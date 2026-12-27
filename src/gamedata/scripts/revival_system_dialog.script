@@ -1,4 +1,4 @@
--- Revival System 2.0.0 by Expand
+-- Revival System 2.0.1 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
@@ -24,7 +24,7 @@ local OPEN_DELAY, OPEN_MAX, REOPEN = 800, 15000, 3  -- ms after the wake-up, ms 
 local cur = nil      -- the dialog after the wake-up (nil = none); never saved
 local debts = {}     -- [slot] = { id, sec, sname, name, comm, sum, loss, t (CTime table), h, done }
 local cache = {}     -- [slot] = { t = CTime, hour, title, descr }; not saved
-local armed = {}     -- [npc id] = true: our debt dialog is his start dialog now
+local armed = {}     -- [npc id] = true: our debt dialog was set as his start dialog (debt_end gives his own back)
 
 
 
@@ -372,7 +372,9 @@ local function status(tsk, task_id)
 	local o = level.object_by_id(r.id)
 	if not o then
 		armed[r.id] = nil
-	elseif not armed[r.id] and not (cur and cur.id == r.id) and o:alive() and not o:is_talking() then
+	elseif not (cur and cur.id == r.id) and o:alive() and not o:is_talking() and not IsWounded(o) then
+		-- on every check, not once: his meet manager sets its own dialog on its first update (after he comes online or a
+		-- load) and at every change of meet_dialog. Wounded: his own (surrender, help) stays.
 		arm(o, true)
 	end
 	return nil

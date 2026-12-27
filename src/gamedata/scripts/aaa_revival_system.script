@@ -1,4 +1,4 @@
--- Revival System 2.0.0 by Expand
+-- Revival System 2.0.1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -227,7 +227,7 @@ local marks, marks_prev = nil, false
 local fx, hud, limbs_part, saves, fin, rescue
 
 -- seq and the parts' copies of it change together (1.4.0)
-local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+local log, err, info = revival_system_log.log, revival_system_log.errf, revival_system_log.info  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function set_seq(s)
 	seq = s
@@ -531,12 +531,16 @@ local function cleanup(dying, keep_news)
 	set_seq(nil)
 end
 
+local function wake_health()
+	return max(0.05, min(1, cfg.wake_health / 100))
+end
+
 local function apply_wake_conditions()
 	local actor = db.actor
 	if not actor then
 		return
 	end
-	actor:set_health_ex(max(0.05, min(1, cfg.wake_health / 100)))
+	actor:set_health_ex(wake_health())
 	-- The setter heals wounds: ChangeBleeding subtracts the value from every part of every wound (CWound::Incarnation),
 	-- and G.A.M.M.A.'s wounds can be bigger than 1 (passing 1 left the bleeding and its screen effect).
 	actor.bleeding = 100
@@ -623,6 +627,7 @@ local function carry_to_level(dest)
 	local s = seq
 	if not s.debug then
 		saves.settle_ironman()
+		s.settled = true  -- not again if the level change fails (wake_after_error)
 	end
 	local p = dest.to_pos
 	pending = {
@@ -676,6 +681,7 @@ end
 
 local die  -- forward
 local watch_death  -- forward
+local tick_failed  -- forward
 
 -- the player is moved to dest (game time, squads, level change or teleport)
 local function carry_go(dest)
@@ -962,7 +968,7 @@ die = function()
 			end
 		end
 	end
-	log("rescue failed (%s): real death", tostring(s.outcome))
+	info("rescue failed (%s): real death", tostring(s.outcome))
 	saves.before_real_death()  -- 1.6.0: Ironman counts this death once (our kill below is not counted again)
 	local vol = s.vol or 1
 	local music = level.get_music_volume and level.get_music_volume() or nil
@@ -1100,6 +1106,7 @@ local function finish()
 	local s = seq
 	if not (s.debug or s.settled) then
 		saves.settle_ironman()
+		s.settled = true
 	end
 	-- before cleanup(), which forgets the move (after a level change the count was saved)
 	local stashed = s.stashed or (s.stash and revival_system_items.moved()) or 0
@@ -1158,7 +1165,11 @@ local function finish()
 		end
 		db.actor:give_game_news("Revival System", txt, "ui_inGame2_PD_Otmecheniy_zonoy", 0, 10000)
 	end
-	log("done")
+	info("rescue over: outcome %s, %s, savior %s", tostring(s.outcome), s.quick_done and "quick revival"
+		or s.carried and "carried" or "woke up on the spot", tostring(s.savior))
+	if cfg.debug then
+		revival_system_shots.watch_awake(s.savior)  -- 2.0.1: who still ignores the player, for 60 s
+	end
 	if not s.debug then
 		revived(s)
 	end
@@ -1171,8 +1182,12 @@ end
 -- them and erases list entries under the engine's iterator (use after free; crashes on some engines, e.g. ZoneBench).
 -- So only schedule finish() here; it runs on the next update, outside the effector loop.
 local function wake_end_deferred()
-	if seq and seq.stage == "wake" then
-		finish()
+	local s = seq
+	if s and s.stage == "wake" then
+		local ok, e = pcall(finish)
+		if not ok then
+			tick_failed(s, "wake", e)
+		end
 	end
 	return true
 end
@@ -1365,11 +1380,51 @@ end
 
 local STAGES = { knock = stage_knock, black = stage_black, road = stage_road, carried = stage_carried, wake = stage_wake }
 
+-- A script error after the rescue had succeeded: the player wakes up at once where he is, without the animation.
+-- finish() does the rest as usual; if that fails too, at least screen, input, HUD and sound come back.
+local function wake_after_error(stage)
+	local s = seq
+	if s.stage ~= "carried" and s.stage ~= "wake" then
+		s.carried = nil  -- not moved yet
+	end
+	if stage ~= "wake" then  -- stage "wake" starts with them set
+		local ok, e = pcall(apply_wake_conditions)
+		if not ok then
+			err("wake-up conditions: %s", tostring(e))
+		end
+	end
+	local ok, e = pcall(finish)
+	if ok then
+		return
+	end
+	err("the wake-up after it failed too: %s", tostring(e))
+	if seq and not pcall(cleanup) then
+		RemoveTimeEvent("revival_system_tick", "tick")
+		pcall(fx.hide_black)
+		pcall(fx.clear)
+		pcall(restore_ui)
+		pcall(hud.show_extras)
+		level.set_snd_volume(s.vol or 1)
+		set_seq(nil)
+	end
+end
+
 -- 1.9.3 (review 2026-12-18, nit 3): a Lua error in a stage repeated every tick (the event is reset before the stage
--- runs), the player down with input off for good. The rescue ends as a failed one: the real death (a debug test only
--- ends). If that death fails too, watch_death gives screen, sound and input back once he is still alive.
-local function tick_failed(stage, e)
+-- runs), the player down with input off for good. On the ground, or with the rescue lost, it ends as a failed one: the
+-- real death (a debug test only ends). If that death fails too, watch_death gives screen, sound and input back once he
+-- is still alive. From the blackout of a successful rescue on (carry, wake-up) he wakes up instead (2.0.1).
+-- s = seq when the stage began, stage = its name (seq.stage may have moved on)
+tick_failed = function(s, stage, e)
 	err("stage %s failed, rescue ended: %s", tostring(stage), tostring(e))
+	pending = nil  -- set by carry_to_level: must not get into a save now
+	if changing_level then  -- the level change itself failed; carry_to_level had dropped seq
+		changing_level = false
+		set_seq(s)
+	end
+	if seq and not FAILED[seq.outcome] and (seq.stage ~= "knock" or seq.quick_done) then
+		wake_after_error(stage)
+		return
+	end
 	if seq and not seq.debug then
 		local ok, e2 = pcall(die)
 		if ok then
@@ -1422,9 +1477,10 @@ tick = function()
 
 	local step = STAGES[stage]
 	if step then
+		local s = seq
 		local ok, e = pcall(step, actor, now)  -- every 500 ms, not per frame
 		if not ok then
-			tick_failed(stage, e)
+			tick_failed(s, stage, e)
 		end
 	end
 	return false
@@ -1586,6 +1642,7 @@ local function try_revive(who_id, debug)
 	if not debug then
 		saves.on_knockdown()  -- 1.6.0: Ironman cost decided now
 	end
+	info("knocked down (%s%s): %d rescuers, %d enemies near", cause, debug and ", test" or "", #sides.rescuers, #sides.enemies)
 	log("knocked down by: %s %s", why or cause, tostring(why_name))
 	return true
 end
@@ -1601,7 +1658,8 @@ local function actor_on_before_death(who_id, flags)
 		-- already down (emission wave, bleeding ...): stay alive
 		flags.ret_value = false
 		if db.actor then
-			db.actor:set_health_ex(1)
+			-- the wake-up health is set already in stage "wake": not full again (review 2.0.1, finding 3)
+			db.actor:set_health_ex(seq.stage == "wake" and wake_health() or 1)
 		end
 		return
 	end
@@ -1802,6 +1860,7 @@ local function actor_on_net_destroy()
 	fx.hide_black()  -- the HUD goes away with the level: never leave our window in its list
 	hud.hide_hint()
 	revival_system_road.stop()
+	revival_system_shots.stop()  -- the 60 s after a wake-up (2.0.1)
 	if changing_level then
 		return  -- our own carry to another level: input stays off and the HUD hidden until the new level resumes
 	end

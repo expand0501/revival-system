@@ -116,7 +116,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `src/gamedata/scripts/revival_system_zones.script` (1.9.0): quiet anomalies within 30 m (**fixed**) while down, MCM
   `screen/quiet_zones` (off, experimental since 1.9.7), reset button `screen/zones_reset`. Only our own ids, never all disabled zones. Details:
   `docs/notes.md`, "Quiet anomalies".
-- `src/gamedata/scripts/revival_system_shots.script`: debug shot log (wraps `xr_combat_ignore.is_enemy` for the session).
+- `src/gamedata/scripts/revival_system_shots.script`: debug shot log (wraps `xr_combat_ignore.is_enemy` for the session); enemy check for 60 s after a rescue (2.0.1).
 - `src/gamedata/scripts/revival_system_log.script`: shared log / debug helpers. `modxml_revival_system.script`: DXML
   messages.
 - `src/01 Full limb fix/gamedata/scripts/revival_system_limb_fix.script`: FOMOD option "Full limb fix" (BHS
@@ -130,7 +130,8 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `tests/unit/`: offline tests, not shipped (workspace `tools\lua-test.ps1`).
 
 ## Open items
-- 1.10.0 (balance preset, two distances, joining enemy) and 2.0.0 (offline rescuer, joined enemies finish the player): offline tests pass, not tested in game.
+- 1.10.0 (balance preset, two distances, joining enemy), 2.0.0 (offline rescuer, joined enemies finish the player) and 2.0.1 (emission ends with the carry, disguise, log lines, right-hand fingers, wake-up health, debt and thief dialogs, thief left before his last answer, script error after a rescue, MCM Reset): offline tests pass, not tested in game.
+- Player report on 1.8.0, cause unknown: all enemies ignore the player after a revival (`docs/reviews/2026-12-25-review-2.0.0.md`). Next: a `revival_system.log` made with 2.0.1 and "Debug" on.
 - 1.6.0 Ironman tests (7 `im_*` scenarios) written, not run: Expand wants all tests later.
 - Left on purpose (code review 2026-12-03): the road's `valid` / `hostile` copies of the carry's, the two progress
   trackers of the savior's run. B4 savior walk fallback: skipped (Expand). B7: the player's own money never enters

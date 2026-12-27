@@ -1,4 +1,4 @@
--- Revival System 2.0.0 by Expand
+-- Revival System 2.0.1 by Expand
 -- Step 4: the rescuers carry the player to a sleep place (off screen, under the black screen of the blackout).
 --
 -- pick()   : the destination. Candidates = the sleep places of revival_system_places.script (built-in ones from
@@ -561,12 +561,39 @@ local function story_squad(sq)
 	return false
 end
 
+-- An emission / psi storm running now ends with the carry (2.0.1, Expand; review 2026-12-25, finding 1): time_forwarded alone
+-- never ended one, a short carry only moved it closer to its deadly wave. started = false first: end_surge / finish then
+-- clear waves, sounds and weather, but nobody is killed (end_surge would kill everyone outside cover, the savior too) and
+-- it doesn't count as one that passed (statistics, stash decay). They don't send the "end" event then: sent here.
+-- An error in the manager or in another mod's "end" handler is logged and the carry goes on: it would reach the tick, which
+-- ends the rescue with a real death (review 2.0.1, finding 1). Once per carry.
+local function end_event(m, stop, event, name)
+	if not (m and m.started and type(m[stop]) == "function") then
+		return
+	end
+	m.started = false
+	local ok, e = pcall(function()
+		m[stop](m, true)
+		SendScriptCallback("actor_on_interaction", "anomalies", nil, event)
+	end)
+	if ok then
+		revival_system_log.log("carry: the running %s ended", name)
+	else
+		err("carry: ending the running %s failed, the carry goes on: %s", name, tostring(e))
+	end
+end
+
+local function end_events(sm, pm)
+	end_event(sm, "end_surge", "emission_end", "emission")
+	end_event(pm, "finish", "psi_storm_end", "psi storm")
+end
+
 local function skip_time(minutes)
 	local d = floor(minutes / 1440)
 	local h = floor((minutes % 1440) / 60)
 	local m = minutes % 60
 	level.change_game_time(d, h, m)
-	-- as vanilla travel: an emission / psi storm running now is skipped, the weather follows the new time
+	-- as vanilla travel: the next emission / psi storm keeps its distance, the weather follows the new time
 	local sm = surge_manager and surge_manager.get_surge_manager and surge_manager.get_surge_manager()
 	if sm then
 		sm.time_forwarded = true
@@ -576,6 +603,7 @@ local function skip_time(minutes)
 	if pm then
 		pm.time_forwarded = true
 	end
+	end_events(sm, pm)
 	local wm = level_weathers and level_weathers.get_weather_manager and level_weathers.get_weather_manager()
 	if wm and wm.forced_weather_change then
 		wm:forced_weather_change()

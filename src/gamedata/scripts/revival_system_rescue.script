@@ -1,4 +1,4 @@
--- Revival System 2.0.0 by Expand
+-- Revival System 2.0.1 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -74,9 +74,25 @@ function scan_enemies()
 	note_joined()
 end
 
+-- a rescuer who is only offline and alive (he still counts: he can come)
+local function offline_alive(rescuers)
+	local sim = alife()
+	for i = 1, #rescuers do
+		local id = rescuers[i]
+		if not level.object_by_id(id) then  -- online ones are counted by the fight script
+			local se = sim and sim:object(id)
+			if se and IsStalker(nil, se:clsid()) and se:alive() then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- Disguise: rescuers who turned hostile (the G.A.M.M.A. disguise system exposed the player) are enemies now and
 -- don't help. Returns true when no rescuer is left (the caller ends the rescue: the exposing side finishes the
--- player off, Expand 0.6.2).
+-- player off, Expand 0.6.2). 2.0.1: in the real fight a rescuer who is only offline still counts; update_fight keeps the
+-- fight open until its timers, then it is lost.
 function check_disguise()
 	local turned = revival_system_fight.drop_hostile()
 	if #turned == 0 then
@@ -105,7 +121,7 @@ function check_disguise()
 		seq.help_done = nil
 		seq.t_arrive = nil
 	end
-	return revival_system_fight.rescuers_alive() == 0
+	return revival_system_fight.rescuers_alive() == 0 and not (seq.fight == "real" and offline_alive(seq.rescuers))
 end
 
 function rescue_opts(since)
@@ -239,21 +255,6 @@ function update_calc_black(now)
 	seq.cb_out = now
 	seq.see_at = now + fx.FADE  -- the savior / finisher start when the black has faded out
 	log("calculation done: you come to again")
-	return false
-end
-
--- a rescuer who is only offline and alive (he still counts: he can come)
-local function offline_alive(rescuers)
-	local sim = alife()
-	for i = 1, #rescuers do
-		local id = rescuers[i]
-		if not level.object_by_id(id) then  -- online ones are counted by the fight script
-			local se = sim and sim:object(id)
-			if se and IsStalker(nil, se:clsid()) and se:alive() then
-				return true
-			end
-		end
-	end
 	return false
 end
 

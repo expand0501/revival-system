@@ -1,7 +1,8 @@
--- Revival System 2.0.0 by Expand
+-- Revival System 2.0.1 by Expand
 -- Diagnostics only (MCM "Debug" on): who shoots while the player is down, at what, and why (Expand: enemies started
 -- to shoot at the place where he fell once they saw his companion). Changes nothing in the fight. Started at the fall,
--- stopped at the wake-up / death / level change; nothing is registered otherwise.
+-- stopped at the wake-up / death / level change; nothing is registered otherwise. 2.0.1 (a player's report: everyone
+-- ignored him after a revival): the enemy check and the targets again for AWAKE s after the rescue (watch_awake).
 --   shots: per shooter hostile to the player, one line per SHOT_MS at most, with the bullets since the last line
 --   target: every selected enemy change the engine reports (npc_on_enemy_selected, newer modded exes only)
 --   enemy check: the final answer of xr_combat_ignore.is_enemy about the player (after every mod's on_enemy_eval)
@@ -10,6 +11,7 @@ local SHOT_MS   = 500   -- ms between two shot lines of the same NPC
 local AT_COS    = math.cos(math.rad(6))  -- a bullet within this angle of the body counts as "at you"
 local MAX_LINES = 400   -- per knockdown
 local BODY_Y    = 1.0   -- m above the feet
+local AWAKE     = 60    -- s the enemy check goes on after the rescue
 
 local sformat, sqrt, acos, deg, min, max = string.format, math.sqrt, math.acos, math.deg, math.min, math.max
 
@@ -129,13 +131,47 @@ end
 local function on_selected(npc, new)
 	if S and hostile(npc) then
 		local id = npc:id()
-		out("target: %d -> %s%s", id, id_txt(new, S.seq), S.seq.blind[id] and "" or " (not blinded)")
+		out("target: %d -> %s%s", id, id_txt(new, S.seq), (S.awake or S.seq.blind[id]) and "" or " (not blinded)")
+	end
+end
+
+-- after the rescue: what the mods' on_enemy_eval handlers have decided (registered late, so it sees most of them;
+-- changes nothing)
+local function on_eval(obj, enemy, flags)
+	if S and flags and enemy and enemy:id() == AC_ID then
+		S.eval = flags.override and (flags.result and "YES" or "NO") or nil
+	end
+end
+
+-- after the rescue: every hostile NPC's or mutant's first YES and first NO about the player, and the totals
+local function note_awake(obj, r)
+	local actor = db.actor
+	if not (actor and (IsStalker(obj) or IsMonster(obj)) and obj:alive() and obj:relation(actor) == game_object.enemy) then
+		return
+	end
+	local id = obj:id()
+	local c = S.checks[id]
+	if not c then
+		c = { yes = 0, no = 0 }
+		S.checks[id] = c
+	end
+	local k = r and "yes" or "no"
+	c[k] = c[k] + 1
+	if c[k] == 1 then
+		local seen = obj:memory_time(actor) or 0
+		out("awake: %d %s answered %s about you (%.0f m, sees you %s, noticed %s, decided by a mod's on_enemy_eval: %s)", id,
+			obj:section(), r and "YES" or "NO", obj:position():distance_to(actor:position()), tostring(obj:see(actor) and true or false),
+			seen > 0 and sformat("%.0f s ago", (time_global() - seen) / 1000) or "never", S.eval or "no")
 	end
 end
 
 -- counts the final answers; is_enemy with no_memory = true is the danger scheme asking, not the target choice
 local function note_check(obj, enemy, no_memory, r)
 	if no_memory == true or not (obj and enemy) or enemy:id() ~= AC_ID then
+		return
+	end
+	if S.awake then
+		note_awake(obj, r)
 		return
 	end
 	if not r then
@@ -160,11 +196,21 @@ local function wrap()
 	wrapped = true
 	local orig = xr_combat_ignore.is_enemy
 	xr_combat_ignore.is_enemy = function(obj, enemy, no_memory, ...)
+		if S then
+			S.eval = nil
+		end
 		local r = orig(obj, enemy, no_memory, ...)
 		if S then
 			note_check(obj, enemy, no_memory, r)
 		end
 		return r
+	end
+end
+
+local function hook_selected()
+	hooked_sel = rawget(_G, "CAI_Stalker__OnEnemySelected") ~= nil
+	if hooked_sel then
+		RegisterScriptCallback("npc_on_enemy_selected", on_selected)
 	end
 end
 
@@ -178,6 +224,18 @@ function stop()
 		UnregisterScriptCallback("npc_on_enemy_selected", on_selected)
 	end
 	S.lines = 0  -- the totals are always written
+	if S.awake then
+		UnregisterScriptCallback("on_enemy_eval", on_eval)
+		RemoveTimeEvent("revival_system_shots", "awake")
+		local n = 0
+		for id, c in pairs(S.checks) do
+			n = n + 1
+			out("awake total: %d YES x%d, NO x%d", id, c.yes, c.no)
+		end
+		out("awake: check over, %d hostile NPCs and mutants asked", n)
+		S = nil
+		return
+	end
 	for id, n in pairs(S.npc) do
 		if n then
 			out("shots total: %d fired %d, at you %d", id, n.all, n.all_at)
@@ -196,9 +254,20 @@ function start(seq)
 	S = { seq = seq, t0 = time_global(), lines = 0, npc = {}, yes = {}, no = 0 }
 	wrap()
 	RegisterScriptCallback("bullet_on_init", on_bullet)
-	hooked_sel = rawget(_G, "CAI_Stalker__OnEnemySelected") ~= nil
-	if hooked_sel then
-		RegisterScriptCallback("npc_on_enemy_selected", on_selected)
-	end
+	hook_selected()
 	out("shot log on (target changes %s)", hooked_sel and "reported" or "not reported by this engine")
+end
+
+-- the rescue is over and the player is up (the core's finish, MCM "Debug" only)
+function watch_awake(savior)
+	stop()
+	S = { seq = { savior = savior, blind = {} }, lines = 0, awake = true, checks = {} }
+	wrap()
+	RegisterScriptCallback("on_enemy_eval", on_eval)
+	hook_selected()
+	CreateTimeEvent("revival_system_shots", "awake", AWAKE, function()
+		stop()  -- removes this event, so false here
+		return false
+	end)
+	out("awake: enemy check for %d s", AWAKE)
 end

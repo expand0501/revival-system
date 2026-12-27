@@ -1,5 +1,21 @@
 # Changelog - Revival System by Expand
 
+- 2.0.1: findings 1 to 3 of the code review of 2.0.0 (`docs/reviews/2026-12-25-review-2.0.0.md`) and all three of the review of 2.0.1 itself (`docs/reviews/2026-12-25-review-2.0.1.md`).
+  - Carry: an emission or psi storm running at the carry ends with it (Expand). `end_events` after the time skip: `started` = false, then the manager's own `end_surge(true)` / `finish(true)` clears waves, sounds and weather. Nobody is killed, it is not counted (statistics, stash decay), and the "end" event is sent. Before, a carry shorter than the rest of the emission only moved it closer to its deadly wave. Waking up on the spot leaves it running.
+  - Disguise: when the last online rescuer turns hostile during the real fight, one who is only offline still counts. The fight stays open until its timers, then it is lost. After the fight: "exposed" as before.
+  - Log: three lines in every xray log with the version (knocked down, rescue over, rescue failed), also without "Debug". With "Debug" on, the enemy check goes on for 60 s after the rescue (`watch_awake`): first YES and NO of every hostile NPC and mutant, whether a mod's `on_enemy_eval` decided it, and totals.
+  - Reason for the last one: a player on 1.8.0 was ignored by all enemies after a revival; cause unknown, not fixed by this version.
+  - Carry: an error in the emission / psi storm manager or in another mod's "end" handler is logged and the carry goes on (`end_event`, one `pcall` each); it would have ended the rescue in a real death.
+  - Limbs: the right-hand finger bones 37 to 45 count as the right arm, in "Full limb fix" and for the knockdown (`limb_bone`). Before, Body Health System chose a limb at random.
+  - Wake-up: a death cancelled during the wake-up animation (emission wave) sets the MCM wake-up health again, not full health.
+  - Second review (`docs/reviews/2026-12-25-review-2.0.1-second.md`), both findings and the older open ones:
+    - Debts, buy-back: our start dialog is set again on every check while the rescuer / thief is online, not talking and not wounded. Before, it was set once and the game's meet manager could overwrite it (after a load or when he came online): no way to pay until he went offline.
+    - Buy-back: a thief whose failed threat turned him hostile does so on the next check (5 s) when the talk is closed before his last answer. `st.turned` = "done" afterwards, so only once.
+    - A script error after a successful rescue (blackout, carry, wake-up) no longer kills: the player wakes up at once where he is (`wake_after_error`). On the ground, or with the rescue lost, still the real death.
+    - MCM: Reset on tab Main also takes back the sliders the picked preset filled on the other tabs; no more "not valid" lines in the log when a preset is picked.
+  - Tests: new `tests/unit/review_201b_test.lua` (11), three more in the workspace's `mcm_balance_test.lua`.
+  - Tests: new `tests/unit/carry_log_test.lua` (7) and `limbs_wake_test.lua` (3), two more in `rescue_test.lua`. Reproduce in game: start an emission, get knocked down by something else, be carried under 1 km: `surge_manager.is_started()` is false after waking.
+
 - 2.0.0: the balance release (Expand): 1.10.0 was never public, so this is the first public version with the balance presets; plus findings 1 and 2 of the code review of 2026-12-24 (`docs/reviews/2026-12-24-review-1.10.0.md`).
   - Fight: with only an offline rescuer left and enemies still here, the real fight no longer ends as won at once. `fight.status()` also returns the living online enemies; `update_fight` uses that number when no rescuer is online, so the 1.9.2 rule works now: open until the timers, then lost. No enemy left = won, a rescuer who comes back fights on.
   - Finishing: enemies who join during the fight (walked in, or by a hit) are added to `seq.enemies`, so they can finish the player and count as the killer. Those who joined since the last scan are added when the fight ends.

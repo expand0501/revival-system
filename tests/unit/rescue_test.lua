@@ -137,4 +137,29 @@ T.test("an enemy who joined by a hit just before the fight was lost can finish t
 	T.eq((fin.pick("lost", env.db.actor)), 9)
 end)
 
+-- 2.0.1, finding 2 of docs\reviews\2026-12-25-review-2.0.0.md; every npc of world() is hostile to the player
+T.test("disguise: the last online rescuer turned hostile, one offline: the real fight stays open, then lost", function()
+	local rescue, _, fight, seq = world({ 2 }, {})
+	online[3] = npc(3, 20)
+	seq.rescuers = { 1, 3 }
+	fight.start({ rescuers = { 1, 3 }, enemies = { 2 } }, 1)
+	go_offline(3)
+	T.eq(rescue.check_disguise(), false)
+	rescue.update_fight(now)
+	T.eq(seq.fight, "real")
+	rescue.update_fight(4000 + 30000)
+	T.eq(seq.outcome, "lost")
+end)
+
+T.test("disguise: nobody offline, or the fight is over: exposed", function()
+	local rescue = world({ 2 }, {})
+	T.eq(rescue.check_disguise(), true)
+	local rescue2, _, fight, seq = world({ 2 }, {})
+	online[3] = npc(3, 20)
+	seq.rescuers, seq.fight = { 1, 3 }, "done"
+	fight.start({ rescuers = { 1, 3 }, enemies = { 2 } }, 1)
+	go_offline(3)
+	T.eq(rescue2.check_disguise(), true)
+end)
+
 return T.run()

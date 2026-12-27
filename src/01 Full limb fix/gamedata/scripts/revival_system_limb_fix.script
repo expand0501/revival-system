@@ -1,4 +1,4 @@
--- Revival System by Expand 2.0.0: optional "Full limb fix" (FOMOD option).
+-- Revival System by Expand 2.0.1: optional "Full limb fix" (FOMOD option).
 -- Body Health System (zzz_player_injuries.script, actor_on_hit_callback) moves 8 % of the hits on an arm to the torso and
 -- 25 % of the hits on a leg to the torso or an arm, at random. With this file every hit on a known arm, leg, torso or
 -- head bone hurts that body part. Falls (bone 0), radiation / toxic hits (65535) and bones BHS doesn't know keep
@@ -14,6 +14,8 @@ local LIMB = {
 	[20] = "leftarm", [21] = "leftarm", [22] = "leftarm", [23] = "leftarm", [24] = "leftarm", [25] = "leftarm", [26] = "leftarm",
 	[27] = "leftarm", [28] = "leftarm", [29] = "leftarm", [30] = "leftarm", [31] = "leftarm", [32] = "leftarm",
 	[33] = "rightarm", [34] = "rightarm", [35] = "rightarm", [36] = "rightarm",
+	[37] = "rightarm", [38] = "rightarm", [39] = "rightarm", [40] = "rightarm", [41] = "rightarm",  -- 37 to 45: fingers
+	[42] = "rightarm", [43] = "rightarm", [44] = "rightarm", [45] = "rightarm",
 	[3] = "leftleg", [4] = "leftleg", [5] = "leftleg", [6] = "leftleg",
 	[7] = "rightleg", [8] = "rightleg", [9] = "rightleg", [10] = "rightleg",
 }

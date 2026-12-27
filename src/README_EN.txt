@@ -1,4 +1,4 @@
-Revival System 2.0.0 by Expand
+Revival System 2.0.1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -147,6 +147,12 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
 History:
+2.0.1 - An emission or psi storm that is running when you are carried away now ends with the carry. Before, a short carry only brought its deadly wave closer.
+  When a disguise is seen through and the last rescuer near you turns hostile, a rescuer who is only far away still counts while the fight lasts.
+  The game log (xray_*.log) now shows when a rescue starts and how it ends. With "Debug" on, revival_system.log also shows for 60 s after a rescue who treats you as an enemy.
+  Hits on the fingers of the right hand now count for the right arm. An emission wave that hits while you are waking up no longer leaves you at full health.
+  The "pay the debt" talk and a thief's offer to sell your backpack back no longer go missing after loading a save. A thief who turns hostile after your threat now does so even if you close the talk early.
+  A script error after a successful rescue no longer kills you: you wake up at once. MCM: "Reset" after picking a balance preset now also takes back the sliders on the other tabs.
 2.0.0 - Balance overhaul: one "Balance preset" (MCM tab Main: Easy / Normal / Hard) sets every chance, time, price and distance of the mod. Easy / Normal / Hard:
   a neutral stalker helps 75 / 50 / 25 %; time on the ground 45 / 30 / 20 s; quick revival cooldown 12 / 24 / 48 h; a carry of 120 / 60 / 30 min halves your survival chance; at most 1 / 2 / 3 ambushes per carry; health after waking 35 / 20 / 10 %;
   rescue price 50 / 100 / 150 %; 7 / 3 / 2 days to pay a debt; backpack items decay 1 / 2 / 4 % per day; backpack theft 5 / 10 / 20 % per day. What changed on Normal: see 1.10.0 below.
