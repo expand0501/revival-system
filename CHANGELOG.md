@@ -23,6 +23,7 @@
     - Items (8): quest packages (`IsItem("quest")`) stay on the player.
     - Fight (9, 11, 12, 13): invulnerable rescuers survive the calculated fight; kills by strangers aren't billed; rescuers' half damage also counts for a deadly hit on GAMMA; just-killed rescuers no longer count as alive.
     - Savior (10): wounded, fighting or gone while kneeling = another one takes over.
+    - Savior's run (review A2 and run 20261230-131054): he counts as arrived when he kneels, up to 4.2 m away (before 3 m, so no quick revival). Past his time limit, and for "stuck", moving 1 m counts as coming, not only getting 1 m closer in a straight line; still 30 s more at most.
     - Quiet anomalies (14): leave the list only once the engine reports them on.
     - Sleep places (3, 15, 16): names quoted and cleaned in lists, ids from level, time and position, footer accepted anywhere. Places added before keep their old ids.
     - Theft (17): thief died with the bag = message at the old spot, once.

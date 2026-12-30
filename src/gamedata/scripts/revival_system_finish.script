@@ -1,4 +1,4 @@
--- Revival System 2.0.1-test1 by Expand
+-- Revival System 2.0.1-test2 by Expand
 -- Enemies forget the downed player (blinding), and the finishing: the nearest enemy finishes the player off
 -- (a stalker's shot, a mutant's attack) when the rescue is lost (0.6.2 / 0.6.3 / 0.6.13).
 --
@@ -12,7 +12,7 @@ local min, max = math.min, math.max
 RUN_BASE      = 10000  -- ms: the savior's run may take this long plus the distance at RUN_SPEED
 RUN_SPEED     = 3      -- m/s: slow estimate of a run (paths are longer than the straight line)
 RUN_MAX       = 60000  -- ms: longest run
-RUN_STUCK     = 8000   -- ms without getting 1 m closer (and no enemy) = stuck, give up
+RUN_STUCK     = 8000   -- ms without getting 1 m closer (and no enemy; the savior: without moving 1 m) = stuck, give up
 local RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK = RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK
 local FINISH = {             -- finishing
 	aim_max  = 14000, -- ms from reaching the player to the shot order (voice line cap 12 s + state change)

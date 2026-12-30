@@ -1,4 +1,4 @@
-Revival System 2.0.1-test1 by Expand
+Revival System 2.0.1-test2 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -154,6 +154,7 @@ History:
   The "pay the debt" talk and a thief's offer to sell your backpack back no longer go missing after loading a save. A thief who turns hostile after your threat now does so even if you close the talk early.
   A script error after a successful rescue no longer kills you: you wake up at once. MCM: "Reset" after picking a balance preset now also takes back the sliders on the other tabs.
   More rescues that should not end in death: other rescuers or companions take over when the carrier dies on the way. A stalker who is wounded or has to fight while helping you is replaced by another one.
+  A savior who has to go around something to reach you is no longer given up on the way, and one who kneels 3 to 4 m away now counts: more quick revivals on the spot.
   Waking up: enemies no longer ignore you after a rescue from psy damage (plain Anomaly), severe thirst or hunger no longer knocks you down again right away, a compass or weapon sway switched off by your "death" comes back.
   A psi storm death and the deadly wave of an emission are never rescued, as described. In cover during an emission, deaths from other causes are rescued.
   Quest packages stay with you. You no longer pay for enemies killed by strangers. Characters the game protects can't die in the calculated fight. If a thief dies with your backpack, you find out at its old spot.

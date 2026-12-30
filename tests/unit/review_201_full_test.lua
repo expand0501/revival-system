@@ -369,6 +369,60 @@ T.test("10 combat ends the kneeling", function()
 	T.eq(m.kneels(), false)
 end)
 
+-- the savior 12 m away; f(now) moves him, now = ms since his run started. Returns his world entry and its seq when f says stop
+local function runner(f)
+	local w = base()
+	w.G.math.random = function() return 1 end
+	w:run(300)
+	local n = man(w, 12, "us")
+	w:e(0).health = 0
+	w:actor():kill(w:actor())
+	T.ok(run_until(w, function() return w:seq().help end), "runs")
+	local t0, limit = w.now, w:seq().help.t_end - w.now
+	for _ = 1, 700 do
+		local s = w:seq()
+		if not s or s.stage ~= "knock" or s.help_done then break end
+		f(w:e(n), w.now - t0, limit, w)
+		w:run(100)
+	end
+	return w, w:seq(), w.now - t0, limit
+end
+
+T.test("arrival: a detour that leads past the player at the time limit is no reason to give up", function()
+	local _, s, t, limit = runner(function(e, now, limit)
+		local left = limit - 1000 - now  -- 4 m away 1 s before the limit, 8 s past the player and back, then next to him
+		if left > 0 then
+			e.at = { 4 + 8 * left / (limit - 1000), 0, 0 }
+		elseif left > -8000 then
+			e.at = { 4, 0, 4 - math.abs(4 + left / 1000) }
+		else
+			e.at = { 2, 0, 0 }
+		end
+	end)
+	T.ok(s and s.t_arrive, "arrived")
+	T.ok(t > limit + 5000)
+end)
+
+T.test("arrival: a savior who only stands there is given up at his time limit, one who runs in circles 30 s later", function()
+	local _, s, t, limit = runner(function(e, now) e.at = { math.max(5, 12 - now / 1000 * 0.6), 0, 0 } end)
+	T.ok(not (s and s.t_arrive), "not arrived")
+	T.ok(t <= limit + 5500, "stood " .. t)
+	_, s, t, limit = runner(function(e, now) e.at = { 8 + math.sin(now / 1000), 0, 5 * math.cos(now / 1000) } end)
+	T.ok(not (s and s.t_arrive), "circles")
+	T.ok(t >= limit + 25000 and t <= limit + 31000, "circled " .. t)
+end)
+
+T.test("arrival: he kneels 3.4 m away and has arrived; kneeling without being near does not count", function()
+	for _, x in ipairs{ 3.4, 10 } do
+		local _, s = runner(function(e, now, _, w)
+			e.at = { x, 0, 0 }
+			local _, f, i = find(w.G.revival_system_help, "kneeling")
+			debug.setupvalue(f, i, true)
+		end)
+		T.eq(s and s.t_arrive ~= nil or false, x < 4)
+	end
+end)
+
 T.test("11 only the rescuers' kills are billed", function()
 	for _, stranger in ipairs{ true, false } do
 		local w = base()

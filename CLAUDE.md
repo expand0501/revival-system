@@ -134,8 +134,8 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - Full review (`docs/reviews/2026-12-29-full-review-2.0.1.md`): findings 1 to 18 fixed in 2.0.1-test1. Open there: decisions 2 to 6,
   "Likely, needs a game test first", the Low table. Played: psy death with thirst, hunger and a quest package; a wounded savior is replaced
   (`docs/history.md`, "2.0.1-test1"). The other fixes: offline tests only.
-- After a takeover the new savior ran past the player and was still 4 m away at his time limit (run 20261230-131054): the player woke up all
-  the same. Cause unknown; guess: the wounded one lies on the kneeling spot. Test: `fix_kneel`.
+- 2.0.1-test2: a savior on a detour isn't given up while he moves, and counts as arrived when he kneels up to 4.2 m away (`KNEEL_DIST`):
+  offline tests only; in the game the takeover was played, without a detour (run 20261230-134702).
 - Quark has no `level.is_input_captured`: there input stays on when another script switches it on while the player is down.
 - Player report on 1.8.0: all enemies ignore the player after a revival. Possible cause: finding 1 of the full review (fixed) (psy death with vanilla
   `arszi_psy.script`, reproduced offline); not proven for that player. Ask: GAMMA or plain Anomaly, and what knocked them down.

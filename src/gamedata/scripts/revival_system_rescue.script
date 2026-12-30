@@ -1,4 +1,4 @@
--- Revival System 2.0.1-test1 by Expand
+-- Revival System 2.0.1-test2 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -13,12 +13,13 @@ NOTICE_BEFORE  = 3000  -- ms: "seen or heard" also counts a stalker who noticed 
 RESCUERS_BOOST = 2     -- "Rescuers boost" on: x2 damage dealt, half damage taken (the carry's ambushes too)
 local NOTICE_BEFORE, BOOST = NOTICE_BEFORE, RESCUERS_BOOST
 local ARRIVE_DIST   = 2.5    -- m: the savior has arrived
+local KNEEL_DIST    = 4.2    -- m: he kneels: arrived this far too (2.0.1; ARRIVE_END of revival_system_help and a little more)
 local CALC_AT       = 2000   -- ms: calculated fight is settled now (while the screen is dark after the impact)
 -- the savior kneels next to the player (0.6.4): at least KNEEL_MIN ms and until his "heal wounded" line ends,
 -- KNEEL_MAX ms
 local KNEEL_MIN, KNEEL_MAX = 3000, 8000
 local WOUNDED_MAX = 2000  -- ms every rescuer left lies wounded: the rescue is lost (0.6.58)
-local RUN_GAIN = 5000     -- ms: past his time limit the savior's run goes on while he got 1 m closer within this (0.6.59),
+local RUN_GAIN = 5000     -- ms: past his time limit the savior's run goes on while he got 1 m closer or moved 1 m within this (0.6.59),
 local RUN_MORE = 30000    --   ms more at most
 local NEAR_MAX = 3000     -- ms the savior may take for the last steps from ARRIVE_DIST to his kneeling spot (0.6.58)
 
@@ -687,6 +688,15 @@ function update_help(now)
 	if d < h.gain - 1 then  -- unlike t_best not renewed by a fight
 		h.gain, h.t_gain = d, now
 	end
+	-- 2.0.1 (Expand): on the move he is still coming: his way may lead past the player and back (run 20261230-131054: 4, 6, 4 m)
+	local p = o:position()
+	local dx, dz = p.x - (h.x or math.huge), p.z - (h.z or math.huge)
+	if dx * dx + dz * dz > 1 then
+		h.x, h.z = p.x, p.z
+		if not o:best_enemy() then
+			h.t_gain, h.t_best = now, now
+		end
+	end
 	local late = now >= h.t_end
 	if late and now - h.t_gain < RUN_GAIN and now < h.t_end + RUN_MORE then
 		late = false
@@ -699,8 +709,8 @@ function update_help(now)
 	if d <= ARRIVE_DIST then
 		h.t_near = h.t_near or now
 	end
-	if h.t_near and d <= ARRIVE_DIST * 1.2
-		and (revival_system_help.kneels() or now - h.t_near >= NEAR_MAX or late) and not savior_busy(h.id, o) then
+	if (d <= KNEEL_DIST and revival_system_help.kneels()
+		or h.t_near and d <= ARRIVE_DIST * 1.2 and (now - h.t_near >= NEAR_MAX or late)) and not savior_busy(h.id, o) then
 		savior_arrived(now, h.id)  -- the run target stays set: he kneels next to the player until the blackout
 		log("run: savior %d arrived %.1f s after you fell", h.id, (now - s.t_start) / 1000)
 		return

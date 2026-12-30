@@ -334,13 +334,19 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.0.1-test2 (2026-12-30): the savior's run. The way to a spot can lead past the player and back (about 8 s; logged runs of 2026-12-25 14:32, 12-29 15:57,
+12-30 13:12 and 13:13), but only a straight line was measured; and a savior who knelt about 3 m away was never counted (12 of 13 logged runs at node 59902).
+Run `20261230-134702` (`Claude Test`, Quark, live link): the wounded savior was replaced, the second one arrived after 4 s and knelt, the player woke up. The runner
+said FAIL "savior not in view" (153 deg): a fault of the check, the log line is written in the same frame as `face_savior`'s turn, and `direction()` follows later
+(xray-monolith `script_game_object2.cpp:433`). The detour itself did not come up.
+
 2.0.1-test1 (2026-12-30): fixes for the 18 findings of the full review. Three launches, profile `Claude Test`, save `claude_test`, Quark, live link:
 - `20261230-125021`: nothing tested, both scenarios set up wrongly.
 - `20261230-125410`: knocked down by a psy death, then the runner stopped: Quark has no `level.is_input_captured`. The fix for finding 1 called it on every tick,
   so no rescue would have gone on there; now it is tested first (offline test "an engine without level.is_input_captured").
 - `20261230-131054`: `fix_psy` PASS (one death event, awake, thirst 5640, satiety 0.25, quest package kept, compass back; the input part not checked on Quark; psy
   scene flag not proven, Psy Stress Remake clears it itself). `fix_kneel` FAIL: the wounded savior no longer counts and another one took over (finding 10 acts), but he
-  ran past the player and was 4 m away at his time limit; the player woke up all the same. Cause unknown.
+  ran past the player and was 4 m away at his time limit; the player woke up all the same. Cause: a detour of the path, see `CLAUDE.md`, "Open items".
 - Not played: `fix_road` and the other fixes.
 
 1.7.4 (2026-12-06): severe thirst wins over low satiety if both can drain health (fixed tie-break, shared Hunger and

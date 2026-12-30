@@ -129,7 +129,7 @@ Recommended as "known limit" unless a fix is a by-product. R = reproduced, S = s
 | # | Finding | How |
 |---|---|---|
 | A7, A8 | Calculated mode: kills, losses and hits in the 2 s before the calculation aren't counted; a far enemy in a firefight is left out | R |
-| A2 +2 | The savior may kneel up to 4 m away, but counts as arrived only within 3 m: no quick revival | R (partly) |
+| A2 +2 | Fixed in 2.0.1-test2. The savior may kneel up to 4 m away, but counts as arrived only within 3 m: no quick revival | R (partly) |
 | A9 | "Not hostile" is cached for the fight; it repairs itself after 2 s | L |
 | A11 | Id of a removed rescuer reused by an offline stalker keeps a lost rescue open | L |
 | A17 | A scripted kill during an emission counts as the wave | L |
