@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- Stash decay (1.1.0): items with a condition lose it while they lie in a rescue stash (the backpack that
 -- revival_system_items.script leaves where the player fell).
 --
@@ -308,7 +308,7 @@ end
 
 -- item group index (GROUPS) or nil = never decays
 local function group_of(it, sec)
-	if ini_sys:r_bool_ex(sec, "quest_item", false) then
+	if IsItem("quest", sec) then
 		return nil
 	end
 	if IsWeapon(it) then
@@ -563,6 +563,9 @@ function apply_online(closing)
 				ok, why = pcall(apply, rec, box)
 				if not ok then
 					err("stash %d: decay failed: %s", rec.id, tostring(why))
+				end
+				if rec.gone and db.actor and db.actor:position():distance_to_sqr(box:position()) < 25 then
+					rec.gone = nil  -- he is at this box, so he has found it: no line at the old spot any more (revival_system_theft.script)
 				end
 				if rec.resite then
 					-- 1.9.4 (Expand, review 2026-12-18): dropped by a thief: the new place is recorded at its first opening (the

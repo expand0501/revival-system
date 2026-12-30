@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- Step 3 of the build plan: items the player doesn't keep go into a backpack stash at the knockdown spot.
 --
 -- Called by aaa_revival_system.script when a rescue succeeds (start of the blackout, screen black):
@@ -97,7 +97,7 @@ local function collect(actor, opts)
 		end
 		local id = item:id()
 		local sec = item:section()
-		if slotted[id] or NEVER_MOVE[sec] or ini_sys:r_bool_ex(sec, "quest_item", false) then
+		if slotted[id] or NEVER_MOVE[sec] or IsItem("quest", sec) then  -- quest_item or kind = i_quest (2.0.1)
 			return
 		end
 		if keep and keep[sec] then

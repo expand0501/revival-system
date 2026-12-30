@@ -1,4 +1,4 @@
-Revival System 2.0.1 by Expand
+Revival System 2.0.1-test1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -153,6 +153,11 @@ History:
   Hits on the fingers of the right hand now count for the right arm. An emission wave that hits while you are waking up no longer leaves you at full health.
   The "pay the debt" talk and a thief's offer to sell your backpack back no longer go missing after loading a save. A thief who turns hostile after your threat now does so even if you close the talk early.
   A script error after a successful rescue no longer kills you: you wake up at once. MCM: "Reset" after picking a balance preset now also takes back the sliders on the other tabs.
+  More rescues that should not end in death: other rescuers or companions take over when the carrier dies on the way. A stalker who is wounded or has to fight while helping you is replaced by another one.
+  Waking up: enemies no longer ignore you after a rescue from psy damage (plain Anomaly), severe thirst or hunger no longer knocks you down again right away, a compass or weapon sway switched off by your "death" comes back.
+  A psi storm death and the deadly wave of an emission are never rescued, as described. In cover during an emission, deaths from other causes are rescued.
+  Quest packages stay with you. You no longer pay for enemies killed by strangers. Characters the game protects can't die in the calculated fight. If a thief dies with your backpack, you find out at its old spot.
+  Sleep places: quotes and slashes in a name no longer break a shared list, places of different players no longer hide each other, a list edited by hand is kept. "Quiet anomalies" (experimental) come back on after a carry to another level.
 2.0.0 - Balance overhaul: one "Balance preset" (MCM tab Main: Easy / Normal / Hard) sets every chance, time, price and distance of the mod. Easy / Normal / Hard:
   a neutral stalker helps 75 / 50 / 25 %; time on the ground 45 / 30 / 20 s; quick revival cooldown 12 / 24 / 48 h; a carry of 120 / 60 / 30 min halves your survival chance; at most 1 / 2 / 3 ambushes per carry; health after waking 35 / 20 / 10 %;
   rescue price 50 / 100 / 150 %; 7 / 3 / 2 days to pay a debt; backpack items decay 1 / 2 / 4 % per day; backpack theft 5 / 10 / 20 % per day. What changed on Normal: see 1.10.0 below.

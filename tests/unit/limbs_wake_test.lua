@@ -77,7 +77,9 @@ T.test("a death cancelled while waking keeps the wake-up health, full in the oth
 	})
 	upvalue(core.late_start, "saves", T.permissive("saves"))
 	upvalue(core.late_start, "hud", T.permissive("hud"))
+	local limbs = 0
 	core.late_start()  -- registers the handler
+	upvalue(handler, "limbs_part", { restore_limbs = function() limbs = limbs + 1 end })
 	upvalue(upvalue(handler, "wake_health"), "cfg").wake_health = 20
 	for stage, want in pairs({ wake = 0.2, knock = 1, black = 1, road = 1, carried = 1 }) do
 		upvalue(handler, "seq", { stage = stage })
@@ -86,6 +88,7 @@ T.test("a death cancelled while waking keeps the wake-up health, full in the oth
 		T.eq(flags.ret_value, false)
 		T.eq(health, want)
 	end
+	T.eq(limbs, 1)  -- 2.0.1: Body Health System's reset taken back, in stage "wake" only
 end)
 
 return T.run()

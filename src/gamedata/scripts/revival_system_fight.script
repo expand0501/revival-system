@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
@@ -48,6 +48,7 @@ local HIT_BASE    = 0.4     -- damage per round = power * (HIT_BASE + random * H
 local HIT_FACTOR  = 0.2
 local HIT_SCALE   = 0.5
 local MAX_ROUNDS  = 200
+local MANY_ROUNDS = 5000    -- with an invulnerable rescuer: he wins in the end, however weak he is
 local MIN_POWER   = 1500    -- stalker power floor (novice ranks start near 0)
 local MIN_HEALTH  = 0.1     -- survivors of a calculated fight keep at least this much health
 -- 0.6.49 (Expand): rescuers keep this much (or what they had, if less): stalkers lie wounded below 30 % (Modular Tweaks;
@@ -310,7 +311,7 @@ local function record_kill(victim, killer_id)
 	if side == "e" and not F.kills[id] then
 		local stalker = IsStalker(victim) and true or false
 		F.kills[id] = { name = stalker and victim:character_name() or victim:section(), stalker = stalker, killer = killer_id,
-			power = power_of(victim) }
+			power = power_of(victim), stranger = not killer_id or F.side[killer_id] ~= "r" }  -- not billed (make_bill)
 		F.nkills = F.nkills + 1
 	elseif side == "r" and not F.lost[id] then
 		F.lost[id] = true
@@ -567,7 +568,8 @@ local function npc_hit_post(npc, shit, bone_id, flags)
 	if pre then
 		local now = npc.health
 		local lost = pre - now
-		if lost > 0 and now > 0 then
+		-- 2.0.1: a rescuer also at zero (G.A.M.M.A. sets the health itself and cuts it there, so the hit's real size is unknown)
+		if lost > 0 and (now > 0 or side == "r") then
 			npc:set_health_ex(max(0, min(1, now - lost * (k - 1))))
 		end
 	end
@@ -667,7 +669,8 @@ function rescuers_alive()
 	end
 	local n, up = 0, 0
 	for id, side in pairs(F.side) do
-		local o = side == "r" and alive_obj(id)
+		-- 2.0.1: not one the calculation has just killed: alive() is true until the kill is processed
+		local o = side == "r" and not F.lost[id] and alive_obj(id)
 		if o then
 			n = n + 1
 			if not IsWounded(o) then
@@ -849,13 +852,16 @@ function resolve()
 	if not F then
 		return false
 	end
-	local R, E = {}, {}
+	local R, E, rounds = {}, {}, MAX_ROUNDS
 	for id, side in pairs(F.side) do
 		local o = alive_obj(id)
 		if o then
 			local is_r = side == "r"
 			local p = power_of(o) * (is_r and F.boost or 1)
 			local f = fighter(p, p * max(0.1, o.health), is_r)
+			if is_r and o.invulnerable and o:invulnerable() then
+				f.hp, f.hp0, rounds = 1e9, 1e9, MANY_ROUNDS  -- 2.0.1: made invulnerable by the game: never killed
+			end
 			f.id, f.obj = id, o
 			if is_r then R[#R + 1] = f else E[#E + 1] = f end
 		end
@@ -874,7 +880,7 @@ function resolve()
 			end
 		end
 	end
-	local nr = simulate(R, E, MAX_ROUNDS)
+	local nr = simulate(R, E, rounds)
 
 	-- the dead are really killed by whoever hit them last, the survivors keep their wounds
 	apply_result(E)

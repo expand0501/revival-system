@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- Medicine for the cause of a knockdown (configs\misc\revival_system_meds.ltx, one list per cause).
 --
 -- find()    : the player's inventory first, then the savior's: a companion's real inventory; any other rescuer has
@@ -18,7 +18,8 @@ local EXTRA_LISTS = { "thirst" }  -- lists without an MCM cause of their own (th
 local lists = nil  -- cause -> { {sec, cost}, ... } sorted by cost (sections that exist in this game only)
 
 
-local err = revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
+local max = math.max
+local log, err = revival_system_log.log, revival_system_log.errf  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 local function load_lists()
 	if lists then
@@ -139,6 +140,48 @@ local function hydrate(sec)
 		if not ok then
 			err("thirst aid %s: %s", sec, tostring(why))
 		end
+	end
+end
+
+-- Thirst (actor_status_thirst): vanilla drains health from level 2 on, G.A.M.M.A.'s copy (the one with get_last_drink) from
+-- level 3 on
+local function drain_level(thirst)
+	return thirst.get_last_drink and 3 or 2
+end
+
+function thirst_drains()
+	local thirst = rawget(_G, "actor_status_thirst")
+	return thirst and (thirst.get_water_deprivation(true) or 0) >= drain_level(thirst) or false
+end
+
+local THIRST_STEP = 30    -- thirst added every 5 game minutes (up_drink of both copies)
+local THIRST_ROOM = 360   -- one game hour of it below the level that costs health
+local FOOD_ROOM   = 0.05  -- satiety above the critical value
+
+-- 2.0.1 (Expand): after a revival thirst and hunger are just below the level that costs health, with or without a drink or
+-- food; otherwise the same cause puts the player down again within minutes.
+function ease_needs(actor)
+	if thirst_drains() then
+		local thirst = rawget(_G, "actor_status_thirst")
+		local t = {}
+		thirst.save_state(t)  -- a plain table; load_state sets the value from it
+		local d = t.drink
+		if d and d.last_drink then
+			local old = d.last_drink
+			while d.last_drink > 0 and thirst_drains() do
+				d.last_drink = d.last_drink - THIRST_STEP
+				thirst.load_state(t)
+			end
+			d.last_drink = max(0, d.last_drink - THIRST_ROOM)
+			thirst.load_state(t)
+			log("thirst after the revival: %d -> %d", old, d.last_drink)
+		end
+	end
+	local cond = actor:cast_Actor():conditions()
+	local low = cond:SatietyCritical() + FOOD_ROOM - cond:GetSatiety()
+	if low > 0 then
+		cond:ChangeSatiety(low)
+		log("satiety after the revival: +%.2f", low)
 	end
 end
 

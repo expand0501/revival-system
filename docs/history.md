@@ -334,6 +334,15 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.0.1-test1 (2026-12-30): fixes for the 18 findings of the full review. Three launches, profile `Claude Test`, save `claude_test`, Quark, live link:
+- `20261230-125021`: nothing tested, both scenarios set up wrongly.
+- `20261230-125410`: knocked down by a psy death, then the runner stopped: Quark has no `level.is_input_captured`. The fix for finding 1 called it on every tick,
+  so no rescue would have gone on there; now it is tested first (offline test "an engine without level.is_input_captured").
+- `20261230-131054`: `fix_psy` PASS (one death event, awake, thirst 5640, satiety 0.25, quest package kept, compass back; the input part not checked on Quark; psy
+  scene flag not proven, Psy Stress Remake clears it itself). `fix_kneel` FAIL: the wounded savior no longer counts and another one took over (finding 10 acts), but he
+  ran past the player and was 4 m away at his time limit; the player woke up all the same. Cause unknown.
+- Not played: `fix_road` and the other fixes.
+
 1.7.4 (2026-12-06): severe thirst wins over low satiety if both can drain health (fixed tie-break, shared Hunger and
 Thirst MCM settings). A rescue drink invokes the thirst module once using the selected item's section, including
 companion and virtual aid. Verify thirst-only, hunger-only and mixed falls, both revival paths, one use spent, and a

@@ -131,13 +131,21 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ## Open items
 - 1.10.0 (balance preset, two distances, joining enemy), 2.0.0 (offline rescuer, joined enemies finish the player) and 2.0.1 (emission ends with the carry, disguise, log lines, right-hand fingers, wake-up health, debt and thief dialogs, thief left before his last answer, script error after a rescue, MCM Reset): offline tests pass, not tested in game.
-- Player report on 1.8.0, cause unknown: all enemies ignore the player after a revival (`docs/reviews/2026-12-25-review-2.0.0.md`). Next: a `revival_system.log` made with 2.0.1 and "Debug" on.
+- Full review (`docs/reviews/2026-12-29-full-review-2.0.1.md`): findings 1 to 18 fixed in 2.0.1-test1. Open there: decisions 2 to 6,
+  "Likely, needs a game test first", the Low table. Played: psy death with thirst, hunger and a quest package; a wounded savior is replaced
+  (`docs/history.md`, "2.0.1-test1"). The other fixes: offline tests only.
+- After a takeover the new savior ran past the player and was still 4 m away at his time limit (run 20261230-131054): the player woke up all
+  the same. Cause unknown; guess: the wounded one lies on the kneeling spot. Test: `fix_kneel`.
+- Quark has no `level.is_input_captured`: there input stays on when another script switches it on while the player is down.
+- Player report on 1.8.0: all enemies ignore the player after a revival. Possible cause: finding 1 of the full review (fixed) (psy death with vanilla
+  `arszi_psy.script`, reproduced offline); not proven for that player. Ask: GAMMA or plain Anomaly, and what knocked them down.
 - 1.6.0 Ironman tests (7 `im_*` scenarios) written, not run: Expand wants all tests later.
 - Left on purpose (code review 2026-12-03): the road's `valid` / `hostile` copies of the carry's, the two progress
   trackers of the savior's run. B4 savior walk fallback: skipped (Expand). B7: the player's own money never enters
   the price. Background: `docs/history.md`, "Moved from CLAUDE.md (2026-12-18)".
 
 ## More detail (read only the section the task needs)
+- What must always be true: `docs/rules.md`; checked facts about game code: `docs/game-facts.md`.
 - Current version: `mod.json`; version notes: `CHANGELOG.md`.
 - `docs/notes.md` (design details, technical findings): "Stash decay, theft, beacon"; "0.6.0 decisions"; "Technical
   design"; "Technical findings"; "Sleep Place Editor merged"; "Quiet anomalies"; "Balance presets".

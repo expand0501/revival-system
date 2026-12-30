@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are
@@ -58,6 +58,12 @@ do
 		end
 	end
 end
+-- 2.0.1: mods that shut down in their own death handler don't learn that the death was cancelled; started again after the
+-- wake-up, only if they were on before: D.O.G.M.A's compass, the breath bar of Weapon Sway (HUD module = the function that
+-- opens it) and the crouch / lean sounds of Oleh's Extended MovementSFX (move_effects.MovementAllowed)
+local DEATH_HUDS = { zzzz_dogma_gui_compass_05_hud = "activate", zzzz_weapon_sway = "activate_hud" }
+local was_on = {}
+
 local statics_suffix = nil  -- the group BHS uses, once one of its statics was found
 local bhs_loaded = nil      -- Body Health System's script is loaded (nil = not checked yet; 1.9.4)
 
@@ -278,6 +284,36 @@ function show_extras(keep_news)
 	end
 	hidden_windows = {}
 	send_up()
+end
+
+-- at the death event, before the other mods' handlers (registered early by the core)
+function note_running()
+	if seq then
+		return
+	end
+	was_on = {}
+	for name in pairs(DEATH_HUDS) do
+		local m = rawget(_G, name)
+		was_on[name] = type(m) == "table" and m.HUD ~= nil
+	end
+	local m = rawget(_G, "move_effects")
+	was_on.move_effects = type(m) == "table" and m.MovementAllowed == true
+end
+
+-- after the wake-up
+function wake_others()
+	for name, open in pairs(DEATH_HUDS) do
+		if was_on[name] then
+			local ok, why = pcall(rawget(_G, name)[open])
+			if not ok then
+				err("%s.%s after the wake-up failed: %s", name, open, tostring(why))
+			end
+		end
+	end
+	if was_on.move_effects then
+		rawget(_G, "move_effects").MovementAllowed = true
+	end
+	was_on = {}
 end
 
 -- The game's debug menu (debug mode only, opened by its key on release: ui_debug_launcher, kCUSTOM17) can't open

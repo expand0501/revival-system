@@ -15,6 +15,18 @@
     - MCM: Reset on tab Main also takes back the sliders the picked preset filled on the other tabs; no more "not valid" lines in the log when a preset is picked.
   - Tests: new `tests/unit/review_201b_test.lua` (11), three more in the workspace's `mcm_balance_test.lua`.
   - Tests: new `tests/unit/carry_log_test.lua` (7) and `limbs_wake_test.lua` (3), two more in `rescue_test.lua`. Reproduce in game: start an emission, get knocked down by something else, be carried under 1 km: `surge_manager.is_started()` is false after waking.
+  - Full review of 29 December (`docs/reviews/2026-12-29-full-review-2.0.1.md`), findings 1 to 18 fixed, each with an offline test that fails on the old code (`tests/unit/review_201_full_test.lua`):
+    - Psy (1): vanilla `arszi_psy` no longer starts or keeps its death scene for a death we cancelled; a flag left in a save is cleared at load. Input stays off when another script switches it on while down (not on Quark, which lacks `level.is_input_captured`).
+    - Carry (2): `carriers` falls back to the other rescuers and companions, offline and wounded ones last.
+    - Cause (4, 5, 6): the wave and the storm's own kill come before the last hit; hits without power are no cause.
+    - Thirst, hunger (7): at the wake-up eased just below the level that costs health, with or without a drink or food (thirst: one game hour below).
+    - Items (8): quest packages (`IsItem("quest")`) stay on the player.
+    - Fight (9, 11, 12, 13): invulnerable rescuers survive the calculated fight; kills by strangers aren't billed; rescuers' half damage also counts for a deadly hit on GAMMA; just-killed rescuers no longer count as alive.
+    - Savior (10): wounded, fighting or gone while kneeling = another one takes over.
+    - Quiet anomalies (14): leave the list only once the engine reports them on.
+    - Sleep places (3, 15, 16): names quoted and cleaned in lists, ids from level, time and position, footer accepted anywhere. Places added before keep their old ids.
+    - Theft (17): thief died with the bag = message at the old spot, once.
+    - Other mods (18): compass, weapon sway and movement sounds that shut down at the cancelled death run again after the wake-up.
 
 - 2.0.0: the balance release (Expand): 1.10.0 was never public, so this is the first public version with the balance presets; plus findings 1 and 2 of the code review of 2026-12-24 (`docs/reviews/2026-12-24-review-1.10.0.md`).
   - Fight: with only an offline rescuer left and enemies still here, the real fight no longer ends as won at once. `fight.status()` also returns the living online enemies; `update_fight` uses that number when no rescuer is online, so the 1.9.2 rule works now: open until the timers, then lost. No enemy left = won, a rescuer who comes back fights on.

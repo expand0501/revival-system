@@ -87,7 +87,7 @@ T.test("log: info goes to the xray log without Debug, log does not", function()
 	l.log("hidden %d", 1)
 	l.info("knocked down (%s) 100%%", "psy")
 	T.eq(#lines, 1)
-	T.ok(lines[1]:find("^%[RevivalSystem%] %d+%.%d+%.%d+: knocked down %(psy%) 100%%$"), lines[1])
+	T.ok(lines[1]:find("^%[RevivalSystem%] %d+%.%d+%.%d+[%w%-]*: knocked down %(psy%) 100%%$"), lines[1])
 end)
 
 T.test("shots: the check after the rescue logs first answers and totals, then unhooks", function()

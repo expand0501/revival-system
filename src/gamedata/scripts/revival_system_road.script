@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- The carry as a journey (0.9.0, Expand): the Zone map with the way the rescuers take, and calculated ambushes on it.
 -- Adapted from The Long Road Ahead by Damage_Zedd (MIT License, see LICENSE_The_Long_Road_Ahead.txt; used with the author's
 -- permission): the idea, the pawn and the bootprints, the level bounds, the ambush range and the sneaking chance.
@@ -565,40 +565,60 @@ local function find_ambushes(o, sav, way, leg_d)
 	end
 end
 
--- who fights for the player: the savior (first), his squad, the companions near him
-local function carriers(sav_id)
+-- who fights for the player, { id, ob = online object or nil, se = server object }: the savior (first), his squad, the
+-- companions near him. 2.0.1: without a living savior here another rescuer leads; with nobody here one who is only offline
+-- or wounded, he is alive (the rescue is lost only when no one is)
+local function carriers(sim)
 	local t, seen = {}, {}
-	local sav = sav_id and level.object_by_id(sav_id)
-	if not sav then
-		return t
-	end
-	local function add(id)
-		local ob = not seen[id] and not J.dead[id] and level.object_by_id(id)
-		if ob and IsStalker(ob) and ob:alive() and (id == sav_id or (not get_object_story_id(id) and not IsWounded(ob))) then
+	local function add(id, any)
+		if not id or seen[id] or J.dead[id] then
+			return
+		end
+		local ob, se = level.object_by_id(id), sim:object(id)
+		if not se or not ob and not any or ob and not any and IsWounded(ob) then
+			return
+		end
+		if ob and IsStalker(ob) and ob:alive() or not ob and IsStalker(nil, se:clsid()) and se:alive() then
 			seen[id] = true
-			t[#t + 1] = ob
+			t[#t + 1] = { id = id, ob = ob, se = se }
 		end
 	end
-	add(sav_id)
-	if #t == 0 then
-		return t
+	local function add_mate(id)
+		if not get_object_story_id(id) then
+			add(id)
+		end
 	end
-	local sq = get_object_squad(sav)
+	add(J.savior, J.savior and level.object_by_id(J.savior) ~= nil)
+	for i = 1, #J.rescuers do
+		if #t == 0 then
+			add(J.rescuers[i])
+		end
+	end
+	local lead = t[1]
+	local sq = lead and get_object_squad(lead.ob)
 	if sq then
 		for m in sq:squad_members() do
-			add(m.id)
+			add_mate(m.id)
 		end
 	end
-	local pos = sav:position()
+	local pos = (lead and lead.ob or db.actor):position()
 	for id in pairs(axr_companions and axr_companions.companion_squads or {}) do
 		local cs = alife_object(id)
 		if cs and cs.squad_members then
 			for m in cs:squad_members() do
 				local ob = level.object_by_id(m.id)
 				if ob and ob:position():distance_to_sqr(pos) < 22500 then  -- 150 m
-					add(m.id)
+					add_mate(m.id)
 				end
 			end
+		end
+	end
+	if #t == 0 then
+		add(J.savior, true)
+	end
+	for i = 1, #J.rescuers do
+		if #t == 0 then
+			add(J.rescuers[i], true)
 		end
 	end
 	return t
@@ -609,11 +629,23 @@ local function kill_online(ob, killer)
 	ob:kill(k and k:alive() and k or ob)
 end
 
+-- a fighter who lost is really dead
+local function fall(f)
+	local ob = level.object_by_id(f.id)
+	if ob then
+		if ob:alive() then
+			kill_online(ob, f.killer)
+		end
+	elseif f.se:alive() then
+		f.se:on_death(f.killer and f.killer.se or f.se)
+	end
+end
+
 -- settles event e: true / false = won / lost, nil when the attackers are gone
 local function fight(e)
 	local sim = alife()
-	local ours = carriers(J.savior)
-	if not sim or #ours == 0 then
+	local ours = sim and carriers(sim) or {}
+	if #ours == 0 then
 		log("road: no rescuer left to fight")
 		return false
 	end
@@ -625,18 +657,15 @@ local function fight(e)
 	local fight_lib = revival_system_fight
 	local R, E = {}, {}
 	for i = 1, #ours do
-		local ob = ours[i]
-		local id = ob:id()
-		local se = sim:object(id)
-		if se then
-			local p = fight_lib.power_se(se) * J.boost
-			local f = fight_lib.fighter(p, p * max(0.1, ob.health), true)
-			if ob.invulnerable and ob:invulnerable() then
-				f.hp, f.hp0 = 1e9, 1e9
-			end
-			f.id, f.obj, f.se = id, ob, se
-			R[#R + 1] = f
+		local c = ours[i]
+		local ob = c.ob
+		local p = fight_lib.power_se(c.se) * J.boost
+		local f = fight_lib.fighter(p, p * max(0.1, ob and ob.health or 1), true)
+		if ob and ob.invulnerable and ob:invulnerable() then
+			f.hp, f.hp0 = 1e9, 1e9
 		end
+		f.id, f.obj, f.se = c.id, ob, c.se
+		R[#R + 1] = f
 	end
 	for i = 1, #mem do
 		local se = mem[i]
@@ -659,14 +688,7 @@ local function fight(e)
 			local st = IsStalker(nil, se:clsid()) and true or false
 			J.kills[#J.kills + 1] = { stalker = st, power = f.power, name = st and se:character_name() or nil }
 			killed = killed + 1
-			local ob = level.object_by_id(f.id)
-			if ob then
-				if ob:alive() then
-					kill_online(ob, f.killer)
-				end
-			elseif se:alive() then
-				se:on_death(f.killer and f.killer.se or se)
-			end
+			fall(f)
 		end
 	end
 	for i = 1, #R do
@@ -674,9 +696,9 @@ local function fight(e)
 		if f.hp <= 0 then
 			fell = fell + 1
 			J.dead[f.id] = true
-			kill_online(f.obj, f.killer)
+			fall(f)
 		else
-			if f.hp < f.hp0 then
+			if f.obj and f.hp < f.hp0 then
 				local h = f.obj.health
 				f.obj:set_health_ex(max(min(h, KEEP), h * f.hp / f.hp0))
 			end
@@ -760,7 +782,7 @@ function begin(c, o)
 		return no("too short")
 	end
 	J = {
-		debug = o.debug, savior = o.savior, boost = o.boost, minutes = o.minutes,
+		debug = o.debug, savior = o.savior, rescuers = o.rescuers, boost = o.boost, minutes = o.minutes,
 		min0 = level.get_time_hours() * 60 + level.get_time_minutes(), title = o.title,
 		texture = line_of(ini, "global_map", "texture") or "ui\\ui_global_map",
 		path = path, len = len, k = k, zx = zx, zy = zy, ms = max(3, o.secs) * 1000,

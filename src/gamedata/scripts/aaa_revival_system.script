@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -340,6 +340,13 @@ local function detect_cause(who_id)
 	local actor = db.actor
 	local surge, psi = event_running()
 
+	-- The emission wave (surge_manager) and the psy death scene of a psi storm (about 5 s after its hit) kill with kill(actor)
+	-- while the health is still above zero; a death from a hit, bleeding, hunger ... happens at zero health. Asked before the
+	-- last hit (2.0.1): a shot just before the wave is not the cause.
+	if (surge or psi) and who_id == AC_ID and actor.health > 0 then
+		return "event"
+	end
+
 	if time_global() - hit_t <= HIT_WINDOW then
 		local tp, kind = hit_type, hit_kind
 		local npc = (kind == "stalker" or kind == "mutant")
@@ -360,12 +367,6 @@ local function detect_cause(who_id)
 		return "other"
 	end
 
-	-- emission wave: surge_manager kills the player outside cover with kill(actor) while his health is still above
-	-- zero (a death from bleeding, hunger ... during an emission happens at zero health and is not the emission)
-	if surge and who_id == AC_ID and actor.health > 0 then
-		return "event"
-	end
-
 	local psy_h = actor.psy_health
 	if arszi_psy and arszi_psy.get_psy_health then
 		psy_h = min(psy_h, arszi_psy.get_psy_health() or 1)
@@ -374,8 +375,7 @@ local function detect_cause(who_id)
 	if actor.radiation >= 0.3 then return "radiation" end
 	if actor.bleeding > 0 then return "bleeding" end
 	-- Both drains can contribute to the same condition update. Severe thirst wins the tie so a drink can help.
-	if actor_status_thirst and actor_status_thirst.get_water_deprivation
-	and (actor_status_thirst.get_water_deprivation(true) or 0) >= 3 then
+	if revival_system_meds.thirst_drains() then
 		return "hunger", nil, "thirst"  -- thirst shares the hunger MCM settings
 	end
 	if satiety_of(actor) < 0.2 then return "hunger" end
@@ -535,6 +535,32 @@ local function wake_health()
 	return max(0.05, min(1, cfg.wake_health / 100))
 end
 
+-- 2.0.1: nothing of a cancelled psy death goes on. Vanilla's psy death scene (arszi_psy.script, plain Anomaly) sets a flag that
+-- makes every NPC ignore the player and is saved with the game; its counter kills only at exactly 25. save_state hands out
+-- the live table, on_game_load resets the counter and the scene's black screen.
+local function end_psy_scene()
+	local psy = arszi_psy
+	if not (psy and psy.save_state and psy.on_game_load) then
+		return
+	end
+	local t = {}
+	psy.save_state(t)
+	if type(t.psy_table) == "table" and t.psy_table.psy_death_scene then
+		t.psy_table.psy_death_scene = nil
+		psy.on_game_load()
+		info("psy death scene of the game ended")
+	end
+end
+
+-- psy health at its death limit while down would start the next psy death at once (at the fall and on every tick)
+local function hold_psy()
+	local psy = arszi_psy
+	if psy and psy.get_psy_health and psy.set_psy_health and (psy.get_psy_health() or 1) <= 0.05 then
+		psy.set_psy_health(1)
+		end_psy_scene()
+	end
+end
+
 local function apply_wake_conditions()
 	local actor = db.actor
 	if not actor then
@@ -549,6 +575,7 @@ local function apply_wake_conditions()
 	if arszi_psy and arszi_psy.set_psy_health then
 		arszi_psy.set_psy_health(1)
 	end
+	revival_system_meds.ease_needs(actor)  -- 2.0.1: thirst and hunger no longer cost health
 	limbs_part.restore_limbs(actor, seq and seq.limbs)
 end
 
@@ -724,7 +751,7 @@ local function road_begin(dest)
 		volume = cfg.road_volume, world = s.vol, ambush = cfg.road_ambush, range = cfg.road_range,
 		sneak = cfg.road_sneak, sneak_max = cfg.road_sneak_max,
 		fights = cfg.road_fights, boost = cfg.rescuers_boost and rescue.RESCUERS_BOOST or 1, debug = cfg.debug,
-		title = title, delay = cfg.road_delay,
+		title = title, delay = cfg.road_delay, rescuers = s.rescuers,
 		chance = cfg.road_roll and function(extra)
 			return survival_chance(minutes + extra) / 100
 		end or nil,
@@ -1113,6 +1140,9 @@ local function finish()
 	local hold = cfg.news_hide > 0
 	drop_stored_loss()  -- before cleanup() ends the god mode
 	cleanup(false, hold)  -- first, so the HUD is back before the report arrives
+	if not s.debug then
+		hud.wake_others()
+	end
 	if hold and hud.news_hidden() then
 		RemoveTimeEvent("revival_system_news", "show")
 		CreateTimeEvent("revival_system_news", "show", cfg.news_hide, function()
@@ -1454,6 +1484,13 @@ tick = function()
 	end
 	ResetTimeEvent("revival_system_tick", "tick", TICK)
 	saves.hold_autosave()
+	-- 2.0.1: another script may have switched input back on (vanilla's psy death scene, old FDDA). Asked first:
+	-- disable_input also releases every held key (the "Give up" key). True as well while a window is open (debug menu).
+	-- shortcut: Quark lacks the function, there input stays as it is.
+	if level.is_input_captured and not level.is_input_captured() then
+		level.disable_input()
+	end
+	hold_psy()
 
 	local now = time_global()
 	local stage = seq.stage
@@ -1527,6 +1564,7 @@ local function start_sequence(cause, killer_id, sides, debug)
 	end
 	level.show_weapon(false)
 	level.disable_input()
+	hold_psy()
 	if DEV_DEBUG then
 		hud.debug_menu_callbacks(true)
 	end
@@ -1660,6 +1698,9 @@ local function actor_on_before_death(who_id, flags)
 		if db.actor then
 			-- the wake-up health is set already in stage "wake": not full again (review 2.0.1, finding 3)
 			db.actor:set_health_ex(seq.stage == "wake" and wake_health() or 1)
+			if seq.stage == "wake" then
+				limbs_part.restore_limbs(db.actor, seq.limbs)  -- Body Health System has just set every limb to full (2.0.1)
+			end
 		end
 		return
 	end
@@ -1747,6 +1788,9 @@ local function actor_on_before_hit(shit, bone_id, flags)
 	if kind == "mutant" and revival_system_fight.is_phantom(who) then
 		return  -- 0.6.56: no damage (xcv_phantoms takes it away and the phantom vanishes): not the cause, not the killer
 	end
+	if shit.power <= 0 then
+		return  -- 2.0.1: can't hurt (an emission hits a player in cover with power 0): not the cause
+	end
 	hit_t = time_global()
 	hit_type = shit.type
 	hit_kind = kind
@@ -1819,6 +1863,7 @@ local function actor_on_first_update()
 	reorder_death()
 	adb_hit_depth, seraphim_health = 0, nil
 	load_settings()
+	end_psy_scene()  -- saves made after a rescue from a psy death before 2.0.1 hold the flag; a real scene starts again by itself
 	wrap_revive_artefacts()  -- after load_settings: its debug line needs the debug option
 	limbs_part.patch_limbs()
 	restore_volumes()
@@ -2019,6 +2064,12 @@ function wrap_revive_artefacts()
 	end
 end
 
+-- the state at the death event, before other mods' handlers change it
+local function before_others()
+	limbs_part.snapshot()
+	hud.note_running()
+end
+
 function on_game_start()
 	late_done = false
 	-- the parts (1.4.0), bound before anything else here: every callback below may use them
@@ -2057,9 +2108,9 @@ function on_game_start()
 	-- 1.7.0: Body Health System's limbs as they are at the death event, before its own death handler (zzz_) resets them;
 	-- the death decision itself is registered late (late_start)
 	if type(RegisterScriptCallbackPre) == "function" then
-		RegisterScriptCallbackPre("actor_on_before_death", limbs_part.snapshot)  -- modded exes 2026.10.11+ (GAMMA 0.9.6)
+		RegisterScriptCallbackPre("actor_on_before_death", before_others)  -- modded exes 2026.10.11+ (GAMMA 0.9.6)
 	else
-		RegisterScriptCallback("actor_on_before_death", limbs_part.snapshot)
+		RegisterScriptCallback("actor_on_before_death", before_others)
 	end
 	RegisterScriptCallback("npc_on_before_hit", revival_system_fight.npc_hit_pre)
 	RegisterScriptCallback("monster_on_before_hit", revival_system_fight.npc_hit_pre)

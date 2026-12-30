@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand: the list of sleep places (where the rescuers carry the player).
+-- Revival System 2.0.1-test1 by Expand: the list of sleep places (where the rescuers carry the player).
 --
 -- Sources, later ones win per place id:
 --   1. [revival_system_places] of configs\misc\revival_system_bases.ltx (the 24 vanilla sleep zones), plus lists other
@@ -24,6 +24,8 @@
 local sfind, sformat, sgsub, smatch, sgmatch, ssub = string.find, string.format, string.gsub, string.match,
 	string.gmatch, string.sub
 
+local abs, floor = math.abs, math.floor
+
 local TAG      = "[RevivalSystem]"
 local LTX      = "misc\\revival_system_bases.ltx"
 local SEC      = "revival_system_places"
@@ -32,6 +34,7 @@ local DIR      = "revival_system"
 local FILE     = "places.ltx"
 local LIST_HEAD = "; Revival System saved sleep places\r\n"
 local LIST_END  = "; End of saved sleep places\r\n"
+local FOOTER    = "; End of saved sleep places"
 local NAME_MAX = 60
 local MAX_GV   = 65535
 
@@ -50,13 +53,20 @@ local function trim(s)
 	return s
 end
 
--- text a player typed, made safe for one ltx line
+-- text a player typed, made safe for one ltx line. 2.0.1: also " and //, the engine's reader takes them as an open string
+-- (which can end the game) and as a comment
 function clean_text(s)
-	s = trim(sgsub(tostring(s or ""), "[|;=%[%]\r\n\t]", " "))
+	s = sgsub(tostring(s or ""), "[|;=%[%]\r\n\t]", " ")
+	s = trim(sgsub(sgsub(s, '"', "'"), "//+", "/"))
 	if #s > NAME_MAX then
 		s = ssub(s, 1, NAME_MAX)
 	end
 	return s
+end
+
+-- names in a shared list are in quotes: the engine's reader drops every space outside them (2.0.1)
+local function unquote(s)
+	return (sgsub(s, '"', ""))
 end
 
 ------------------------------------------------------------------------------------------------------------------
@@ -84,7 +94,7 @@ local function read_ltx()
 		for i = 0, n - 1 do
 			local _, l, v = ini:r_line(SEC_MAPS, i, "", "")
 			if l and l ~= "" and v and v ~= "" then
-				base.maps[l] = v
+				base.maps[l] = unquote(v)
 			end
 		end
 	end
@@ -109,13 +119,14 @@ local function read_bytes(path)
 	return closed and data or nil
 end
 
--- Old lists have neither marker. A new list must have its footer before it can replace the backup.
+-- Old lists have neither marker. A new list must have its footer before it can replace the backup; anywhere in the file
+-- (2.0.1): a player may have added lines after it by hand.
 local function complete_user_list(data)
 	if not data or data == "" then
 		return false
 	end
 	local prefix = math.min(#data, #LIST_HEAD)
-	return ssub(data, 1, prefix) ~= ssub(LIST_HEAD, 1, prefix) or ssub(data, -#LIST_END) == LIST_END
+	return ssub(data, 1, prefix) ~= ssub(LIST_HEAD, 1, prefix) or sfind(data, FOOTER, 1, true) ~= nil
 end
 
 local function parse_file(data)
@@ -133,7 +144,8 @@ local function parse_file(data)
 			local k, v = smatch(line, "^%s*([^=%s]+)%s*=(.*)$")
 			if k then
 				v = trim(v)
-				if sec == SEC then
+				-- a place added by hand at the end of the file stands below the map names (2.0.1; names have no "|")
+				if sec == SEC or sec == SEC_MAPS and sfind(v, "|", 1, true) then
 					if t.lines[k] == nil then
 						t.order[#t.order + 1] = k
 					end
@@ -199,19 +211,24 @@ local function parse(id, v)
 		end
 		r.owners = list
 	end
-	r.name = (f[5] or "") ~= "" and f[5] or nil
+	local name = unquote(f[5] or "")
+	r.name = name ~= "" and name or nil
 	r.off = (f[6] == "off")
 	return r
 end
 
--- a record as a list line (the same text for the same place)
-local function line_of(r)
+-- a record as a list line (the same text for the same place); shared: for a list the engine reads (export)
+local function line_of(r, shared)
+	local name = r.name or ""
+	if shared and name ~= "" then
+		name = '"' .. clean_text(name) .. '"'
+	end
 	local pos, h = "", ""
 	if r.x then
 		pos = sformat("%.3f, %.3f, %.3f", r.x, r.y, r.z)
 		h = sformat("%.4f", r.h or 0)
 	end
-	return sformat("%s | %s | %s | %s | %s |%s", r.level or "", pos, h, owners_text(r.owners), r.name or "",
+	return sformat("%s | %s | %s | %s | %s |%s", r.level or "", pos, h, owners_text(r.owners), name,
 		r.off and " off" or "")
 end
 
@@ -409,7 +426,7 @@ local function list_text(title, override)
 	for _, id in ipairs(user.order) do
 		local v = user.lines[id]
 		if type(id) == "string" and type(v) == "string" then
-			out[#out + 1] = id .. " = " .. v
+			out[#out + 1] = id .. " = " .. (override and line_of(parse(id, v), true) or v)
 		elseif v ~= nil then
 			err("sleep place with a bad id or line skipped: %s", tostring(id))
 		end
@@ -427,7 +444,7 @@ local function list_text(title, override)
 		out[#out + 1] = ""
 		out[#out + 1] = (override and "![" or "[") .. SEC_MAPS .. "]"
 		for _, l in ipairs(maps) do
-			out[#out + 1] = l .. " = " .. user.maps[l]
+			out[#out + 1] = l .. " = " .. (override and '"' .. clean_text(user.maps[l]) .. '"' or user.maps[l])
 		end
 	end
 	out[#out + 1] = ""
@@ -493,9 +510,10 @@ function add(name, owners, lname, pos, h)
 		owners = "auto"
 	end
 	records()
-	local i, id = 1, nil
+	-- 2.0.1: the clock and the place in the id: numbers from 1 on gave the places of different players the same id
+	local i, id = 0, nil
 	repeat
-		id = sformat("p_%s_%d", lname, i)
+		id = sformat("p_%s_%x_%x", lname, os.time() + i, floor(abs(pos.x * 100) + abs(pos.z * 100)))
 		i = i + 1
 	until base.lines[id] == nil and user.lines[id] == nil
 	local o = owners == "auto" and "auto" or (owners == "none" and {} or { owners })

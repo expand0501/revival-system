@@ -1,0 +1,43 @@
+# Revival System: checked facts about game code
+
+One line each: the fact | source | mirror | date. V = `reference/anomaly-1.5.3/scripts`, ENG = `src/xrGame` of `xray-monolith-baseline`, GM = gamma-main `modpack_addons`. All read 2026-12-29.
+
+## Death and hits
+- `actor:kill()` runs the death callback at once; kills of NPCs are queued, `alive()` stays true that tick | ENG/Entity.cpp:265-313 | baseline
+- The final killer of the player is always himself | V/bind_stalker_ext.script:285-291 | vanilla
+- The before-hit callback of the player also comes for power 0, but not in god mode; `show_indicators(false)` switches runtime god mode on | ENG/Actor.cpp:672-690, level_script.cpp:658-667 | baseline
+- `set_health_ex` cuts at -0.01 to 1.0 | ENG/script_game_object4.cpp:451-457 | baseline
+- `npc_on_death_callback` is sent only when the killer is a stalker or mutant | V/xr_motivator.script:396 | vanilla; no other copy in gamma-main, dev2
+- GAMMA's `grok_bo` sets an NPC's health itself and leaves power 0.0001 | GM/G.A.M.M.A. Close Quarter Combat grok_bo.script:944-976 | gamma-main
+
+## Psy
+- Vanilla: at psy <= 0 a scene sets `psy_death_scene`, locks input and kills only when its counter is exactly 25; the flag makes every NPC ignore the player and is saved | V/arszi_psy.script:87-93, 118-124, 177-212 | vanilla
+- `arszi_psy.save_state(t)` hands out the live table; `on_game_load()` resets the counter | V/arszi_psy.script:49-56, 118-120 | vanilla
+- GAMMA: the scene is commented out; at psy <= 0.001 health is set to 0 on each update | GM/G.A.M.M.A. Psy rework arszi_psy.script:79-85 | gamma-main, dev2 the same
+- Vanilla psy antennas set the world volume on every update once a level has one; GAMMA replaces that | V/sr_psy_antenna.script:151-157, bind_stalker.script:302 | vanilla
+
+## Emission and psi storm
+- Vanilla and "11- Preblowout Murder" send the psy hit with power 0 in cover; "265- NPCs Die in Emissions" (wins in 0.9.5.1, dev2) sends none | V/surge_manager.script:947-977; both GAMMA copies | vanilla, gamma-main
+- `time_forwarded` moves the event only within 3600 s of its due time and isn't saved | V/surge_manager.script:576-581, 1531-1557 | vanilla; first part also gamma-main, dev2
+- An event overdue by more than 216 s x time factor is skipped with a message | V/surge_manager.script:187, 206-209 | vanilla
+
+## Thirst
+- Vanilla: health drains above 2880 (level 2), level 3 starts at 4320 | V/actor_status_thirst.script:12-16, 173-180 | vanilla
+- GAMMA: health drains above 6000 (level 3), stamina above 4000 | GM/G.A.M.M.A. Sleep Balance actor_status_thirst.script:12-16, 174-196 | gamma-main
+
+## Items and tasks
+- `IsItem("quest")` = `quest_item` or `kind = i_quest` | V/_g.script:3290 | vanilla
+- A delivery task without its package goes back to stage 0; it fails only when the item no longer exists | V/tasks_delivery.script:239-263 | vanilla
+- "Can switch online" is saved with the object | ENG/../xrServerEntities/xrServer_Objects_ALife.cpp:433, 605 | baseline
+
+## Level change, zones, files
+- `ChangeLevel` saves inside the call; without `anim` it sends no `on_before_level_changing` | ENG/alife_update_manager.cpp:204, 232; V/_g.script:428-436 | baseline, vanilla
+- `enable_anomaly` / `disable_anomaly` take effect a frame later | ENG/CustomZone.cpp:1313, Level_network_messages.cpp:104 | baseline
+- The ini reader drops whitespace outside quotes; an open quote reads on over line ends until an assert | xrCore/Xr_ini.cpp:38-68, 823-850 | baseline
+- MCM refills an emptied input box | ui_mcm.script:1669-1674 | `reference/repos/mcm`
+
+## Sound, keys, other mods
+- The deafening after an explosion lasts as long as its hit sound (vanilla 6.0 s) | ENG/ActorEffector.h:58, ActorEffector.cpp:318-355 | baseline
+- Quick save and quick load keys never reach `on_before_key_press` | V/level_input.script:12-15 | vanilla
+- FDDA Redone replaces `enhanced_animations.script` with a stub; its item animations don't lock input | GM/447- FDDA Redone | gamma-main, dev2 the same
+- `level.is_input_captured()` (baseline modded exes: true while input is off or a window holds it) does not exist on Quark; `level.disable_input()` also releases every held key | xray-monolith-baseline `level_script.cpp:787`, Quark 1.5.5 `level_script.cpp:706`

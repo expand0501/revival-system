@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
+-- Revival System 2.0.1-test1 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * Only rescue stashes (revival_system_stash.script records) are stolen, only while the player is far away (the box is
 --   offline). Checked every CHECK_MS real time (Expand's OK); the real work runs once per game hour passed: one roll per
@@ -140,12 +140,14 @@ local function steal(rec, se_box, thief, g)
 	end
 	local stash = revival_system_stash
 	local em = stash.emissions()
+	local spot = rec.gone or rec  -- stolen again before the player saw the first empty spot: that one counts
+	rec.gone = nil
 	local st = {
 		id = thief.id, name = thief.character_name and thief:character_name() or nil,
 		x = thief.position.x, y = thief.position.y, z = thief.position.z,
 		lv = thief.m_level_vertex_id, gv = thief.m_game_vertex_id,
 		t = utils_data.CTime_to_table(game.get_game_time()), em = em,
-		ox = rec.x, oy = rec.y, oz = rec.z, olvl = rec.lvl, told = false,
+		ox = spot.x, oy = spot.y, oz = spot.z, olvl = spot.lvl, told = false,
 		val = stash.value_now(rec) or stash.value_offline(rec),  -- 1.1.0 buy-back (revival_system_buyback.script)
 	}
 	if g then
@@ -269,6 +271,11 @@ local function drop(rec, x, y, z, lv, gv, why, buyer, price)
 		rec.beacon, rec.bset = st.charge, st.charge
 		rec.bset_id = st.bid or rec.bid  -- older saved thefts still have the transmitter in rec.bid
 	end
+	local dx, dz = x - (st.ox or x), z - (st.oz or z)
+	if not (st.told or st.signal or buyer) and (rec.lvl ~= st.olvl or dx * dx + dz * dz > GONE_R * GONE_R) then
+		-- 2.0.1: no news and no map spot tell him: the line at the old spot still comes (check_gone)
+		rec.gone = { x = st.ox, y = st.oy, z = st.oz, lvl = st.olvl }
+	end
 	rec.stolen = nil
 	rec.resite = true  -- 1.9.4 (Expand): level type, ground, cover and anomalies of the new place, recorded at its first opening
 	if st.signal then
@@ -340,18 +347,26 @@ local function hourly(list, hours)
 	end
 end
 
--- the player back at the empty spot of a stash stolen without a working beacon
+-- the player back at the empty spot of a stash stolen without a working beacon; rec.gone = that spot once the thief has
+-- lost the backpack somewhere else (2.0.1)
 local function check_gone(actor, list)
 	local lname
 	for i = 1, #list do
-		local st = list[i].stolen
+		local rec = list[i]
+		local st, x, z, lvl = rec.stolen, nil, nil, nil
 		if st and not st.told and not st.signal then
+			x, z, lvl = st.ox, st.oz, st.olvl
+		elseif rec.gone then
+			x, z, lvl = rec.gone.x, rec.gone.z, rec.gone.lvl
+		end
+		if x then
 			lname = lname or level.name()
-			if st.olvl == lname then
+			if lvl == lname then
 				local p = actor:position()
-				local dx, dz = p.x - st.ox, p.z - st.oz
+				local dx, dz = p.x - x, p.z - z
 				if dx * dx + dz * dz <= GONE_R * GONE_R then
-					st.told = true
+					if st then st.told = true end
+					rec.gone = nil
 					news("st_revival_system_stash_gone_title", "st_revival_system_stash_gone")
 					log("theft: stash %d: the player found the empty spot", list[i].id)
 				end

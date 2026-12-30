@@ -602,6 +602,7 @@ function action_revival_help:finalize()
 	end
 	self.vid = nil
 	self.kneel = false
+	kneeling = false
 	self.aim = nil
 	self.there = nil
 	action_base.finalize(self)

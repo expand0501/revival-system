@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.1-test1 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -167,17 +167,20 @@ function place_savior(now)
 	end
 end
 
--- what the rescuers killed, for the savior's story and price (plain data, saved for a carry to another level, 0.7.0)
+-- what the rescuers killed (2.0.1: not what others killed meanwhile), for the savior's story and price (plain data,
+-- saved for a carry to another level, 0.7.0)
 function make_bill(kills)
 	local b = { names = {}, more = 0, mutants = 0, fee = 0 }
 	for _, k in pairs(kills or {}) do
-		b.fee = b.fee + revival_system_dialog.kill_fee(k.power)
-		if not k.stalker then
-			b.mutants = b.mutants + 1
-		elseif #b.names < 4 and k.name and k.name ~= "" then
-			b.names[#b.names + 1] = k.name
-		else
-			b.more = b.more + 1
+		if not k.stranger then
+			b.fee = b.fee + revival_system_dialog.kill_fee(k.power)
+			if not k.stalker then
+				b.mutants = b.mutants + 1
+			elseif #b.names < 4 and k.name and k.name ~= "" then
+				b.names[#b.names + 1] = k.name
+			else
+				b.more = b.more + 1
+			end
 		end
 	end
 	return b
@@ -396,15 +399,36 @@ local function savior_arrived(now, id)
 	end
 end
 
--- the kneeling is over: KNEEL_MIN and the line ended, KNEEL_MAX, savior gone, or nobody arrived
+-- 2.0.1: why the savior can't help the player now (wounded, or fighting someone), nil = he is free
+local function savior_busy(id, o)
+	if IsWounded(o) then
+		return "is wounded"
+	elseif revival_system_fight.rival_of(id) then
+		return "fights another rescuer"
+	end
+	local enemy, other = revival_system_fight.enemy_of(id)
+	return (enemy or other) and "fights an enemy" or nil
+end
+
+-- the kneeling is over: KNEEL_MIN and the line ended, KNEEL_MAX, or nobody arrived. A savior who is wounded, attacked or
+-- gone meanwhile has not helped (2.0.1): back to update_help (someone else takes over, or he comes back when he is free)
 function kneel_over(now)
 	local s = seq
 	local t = s.t_arrive
-	if not t or now - t >= KNEEL_MAX then
+	if not t then
 		return true
 	end
-	local o = s.savior and level.object_by_id(s.savior)
-	if not (o and o:alive()) then
+	local o = level.object_by_id(s.savior)
+	local why = not (o and o:alive()) and "is gone" or savior_busy(s.savior, o)
+	if why then
+		log("run: savior %d %s while he helps you", s.savior, why)
+		local h = s.help or { tries = 0 }
+		s.help = { id = s.savior, tries = h.tries, back = true, t_end = h.back and h.t_end or now + RUN_BASE,  -- more time only once
+			best = math.huge, t_best = now, gain = math.huge, t_gain = now }
+		s.t_arrive, s.help_done = nil, nil
+		return false
+	end
+	if now - t >= KNEEL_MAX then
 		return true
 	end
 	if now - t < KNEEL_MIN then
@@ -676,7 +700,7 @@ function update_help(now)
 		h.t_near = h.t_near or now
 	end
 	if h.t_near and d <= ARRIVE_DIST * 1.2
-		and (revival_system_help.kneels() or now - h.t_near >= NEAR_MAX or late) then
+		and (revival_system_help.kneels() or now - h.t_near >= NEAR_MAX or late) and not savior_busy(h.id, o) then
 		savior_arrived(now, h.id)  -- the run target stays set: he kneels next to the player until the blackout
 		log("run: savior %d arrived %.1f s after you fell", h.id, (now - s.t_start) / 1000)
 		return
