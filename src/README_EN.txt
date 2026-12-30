@@ -1,4 +1,4 @@
-Revival System 2.0.1-test3 by Expand
+Revival System 2.0.1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -61,11 +61,11 @@ What it does:
   up to 25 % dearer; at most 30 000 RU (MCM "Payment": ask for payment or not; the sums follow the balance preset).
   A debt costs more, by your goodwill with his faction: nothing extra at the highest goodwill, up to 50 % more at the lowest
   goodwill at which he is still not hostile to you; he says how much when he names the price.
-  Refusing costs 200 goodwill with his faction. A debt is a PDA task with a marker on him: pay him within 3 days
-  (talk to him) or lose 400 goodwill; cancelling the task counts as not paying. If he dies, nothing is owed.
+  Refusing costs 200 goodwill with his faction, but never makes it your enemy. A debt is a PDA task with a marker on him: pay him within 3 days
+  (talk to him) or lose 400 goodwill; cancelling the task counts as not paying. If he dies or becomes your enemy, nothing is owed.
   Saving is blocked until the talk is over.
-- Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save.
-- Never rescued: deaths caused by an emission or a psi storm, deaths while you sleep, your last Ironman life (when MCM "Revival costs a life" is on),
+- Before you remove the mod: pay your open debts or let them run out, so that no debt task is left in the save. If your backpack was stolen, get it back first: it is lost with the mod.
+- Never rescued: deaths caused by an emission or a psi storm, deaths while you sleep, deaths in a fight in the Bar arena, your last Ironman life (when MCM "Revival costs a life" is on),
   or when another mod has already saved you (for example the Seraphim artefact of Perk-Based Artefacts).
 - Anomalies within 30 m of the spot where you fall stop bursting and sparking while you are down; their idle glow stays (MCM "Quiet anomalies while down": experimental, off by default; turn it on only if you allowed the rescue from anomalies).
   If one ever stays off, MCM Screen "Switch anomalies back on" switches the mod's ones on again (other mods' anomalies are not touched).
@@ -146,6 +146,8 @@ Uninstalling: on the level where you were last knocked down press MCM Screen "Sw
 
 Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wait for the messages in game, save, then remove the mod.
 
+Uninstalling with a stolen backpack: get it back first, it is lost with the mod.
+
 History:
 2.0.1 - An emission or psi storm that is running when you are carried away now ends with the carry. Before, a short carry only brought its deadly wave closer.
   When a disguise is seen through and the last rescuer near you turns hostile, a rescuer who is only far away still counts while the fight lasts.
@@ -156,6 +158,9 @@ History:
   More rescues that should not end in death: other rescuers or companions take over when the carrier dies on the way. A stalker who is wounded or has to fight while helping you is replaced by another one.
   A savior who has to go around something to reach you is no longer given up on the way, and one who kneels 3 to 4 m away now counts: more quick revivals on the spot.
   A savior who is sitting gets up at once when you need him.
+  Your savior's talk after the rescue: a hidden HUD no longer blocks it, and the time to open it stops while a window or a scope is open or he fights (2 minutes at most). Before, it became a debt after 15 seconds.
+  Refusing to pay no longer makes his faction your enemy. A debt is void when the man you owe becomes your enemy.
+  No quick revival on the spot during an emission or a psi storm: you are carried away, which ends it. No rescue in a fight in the Bar arena.
   Waking up: enemies no longer ignore you after a rescue from psy damage (plain Anomaly), severe thirst or hunger no longer knocks you down again right away, a compass or weapon sway switched off by your "death" comes back.
   A psi storm death and the deadly wave of an emission are never rescued, as described. In cover during an emission, deaths from other causes are rescued.
   Quest packages stay with you. You no longer pay for enemies killed by strangers. Characters the game protects can't die in the calculated fight. If a thief dies with your backpack, you find out at its old spot.

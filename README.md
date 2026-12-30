@@ -41,7 +41,7 @@ for it.
 
 Requires Anomaly 1.5.3 with the modded exes (G.A.M.M.A. ships them). The stock 1.5.3 exes are not supported.
 
-**Removing:** pay your open debts first, or tick MCM "Payment" > "Cancel all debts", Apply, wait for the messages,
+**Removing:** get a stolen backpack back first (it is lost with the mod), then pay your open debts, or tick MCM "Payment" > "Cancel all debts", Apply, wait for the messages,
 save, then remove the mod.
 
 The full manual and version history are in [`src/README_EN.txt`](src/README_EN.txt) (also inside the zip).
@@ -115,7 +115,7 @@ use it commercially and keep the same license. The parts from The Long Road Ahea
 
 Нужна Anomaly 1.5.3 с modded exes (в G.A.M.M.A. они есть). Стандартные exe 1.5.3 не поддерживаются.
 
-**Удаление:** сначала оплатите долги или поставьте в MCM "Оплата" галочку "Отменить все долги", примените, дождитесь
+**Удаление:** сначала верните украденный рюкзак (вместе с модом он пропадёт), затем оплатите долги или поставьте в MCM "Оплата" галочку "Отменить все долги", примените, дождитесь
 сообщений, сохранитесь и только потом удаляйте мод.
 
 Полное описание и история версий — в [`src/README_RU.txt`](src/README_RU.txt) (он же лежит в архиве).

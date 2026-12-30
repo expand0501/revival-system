@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "2.0.1-test3"
+VERSION = "2.0.1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -86,8 +86,8 @@ MCM = {
         "100 % = 3 000 руб. у друга или 6 000 руб. у нейтрала, плюс 500-3 000 руб. за каждого убитого ради вас врага и 1 000 руб. за каждые 10 минут переноса. Хорошие отношения с группировкой спасителя снижают цену, плохие повышают (до 25 %). Не больше 30 000 руб. при 100 %."),
     o("pay_goodwill"): ("Goodwill loss (%)", "Потеря отношения (%)"),
     o("pay_goodwill") + "_desc": (
-        "Goodwill with the rescuer's faction you lose. 100 % = 200 for refusing to pay, 400 for a debt not paid in time. 0 = none.",
-        "Насколько ухудшается отношение группировки спасителя. 100 % = 200 за отказ платить, 400 за долг, не отданный в срок. 0 = не ухудшается."),
+        "Goodwill with the rescuer's faction you lose. 100 % = 200 for refusing to pay (never so much that they become your enemies), 400 for a debt not paid in time. 0 = none.",
+        "Насколько ухудшается отношение группировки спасителя. 100 % = 200 за отказ платить (но не настолько, чтобы они стали вашими врагами), 400 за долг, не отданный в срок. 0 = не ухудшается."),
     o("pay_hours"): ("Time to pay a debt (h)", "Срок отдачи долга (ч)"),
     o("pay_hours") + "_desc": (
         "Game hours to find your rescuer and pay. Counts for new debts. If the rescuer dies, the debt is gone.",
@@ -102,9 +102,9 @@ MCM = {
     o("pay_cancel"): ("Cancel all debts", "Отменить все долги"),
     o("pay_cancel") + "_desc": (
         "Before removing the mod: tick this, press Apply, go back to the game, wait for the messages about your debts, then "
-        "save. Closes every debt task without goodwill loss. While it is on, rescuers still talk to you but don't ask for payment.",
+        "save. Closes every debt task without goodwill loss. While it is on, rescuers still talk to you but don't ask for payment. A stolen backpack you haven't got back is lost with the mod: get it back first.",
         "Перед удалением мода: включите, нажмите \"Применить\", вернитесь в игру, дождитесь сообщений о долгах и "
-        "сохранитесь. Закрывает все задания с долгами без потери репутации. Пока включено, спасатели заговаривают с вами, но не просят плату."),
+        "сохранитесь. Закрывает все задания с долгами без потери репутации. Пока включено, спасатели заговаривают с вами, но не просят плату. Украденный рюкзак, который вы не вернули, пропадёт вместе с модом: сначала верните его."),
     "ui_mcm_menu_revival_system": ("Revival System", "Система спасения"),
     M + "tab_main": ("Main", "Основное"),
     M + "tab_causes": ("Causes", "Причины"),
@@ -255,8 +255,8 @@ MCM = {
         "С опцией \"Только если видели или слышали\": сталкер ближе этого расстояния считается спасателем, даже если "
         "не видел и не слышал вас. 0 = только те, кто видел или слышал."),
     M + "desc_quick": (
-        'After the fight your rescuer runs to you. If you or he has medicine for your cause of death (your inventory first; a companion uses his own, other rescuers have some half of the time), you can be revived on the spot: a roll against a chance that falls from the survival chance of the cause at your fall to the lowest quick revival chance at the end of the time on the ground, and stays there. The medicine is used up. Without medicine there is no quick revival and you are carried to a base.',
-        'После боя спасатель бежит к вам. Если у вас или у него есть лекарство от причины смерти (сначала ищется у вас; спутник использует своё, у других спасателей оно есть в половине случаев), вас могут поднять на месте: бросок против шанса, который падает от шанса выжить для этой причины в момент падения до наименьшего шанса быстрого спасения к концу времени на земле и дальше не меняется. Лекарство тратится. Без лекарства быстрого спасения нет, и вас несут на базу.'),
+        'After the fight your rescuer runs to you. If you or he has medicine for your cause of death (your inventory first; a companion uses his own, other rescuers have some half of the time), you can be revived on the spot: a roll against a chance that falls from the survival chance of the cause at your fall to the lowest quick revival chance at the end of the time on the ground, and stays there. The medicine is used up. Without medicine, or during an emission or a psi storm, there is no quick revival and you are carried to a base.',
+        'После боя спасатель бежит к вам. Если у вас или у него есть лекарство от причины смерти (сначала ищется у вас; спутник использует своё, у других спасателей оно есть в половине случаев), вас могут поднять на месте: бросок против шанса, который падает от шанса выжить для этой причины в момент падения до наименьшего шанса быстрого спасения к концу времени на земле и дальше не меняется. Лекарство тратится. Без лекарства, а также во время выброса или пси-шторма быстрого спасения нет, и вас несут на базу.'),
     o("quick_min"): ("Lowest quick revival chance (%)", "Наименьший шанс быстрого спасения (%)"),
     o("quick_min") + "_desc": (
         'The quick revival chance falls in a straight line from the survival chance of the cause at your fall to this value at the end of the time on the ground. A rescuer who reaches you later gets this chance.',
@@ -865,6 +865,7 @@ GAME = {
                                      "Вы в долгу за спасение. Кому: %s. Найдите спасителя и заплатите %s руб. Осталось: %s дн. %s ч. Если не заплатить в срок, отношение группировки к вам ухудшится."),
     "st_revival_system_debt_cancelled": ("Your debt to %s is cancelled.", "Ваш долг отменён (%s)."),
     "st_revival_system_debt_void": ("%s is gone. You don't owe anything any more.", "%s: погиб или исчез. Вы больше ничего не должны."),
+    "st_revival_system_debt_enemy": ("%s is your enemy now. You don't owe anything any more.", "%s: теперь это ваш враг. Вы больше ничего не должны."),
     "st_revival_system_debt_late": ("The time to pay your debt is over: %s.", "Срок отдачи долга вышел: %s."),
     "st_revival_system_debt_auto": ("You left without settling up. You owe %s: %s RU.", "Вы не рассчитались за спасение. Ваш долг, %s: %s руб."),
     "st_revival_system_debt_text": ("There you are. You still owe me %s RU. You have %s d %s h left.",

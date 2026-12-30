@@ -1,4 +1,4 @@
--- Revival System 2.0.1-test3 by Expand
+-- Revival System 2.0.1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -326,6 +326,22 @@ local function event_running()
 	local surge = surge_manager and surge_manager.is_started and surge_manager.is_started()
 	local psi = psi_storm_manager and psi_storm_manager.is_started and psi_storm_manager.is_started()
 	return surge and true or false, psi and true or false
+end
+
+-- 2.0.1 (Expand): a fight in the arena at the Bar. New arena: the player's own items lie in its box from bar_arena_teleport to
+-- bar_arena_teleport_2, a carry would leave them there; its info is set by the dialog and cleared at the end of the fight.
+-- Old arena: he keeps his items, but its script waits for him behind closed doors.
+local function in_arena()
+	if level.name() ~= "l05_bar" then
+		return false
+	end
+	for i = 1, 8 do
+		if has_alife_info("bar_arena_fight_" .. i) then
+			return true
+		end
+	end
+	local zone = has_alife_info("bar_arena_start") and db.zone_by_name["bar_arena_sr"]
+	return zone and zone:inside(db.actor:position()) or false
 end
 
 -- 0.6.55: game_object.satiety always reads 1.0 (the engine's base GetSatiety), the actor's condition object is right
@@ -1646,6 +1662,10 @@ local function try_revive(who_id, debug)
 		log("death while sleeping: no rescue")
 		return false, "sleep"
 	end
+	if not debug and in_arena() then
+		log("death in the arena: no rescue")
+		return false, "arena"
+	end
 	if not (debug or cfg["cause_" .. cause]) then
 		log("cause %s is disabled in MCM", cause)
 		return false, "cause", detail or cause
@@ -2076,7 +2096,7 @@ function on_game_start()
 	fx, hud, limbs_part = revival_system_fx, revival_system_hud, revival_system_limbs
 	saves, fin, rescue = revival_system_saves, revival_system_finish, revival_system_rescue
 	local core = { cfg = cfg, FAILED = FAILED, die = die, start_blackout = start_blackout,
-		cooldown_active = cooldown_active }
+		cooldown_active = cooldown_active, event_running = event_running }
 	fx.bind(core)
 	hud.bind(core)
 	limbs_part.bind(core)

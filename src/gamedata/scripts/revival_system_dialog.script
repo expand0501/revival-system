@@ -1,10 +1,10 @@
--- Revival System 2.0.1-test3 by Expand
+-- Revival System 2.0.1 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
 --   mode "stay") until the dialog (gameplay\dialogs_revival_system.xml) is over: pay, debt or refuse.
 -- * A debt is a PDA task with a marker on the rescuer (misc\task\tm_revival_system.ltx, at most 5). While it is open he
---   greets the player with it. Unpaid at the deadline or cancelled: goodwill loss. Rescuer dead: void, no penalty.
+--   greets the player with it. Unpaid at the deadline or cancelled: goodwill loss. Rescuer dead or hostile: void, no penalty.
 -- No polling of its own: the dialog uses a time event only while it lasts, the debts use the task manager's check.
 
 local floor, max, min = math.floor, math.max, math.min
@@ -20,6 +20,7 @@ local LOSS_REFUSE, LOSS_UNPAID = 200, 400
 local ENEMIES = revival_system_log.ENEMIES  -- attitude at or below = hostile
 local GW_MAX_DEFAULT = 3000       -- community goodwill upper limit when game_relations.ltx can't be read
 local OPEN_DELAY, OPEN_MAX, REOPEN = 800, 15000, 3  -- ms after the wake-up, ms to get it open, times
+local WAIT_MAX = 120000  -- ms to get it open at most, with the time OPEN_MAX stood still (2.0.1, Expand)
 
 local cur = nil      -- the dialog after the wake-up (nil = none); never saved
 local debts = {}     -- [slot] = { id, sec, sname, name, comm, sum, loss, t (CTime table), h, done }
@@ -186,6 +187,15 @@ local function grudge(box, id, name, sum)
 	if box and id and revival_system_stash.set_grudge(box, { id = id, name = name, sum = floor(tonumber(sum) or 0) }) then
 		log("payment: %s holds a grudge over stash %d", tostring(name), box)
 	end
+end
+
+-- 2.0.1 (Expand): how much goodwill refusing may cost: he and his faction stay one point above hostile. The faction's part alone
+-- counts too: his personal goodwill and the bonus for rank and reputation are not the same for the others.
+local function refuse_loss(d)
+	local actor, o = db.actor, level.object_by_id(d.id)
+	local all = (relation_registry.community_goodwill(d.comm, AC_ID) or 0)
+		+ (relation_registry.community_relation(d.comm, actor:character_community()) or 0)
+	return min(d.loss_refuse, all - ENEMIES - 1, o and o:general_goodwill(actor) - ENEMIES - 1 or d.loss_refuse)
 end
 
 local function news(text)
@@ -356,7 +366,23 @@ local function status(tsk, task_id)
 		log("payment: debt %d is void, %s is dead or gone", slot, r.name)
 		return r.done
 	end
-	if hours_left(slot) <= 0 then
+	local o = level.object_by_id(r.id)
+	local late = hours_left(slot) <= 0
+	-- 2.0.1 (Expand): an enemy can't be paid. In disguise the player only looks like one. Offline his attitude is known without
+	-- the bonus for rank and reputation only: asked when the time is over, instead of the penalty.
+	local hostile
+	if o then
+		hostile = o:general_goodwill(db.actor) <= ENEMIES
+	else
+		hostile = late and relation_registry.get_general_goodwill_between(r.id, AC_ID) <= ENEMIES
+	end
+	if hostile and not gameplay_disguise.is_actor_disguised() then
+		r.done = "fail"
+		news(strformat(tr("debt_enemy"), r.name))
+		log("payment: debt %d is void, %s is hostile", slot, r.name)
+		return r.done
+	end
+	if late then
 		r.done = "fail"
 		news(strformat(tr("debt_late"), r.name))
 		lose_goodwill(r.comm, r.loss, "debt not paid in time")
@@ -369,7 +395,6 @@ local function status(tsk, task_id)
 		end
 		return r.done
 	end
-	local o = level.object_by_id(r.id)
 	if not o then
 		armed[r.id] = nil
 	elseif not (cur and cur.id == r.id) and o:alive() and not o:is_talking() and not IsWounded(o) then
@@ -459,6 +484,7 @@ function begin(d)
 	d.debt_sum = max(d.price, round100(d.price * (1 + d.markup)))
 	d.markup_pct = floor((d.debt_sum / d.price - 1) * 100 + 0.5)
 	d.t0, d.tries = time_global(), 0
+	d.t_last, d.t_wait = d.t0, d.t0
 	cur = d
 	log("payment: %s (%s, %s) asks %d RU (base %d, kills %.0f, carry %d, relation x%.2f, MCM %s %%), debt %d RU (+%d %%: goodwill %d, not hostile from %d to %d)",
 		d.name, d.comm, d.companion and "companion, free" or (d.quick and "quick revival, free")
@@ -485,6 +511,12 @@ function debts_open()
 	return debts
 end
 
+-- 2.0.1 (Expand): nobody can talk now: a window, a scope or binoculars, he fights. A hidden HUD (main_hud_shown) is no reason,
+-- the engine draws the talk window all the same (CUIGameCustom::Render).
+local function no_time(o)
+	return not actor_menu.is_hud_free() or axr_main.binoc_is_zoomed or axr_main.scoped_weapon_is_zoomed or o and o:best_enemy() ~= nil
+end
+
 tick = function()
 	local d, actor = cur, db.actor
 	if not d then
@@ -503,6 +535,9 @@ tick = function()
 		return true
 	end
 	if actor:is_talking() then
+		if not d.called then  -- with somebody else: the time stands still too
+			d.t0, d.t_last = d.t0 + (now - d.t_last), now
+		end
 		if d.called and not d.opened then
 			d.opened = now
 			log("payment: dialog opened")
@@ -519,14 +554,19 @@ tick = function()
 	end
 	if d.opened then  -- closed without an answer
 		d.opened, d.called = nil, nil
-		d.t0 = now
+		d.t0, d.t_last, d.t_wait = now, now, now
 		d.tries = d.tries + 1
 	end
-	if d.tries >= REOPEN or now - d.t0 > OPEN_MAX then
+	local wait = no_time(o)
+	if wait then
+		d.t0 = d.t0 + (now - d.t_last)  -- the time to get it open stands still
+	end
+	d.t_last = now
+	if d.tries >= REOPEN or now - d.t0 > OPEN_MAX or now - d.t_wait > WAIT_MAX then
 		no_answer(d.tries > 0 and "broken off" or "could not be opened")
 		return true
 	end
-	if not o or now - d.t0 < OPEN_DELAY or IsWounded(o) or o:best_enemy() or not main_hud_shown() then
+	if wait or not o or now - d.t0 < OPEN_DELAY or IsWounded(o) then
 		return false
 	end
 	o:enable_talk()
@@ -588,7 +628,7 @@ end
 function on_refuse()
 	if cur and not cur.answer then
 		cur.answer = "refused"
-		lose_goodwill(cur.comm, cur.loss_refuse, "refused to pay")
+		lose_goodwill(cur.comm, refuse_loss(cur), "refused to pay")
 		grudge(cur.box, cur.id, cur.name, cur.price)
 	end
 end

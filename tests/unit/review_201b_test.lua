@@ -23,6 +23,7 @@ local function npc(id)
 	function o.alive() return true end
 	function o.is_talking() return o.talking end
 	function o.character_name() return "npc" .. id end
+	function o.general_goodwill() return 0 end
 	function o.name() return "npc" .. id end
 	function o.relation() return o.rel end
 	function o.set_start_dialog(_, d) o.dialog = d end
@@ -43,7 +44,8 @@ local function debt_world()
 		alife_object = function() return o end, IsWounded = function(n) return n.wounded end,
 		game = { get_game_time = function() return hour end, translate_string = function(s) return s end },
 		task_functor = {}, task_status_functor = {}, xr_effects = {}, RegisterScriptCallback = function() end,
-		revival_system_log = { log = function() end, errf = error, ctime = function() return hour end },
+		revival_system_log = { log = function() end, errf = error, ctime = function() return hour end, ENEMIES = -1000 },
+		relation_registry = { get_general_goodwill_between = function() return 0 end }, AC_ID = 0,
 	}
 	local d = T.load_script("revival_system_dialog", env)
 	d.on_game_start()

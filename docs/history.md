@@ -334,11 +334,19 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.0.1 (2026-12-30): decisions 2 to 6 of the full review. One review: 3 findings, all reproduced offline and fixed.
+Run `20261230-222719` (`Claude Test`, Quark, live link, save `claude_test`): `pay_hud` and `pay_enemy` are reported as FAIL, but only for the error line "stored health loss: no
+condition update"; the runner puts that text only over a PASS, so all their own checks passed. Log: talk opened 20 s late with the HUD off, refusal -50 and savior not hostile; debt 1
+void 4 s after it was made, no goodwill loss. The error line is the test setting `g_god on` in `claude_test.ltx`: with god mode the engine skips the condition
+update (`ActorCondition.cpp:219`). Not a mod bug; the runner now ignores this line while god mode is on (not run since).
+
 2.0.1-test3 (2026-12-30): a sitting savior gets up at once (cause: run `20261230-205626` below). One review: no finding in the mod, one in the test (fixed).
 Runs on the code before the build (`Claude Test`, Quark, live link, save `claude_test`): `20261230-211622` nothing tested, both setups wrong.
 `20261230-211934`: `fix_detour` PASS: 22 m away, 85 m walked, 27 s without getting closer, arrived 40.9 s after the fall; the rule before test2 would have given
 him up after 8.2 s. `fix_sit` PASS, but weak: `sit_ass` was only requested (marker nil, no animation playing), the mod ended it and he ran after 1.4 s. A savior
 already on the ground (marker 3, as in `20261230-205626`) was not played with the fix; the scenario now asks for a playing animation.
+Run `20261230-213758` on the built 2.0.1-test3: `fix_sit` UNCLEAR, test setup: the sitting animation set by the runner was dropped at once (played 0), he never sat. The mod
+ended the pending `sit_ass` again and he arrived 6.6 s after the fall. Still open: one who really sits; skipped (Expand). If it comes up again: an open game (live link), with a stalker who sits by himself.
 
 2.0.1-test2 (2026-12-30): the savior's run. The way to a spot can lead past the player and back (about 8 s; logged runs of 2026-12-25 14:32, 12-29 15:57,
 12-30 13:12 and 13:13), but only a straight line was measured; and a savior who knelt about 3 m away was never counted (12 of 13 logged runs at node 59902).

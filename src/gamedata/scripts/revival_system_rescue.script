@@ -1,4 +1,4 @@
--- Revival System 2.0.1-test3 by Expand
+-- Revival System 2.0.1 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -26,6 +26,7 @@ local NEAR_MAX = 3000     -- ms the savior may take for the last steps from ARRI
 local cfg, FAILED = {}, {}  -- the core's settings (every value typed), outcomes that end in a death (bind)
 local seq = nil  -- the core's running knockdown, nil = none (set_seq)
 local cooldown_active = nil  -- the core's quick revival cooldown (bind)
+local event_running = nil    -- the core's: emission, psi storm (bind)
 local fx, fin = nil, nil     -- revival_system_fx, revival_system_finish (bind)
 local RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK  -- from revival_system_finish (bind)
 
@@ -33,7 +34,7 @@ local RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK  -- from revival_system_finish (bi
 local log = revival_system_log.log  -- shared helpers (1.7.0: was a copy in every part; debug lines need MCM "Debug")
 
 function bind(core)
-	cfg, FAILED, cooldown_active = core.cfg, core.FAILED, core.cooldown_active
+	cfg, FAILED, cooldown_active, event_running = core.cfg, core.FAILED, core.cooldown_active, core.event_running
 	fx, fin = revival_system_fx, revival_system_finish
 	RUN_BASE, RUN_SPEED, RUN_MAX, RUN_STUCK = fin.RUN_BASE, fin.RUN_SPEED, fin.RUN_MAX, fin.RUN_STUCK
 end
@@ -816,7 +817,8 @@ end
 
 -- Once, before the blackout of a successful rescue: medicine for the cause, and the quick revival roll
 -- (chance of the cause x (1 - arrival time / MCM quick window)). Needs medicine, the cause's MCM switch, no
--- cooldown and a savior who reached the player.
+-- cooldown, a savior who reached the player and no emission or psi storm (2.0.1, Expand: the player would lie outdoors,
+-- weak, when the wave comes; carried away he is spared it).
 function decide()
 	local s = seq
 	s.decided = true
@@ -831,6 +833,11 @@ function decide()
 		why = "cooldown"
 	elseif not s.t_arrive then
 		why = "the savior did not reach you"
+	else
+		local surge, psi = event_running()
+		if surge or psi then
+			why = surge and "emission" or "psi storm"
+		end
 	end
 	if why then
 		log("quick revival: no (%s); medicine %s", why, s.meds and (s.meds.sec .. ", " .. s.meds.src) or "none")

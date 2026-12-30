@@ -52,6 +52,11 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - The debt is paid to the rescuer (he keeps a map marker). Rescuer dies → debt task cancelled, no penalty.
 - Debt timer runs out unpaid: only a goodwill loss with that faction, bigger than for refusing (scaled by preset).
   No hostility, no bounty hunters.
+- 2.0.1 (Expand): refusing stops just before hostile (`refuse_loss`). A creditor who becomes an enemy (his real attitude) cancels the debt; far away
+  this is checked only at the deadline. A hidden HUD doesn't block the talk; its 15 s stand still while a window or scope is open, he fights or the
+  player talks with somebody else, 2 min at most (`WAIT_MAX`).
+- 2.0.1 (Expand): no quick revival while an emission or psi storm runs (the carry ends it). Waking up on the spot anyway: it goes on and can kill.
+- 2.0.1 (Expand): no rescue for a fighter in the Bar arena (`in_arena`). Scripted deaths stay rescued.
 
 ### Items
 - Kept on the player: slotted items, quest items, ammo for equipped guns, mags in the rig (Mags Redux integration),
@@ -131,13 +136,15 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 
 ## Open items
 - 1.10.0 (balance preset, two distances, joining enemy), 2.0.0 (offline rescuer, joined enemies finish the player) and 2.0.1 (emission ends with the carry, disguise, log lines, right-hand fingers, wake-up health, debt and thief dialogs, thief left before his last answer, script error after a rescue, MCM Reset): offline tests pass, not tested in game.
-- Full review (`docs/reviews/2026-12-29-full-review-2.0.1.md`): findings 1 to 18 fixed in 2.0.1-test1. Open there: decisions 2 to 6,
+- Full review (`docs/reviews/2026-12-29-full-review-2.0.1.md`): findings 1 to 18 fixed in 2.0.1-test1, decisions 2 to 6 settled in 2.0.1. Open there:
   "Likely, needs a game test first", the Low table. Played: psy death with thirst, hunger and a quest package; a wounded savior is replaced
   (`docs/history.md`, "2.0.1-test1"). The other fixes: offline tests only.
 - 2.0.1-test2: a savior on a detour isn't given up while he moves, and counts as arrived when he kneels up to 4.2 m away (`KNEEL_DIST`):
   played: takeover (run 20261230-135347) and a detour of 85 m (run 20261230-211934). Kneeling 3 to 4 m away: offline test only.
 - 2.0.1-test3: a sitting savior gets up at once (`stop_animation` ends the animstate too). Offline test; in the game only one who was about to
   sit (run 20261230-211934), not one already on the ground.
+- 2.0.1, played (run 20261230-222719): the talk with a hidden HUD after an open window, refusing near hostile, a creditor who turns hostile. Offline tests only:
+  the arena, no quick revival in an emission, scope, fight and other talk as reasons to wait. A spectator killed at the arena is not covered.
 - Quark has no `level.is_input_captured`: there input stays on when another script switches it on while the player is down.
 - Player report on 1.8.0: all enemies ignore the player after a revival. Possible cause: finding 1 of the full review (fixed) (psy death with vanilla
   `arszi_psy.script`, reproduced offline); not proven for that player. Ask: GAMMA or plain Anomaly, and what knocked them down.

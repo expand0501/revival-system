@@ -8,7 +8,7 @@
 
 **Verdict: fix, then check.** 3 High and 15 Medium findings.
 
-**Status:** findings 1 to 18 fixed in 2.0.1-test1 (2026-12-30), tests in `tests/unit/review_201_full_test.lua`. Decisions 2 to 6, "Likely, needs a game test first" and Low: open.
+**Status:** findings 1 to 18 fixed in 2.0.1-test1 (2026-12-30), tests in `tests/unit/review_201_full_test.lua`. Decisions 2 to 6 settled by Expand and built in 2.0.1 (tests in `tests/unit/review_201c_test.lua`). "Likely, needs a game test first" and Low: open.
 
 ## High
 

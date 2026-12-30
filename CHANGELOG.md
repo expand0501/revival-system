@@ -25,6 +25,12 @@
     - Savior (10): wounded, fighting or gone while kneeling = another one takes over.
     - Savior's run (review A2 and run 20261230-131054): he counts as arrived when he kneels, up to 4.2 m away (before 3 m, so no quick revival). Past his time limit, and for "stuck", moving 1 m counts as coming, not only getting 1 m closer in a straight line; still 30 s more at most.
     - Sitting savior (run 20261230-205626: up to 17 s to get up, another one came): `stop_animation` also ends the animstate (sitting, animpoints) when his run starts; he gets up at once (Expand).
+    - Talk after the wake-up (review, decision 2): `main_hud_shown` replaced by `no_time` (window, scope, binoculars, savior fights): `OPEN_MAX` stands still meanwhile, `WAIT_MAX` 120 s in all. A hidden HUD doesn't matter.
+    - Refusing to pay (decision 3): `refuse_loss` stops one point above hostile, for him and for his faction (without personal goodwill and the rank bonus).
+    - Emission or psi storm (decision 4): no quick revival (`decide`). Waking up on the spot anyway (no carry): it goes on (Expand, option B).
+    - Creditor hostile (decision 6): debt void, no goodwill loss; not while the player is disguised.
+    - Arena at the Bar: no rescue during a fight (`in_arena`: infos `bar_arena_fight_1` to `_8`, old arena by zone). His items lie in the arena box.
+    - Uninstall texts name a stolen backpack.
     - Quiet anomalies (14): leave the list only once the engine reports them on.
     - Sleep places (3, 15, 16): names quoted and cleaned in lists, ids from level, time and position, footer accepted anywhere. Places added before keep their old ids.
     - Theft (17): thief died with the bag = message at the old spot, once.

@@ -41,3 +41,5 @@ One line each: the fact | source | mirror | date. V = `reference/anomaly-1.5.3/s
 - Quick save and quick load keys never reach `on_before_key_press` | V/level_input.script:12-15 | vanilla
 - FDDA Redone replaces `enhanced_animations.script` with a stub; its item animations don't lock input | GM/447- FDDA Redone | gamma-main, dev2 the same
 - `level.is_input_captured()` (baseline modded exes: true while input is off or a window holds it) does not exist on Quark; `level.disable_input()` also releases every held key | xray-monolith-baseline `level_script.cpp:787`, Quark 1.5.5 `level_script.cpp:706`
+- With `g_god on` the player's condition update stops: health changes are stored until god mode ends | ENG/ActorCondition.cpp:214-219 | baseline
+- `general_goodwill` (what makes an NPC hostile) includes rank and reputation; `get_general_goodwill_between` leaves them out | see `status` in `revival_system_dialog.script` | baseline
