@@ -334,11 +334,22 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.0.1-test3 (2026-12-30): a sitting savior gets up at once (cause: run `20261230-205626` below). One review: no finding in the mod, one in the test (fixed).
+Runs on the code before the build (`Claude Test`, Quark, live link, save `claude_test`): `20261230-211622` nothing tested, both setups wrong.
+`20261230-211934`: `fix_detour` PASS: 22 m away, 85 m walked, 27 s without getting closer, arrived 40.9 s after the fall; the rule before test2 would have given
+him up after 8.2 s. `fix_sit` PASS, but weak: `sit_ass` was only requested (marker nil, no animation playing), the mod ended it and he ran after 1.4 s. A savior
+already on the ground (marker 3, as in `20261230-205626`) was not played with the fix; the scenario now asks for a playing animation.
+
 2.0.1-test2 (2026-12-30): the savior's run. The way to a spot can lead past the player and back (about 8 s; logged runs of 2026-12-25 14:32, 12-29 15:57,
 12-30 13:12 and 13:13), but only a straight line was measured; and a savior who knelt about 3 m away was never counted (12 of 13 logged runs at node 59902).
 Run `20261230-134702` (`Claude Test`, Quark, live link): the wounded savior was replaced, the second one arrived after 4 s and knelt, the player woke up. The runner
 said FAIL "savior not in view" (153 deg): a fault of the check, the log line is written in the same frame as `face_savior`'s turn, and `direction()` follows later
 (xray-monolith `script_game_object2.cpp:433`). The detour itself did not come up.
+Run `20261230-135347` on the built 2.0.1-test2 with the corrected check: `fix_kneel` PASS (first savior wounded, second one arrived after 4 s, quick revival by him). Again no detour.
+Detour played on purpose (new scenario `fix_detour`, same build and profile): `20261230-205626` FAIL, no detour: the savior was sitting with his PDA (animstate `sit_ass`) and stood
+at state manager step 62 for about 17 s; given up after 8 s, another one came. `stop_animation` ends an animation, not an animstate (open since 0.6.54). `20261230-210032` FAIL (sitting kept
+off by the runner): 9 m away, 107 m to walk; the rule before test2 would have given him up after 8.0 s (24 m away), test2 let him go on for 43 s (106 m walked), then the 30 s
+limit past his time replaced him 6 m from the player; the next one came 67 s after the fall. The detour rule works; an arrival after a detour is not shown yet (the scenario now looks for ways under 80 m).
 
 2.0.1-test1 (2026-12-30): fixes for the 18 findings of the full review. Three launches, profile `Claude Test`, save `claude_test`, Quark, live link:
 - `20261230-125021`: nothing tested, both scenarios set up wrongly.

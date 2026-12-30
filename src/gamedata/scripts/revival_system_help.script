@@ -255,26 +255,39 @@ function lock_text(npc)
 		anim_text(sm.animstate), tostring(npc:animation_count()), tostring(st.active_section))
 end
 
+-- a state manager animation or animstate that runs, starts or ends
+local function busy(a)
+	local s = a.states
+	return s.current_state ~= nil or s.target_state ~= nil or s.anim_marker ~= nil
+end
+
 -- 0.6.54 (Expand's OK): ends the script animation that would keep the savior standing, as vanilla does when an NPC
 -- enters combat (act_state_mgr_to_idle in state_mgr.script). Called when our action starts during the run after the
 -- fight; does nothing without an animation or for our own kneeling.
+-- 2.0.1 (Expand): the animstate too (sitting, animpoints; vanilla keeps both in the same class): a sitting savior got up only after 17 s.
 local function stop_animation(npc)
 	local st = db.storage[npc:id()]
 	local sm = st and st.state_mgr
-	local a = sm and sm.animation
-	local s = a and a.states
-	if not s or (s.current_state == nil and s.target_state == nil and s.anim_marker == nil) then
+	if not sm then
 		return
 	end
+	local a, b = sm.animation, sm.animstate
+	local s = a.states
 	if s.current_state == KNEEL or s.target_state == KNEEL then
 		return
 	end
-	local txt = anim_text(a)
+	local on, sits = busy(a), busy(b)
+	if not (on or sits) then
+		return
+	end
+	ended = anim_text(sits and b or a)
 	npc:clear_animations()
 	sm:set_state("idle", nil, nil, nil, { fast_set = true })
+	if sits then
+		b:set_state(nil, true)
+	end
 	a:set_state(nil, true)
 	a:set_control()
-	ended = txt
 end
 
 -- the animation ended since the last call (for the core's debug log), else nil

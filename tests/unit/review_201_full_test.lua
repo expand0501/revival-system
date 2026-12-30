@@ -622,4 +622,46 @@ T.test("1 an engine without level.is_input_captured (Quark): the rescue runs to 
 	T.ok(w:actor():alive(), "alive")
 end)
 
+-- a savior whose vanilla state manager (state_mgr_animation.script) is in this animation / animstate; returns it and his cleared count
+local function in_animation(w, n, animation, animstate, marker)
+	local G = w.G
+	local M = G.state_mgr_animation.animation
+	local cleared = { n = 0 }
+	local e = w:e(n)
+	e.fake.clear_animations = function() cleared.n = cleared.n + 1 end
+	e.fake.set_callback = function() end
+	local sm = { set_state = function(self, s) self.target_state = s end }
+	local function part(name, state)
+		return setmetatable({ mgr = sm, npc = n, name = name, anim_path = { animations = { [state or 0] = {} } },
+			states = { current_state = state, target_state = state, anim_marker = state and marker, seq_id = 1 } }, { __index = M })
+	end
+	sm.animation, sm.animstate = part("state_mgr_animation_list", animation), part("state_mgr_animstate_list", animstate)
+	G.db.storage[n:id()].state_mgr = sm
+	return sm, cleared
+end
+
+T.test("a savior who sits (animstate) or plays an animation is free to run at once; our kneeling stays", function()
+	for _, c in ipairs{ { nil, "sit_ass", 3 }, { nil, "sit_ass", 1 }, { "search_corpse", nil, 3 }, { "a", "sit_ass", 3 }, { nil, nil, nil, 0 },
+		{ "revival_system_kneel", nil, 3, 0 } } do
+		local w = base()
+		w:run(300)
+		local n = man(w, 5, "us")
+		w.G.db.storage[n:id()] = w.G.db.storage[n:id()] or {}
+		local sm, cleared = in_animation(w, n, c[1], c[2], c[3])
+		find(w.G.revival_system_help.action_revival_help, "stop_animation")(n)
+		if c[4] then
+			T.eq(cleared.n, 0)
+			T.eq(sm.animation.states.current_state, c[1])
+		else
+			T.ok(cleared.n > 0, "cleared")
+			for _, p in ipairs{ sm.animation, sm.animstate } do
+				T.eq(p.states.current_state, nil)
+				T.eq(p.states.target_state, nil)
+				T.eq(p.states.anim_marker, nil)
+			end
+			T.ok(w.G.revival_system_help.take_ended(), "logged")
+		end
+	end
+end)
+
 return T.run()
