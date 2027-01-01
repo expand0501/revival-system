@@ -1,4 +1,4 @@
-Revival System 2.1.0-test2 by Expand
+Revival System 2.1.0 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers, your own faction and sometimes other neutral stalkers can rescue you.

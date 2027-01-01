@@ -334,6 +334,8 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.1.0 (2027-01-02): release, the code of 2.1.0-test2.
+
 2.1.0-test2 (2027-01-01): the death screen names the one who refused ("Danya Carp left you to die."), only when nobody came by the end of the time. Offline test with both death screens. Run `20270102-014803` (`Claude Test`, Quark, live link): `refusal` PASS, black death screen with his name seen on a screenshot; "Black screen on death" off: offline only.
 
 2.1.0-test1 (2027-01-01): own faction helps more often, whoever refuses says a line (`docs/rules.md`). One review: 1 finding (the line stayed on screen after giving up), reproduced offline and fixed.
