@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "2.1.0-test1"
+VERSION = "2.1.0-test2"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -972,6 +972,7 @@ GAME = {
     "st_revival_system_refuse_none": ("No. I'm staying out of this.", "Нет. Я в это не полезу."),
     # why a real death had no rescue (MCM "Show why you died", 0.6.11)
     "st_revival_system_death_alone": ("Nobody found you in time.", "Никто не нашёл вас вовремя."),
+    "st_revival_system_death_refused": ("%s left you to die.", "%s бросил вас умирать."),
     "st_revival_system_death_lost": ("Your rescuers were killed.", "Ваши спасатели погибли."),
     "st_revival_system_death_wounded": ("Your rescuers were too badly wounded to help.", "Ваши спасатели были слишком тяжело ранены, чтобы помочь."),
     "st_revival_system_death_finished": ("Your rescuers were killed, and the enemy finished you off.",

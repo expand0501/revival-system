@@ -69,14 +69,14 @@ T.test("speak: the nearest free one, his recording by its place, a replaced file
 	local a, ae = man(w, "csky", 6, "csky_1")
 	local far = man(w, "csky", 20, "csky_1")
 	be.enemy, ae.count = far:id(), 3
-	T.eq(w.G.revival_system_refuse.speak({ far:id(), busy:id(), a:id() }), true)
+	T.eq(w.G.revival_system_refuse.speak({ far:id(), busy:id(), a:id() }), a:character_name())
 	T.eq(#w.shown, 1) T.eq(#ae.played, 1) T.eq(ae.played[1], "help\\wounded\\kill_wounded_1")  -- second file = place 1 from 0
 	T.ok(w.shown[1].text:find("refuse_7", 1, true) or w.shown[1].text:find("relax", 1, true), w.shown[1].text)
 	T.ok(w.shown[1].ms >= 4000)
 
 	w = world(nil, { [p .. "2"] = 3000 })
 	local b, e = man(w, "csky", 6, "csky_1")
-	T.eq(w.G.revival_system_refuse.speak({ b:id() }), true)
+	T.eq(w.G.revival_system_refuse.speak({ b:id() }), b:character_name())
 	T.eq(#e.played, 0) T.eq(#w.shown, 1)
 	T.ok(w.shown[1].text:find("refuse_none", 1, true) or w.shown[1].text:find("staying out", 1, true), w.shown[1].text)
 end)
@@ -124,5 +124,40 @@ T.test("giving up while the line is up: it goes away with the death", function()
 	w.G.SendScriptCallback("on_before_key_press", w:core("cfg").give_up_key, 0, false, { ret_value = true })
 	w:run(500)
 	T.eq(w:e(0).alive, false) T.ok(hidden > 0, "hide_line not called")
+end)
+-- who: a stranger in reach; returns the text given to the black death screen
+local function death_text(who, clear)
+	local w = world({ ["revival_system/rescue/neutral_chance"] = 0, ["revival_system/screen/death_black"] = not clear })
+	local xml = io.open(here .. "../../src/gamedata/configs/text/eng/st_revival_system.xml", "rb"):read("*a")
+	w.G.game.translate_string = function(id)
+		return xml:match('id="' .. id .. '">%s*<text>(.-)</text>') or id
+	end
+	local text
+	local tc = { SetText = function(_, t) text = t end, SetTextColor = function() end }
+	w.G.revival_system_fx.black_reason = function() return not clear and tc or nil end
+	w.G.modxml_revival_system = { ready = function() return true end }
+	local get_hud = w.G.get_hud
+	w.G.get_hud = function()
+		local hud = get_hud()
+		return setmetatable({ AddCustomStatic = function() return { wnd = function() return { TextControl = function() return tc end } end } end,
+			GetCustomStatic = function() end, RemoveCustomStatic = function() end }, { __index = hud })
+	end
+	if who then
+		local n, e = man(w, "dolg", 6)
+		e.fake.character_name = function() return "Danya Carp" end
+	end
+	local cfg = w:core("cfg")
+	cfg.neutral_chance, cfg.down_time, cfg.death_black = 0, 5, not clear
+	w:e(0).health = 0
+	w:actor():kill(w:actor())
+	w:run(15000)
+	T.eq(w:e(0).alive, false)
+	return text
+end
+T.test("the death screen names the one who refused; nobody near: the old text", function()
+	for _, clear in ipairs{ false, true } do
+		T.eq(death_text(true, clear), "Danya Carp left you to die.")
+		T.eq(death_text(false, clear), "Nobody found you in time.")
+	end
 end)
 return T.run()

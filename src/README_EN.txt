@@ -1,4 +1,4 @@
-Revival System 2.1.0-test1 by Expand
+Revival System 2.1.0-test2 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers, your own faction and sometimes other neutral stalkers can rescue you.
@@ -150,7 +150,7 @@ Uninstalling with a stolen backpack: get it back first, it is lost with the mod.
 
 History:
 2.1.0 - Your own faction helps you more often. Loners, military, Duty, Clear Sky, ecologists, Monolith, Sin and ISG who aren't hostile to you always help their own; mercenaries 95 / 85 / 75 %, Freedom 95 / 90 / 85 %, bandits 80 / 55 / 40 %, renegades 75 / 50 / 35 % (Easy / Normal / Hard). In a disguise, the faction you wear counts. They still stay out of a fight with somebody who isn't their enemy.
-  A stalker who noticed you and doesn't help says so, in his own voice and as text at the bottom of the screen: the nearest one, once per fall, only while nobody else helps.
+  A stalker who noticed you and doesn't help says so, in his own voice and as text at the bottom of the screen: the nearest one, once per fall, only while nobody else helps. If nobody comes, the death screen names him.
   New MCM switch "Can be rescued: psychic fields" (tab Causes, on by default): losing your mind inside a psychic field can be rescued. Chance and medicine are those of psy damage.
   Dying of radiation while you still stand in the radiation is rescued again, as set in MCM.
   A fight is over as soon as only wounded enemies are left: your savior comes at once. Rescuers leave wounded enemies alone while you are down.

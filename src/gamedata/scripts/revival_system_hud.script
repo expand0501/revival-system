@@ -1,4 +1,4 @@
--- Revival System 2.1.0-test1 by Expand
+-- Revival System 2.1.0-test2 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are
@@ -587,12 +587,15 @@ end
 -- Why a real death had no rescue (MCM "Show why you died", 0.6.11, Expand): our centered static
 -- (modxml_revival_system.script, DXML), shown until the HUD goes away (death screen, load); without DXML the
 -- game's message line. key: alone, lost, luck, exposed, finished, mutant, nobody, cause, cause_<cause>,
--- event, event_psi, life, head, other.
-local function reason(key)
+-- event, event_psi, life, head, other. who (2.1.0, Expand): "alone" names the one who refused to help.
+local function reason(key, who)
 	if not (cfg.death_reason and key) then
 		return
 	end
 	local text = game.translate_string("st_revival_system_death_" .. tostring(key))
+	if key == "alone" and who then
+		text = string.format(game.translate_string("st_revival_system_death_refused"), who)
+	end
 	-- black death screen (0.6.38): on the layer itself, it covers the custom statics
 	local rtc = fx.black_reason()
 	if rtc then
@@ -632,7 +635,7 @@ end
 -- the black layer fx.BLINK.death_text s after the black screen started (its fade is over: no tracers over it), the
 -- reason on it fx.BLINK.reason_delay s after (0.6.26, Expand; 1.7.1: 0.8 s, was with the layer at 0.2 s), each only
 -- if he died by then. clear (1.8.0, MCM "Black screen on death" off): the reason only, no layer
-function reason_later(key, clear)
+function reason_later(key, clear, who)
 	RemoveTimeEvent("revival_system_reason", "black")
 	if not clear then
 		CreateTimeEvent("revival_system_reason", "black", fx.BLINK.death_text, function()
@@ -650,7 +653,7 @@ function reason_later(key, clear)
 			if not clear then
 				fx.show_black()
 			end
-			reason(key)
+			reason(key, who)
 		end
 		return true
 	end)

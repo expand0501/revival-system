@@ -1,4 +1,4 @@
--- Revival System 2.1.0-test1 by Expand
+-- Revival System 2.1.0-test2 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -981,7 +981,7 @@ end
 -- mod lets through) and die() after a failed rescue (1.7.0: one function for both).
 -- vol, music = the volumes to give back on the next load or in the main menu (restore_volumes; runtime factors, not
 -- the saved volume settings); black_now = the screen is black already (the shot's effect stays, no new one on PP_ID)
-local function black_death(key, vol, music, fade, black_now)
+local function black_death(key, vol, music, fade, black_now, who)
 	restore_vol = vol or 1
 	restore_music = music
 	silent_death = true
@@ -997,16 +997,16 @@ local function black_death(key, vol, music, fade, black_now)
 	end
 	hud.hide_extras()
 	death_ui_hidden = true
-	hud.reason_later(key)
+	hud.reason_later(key, nil, who)
 end
 
 -- MCM "Black screen on death" off (1.8.0, Expand): the game's own death, seen and heard; only the HUD stays hidden and
 -- the reason is shown (its custom static, no black layer). A screen that is black already never comes here (die).
-local function clear_death(key)
+local function clear_death(key, who)
 	log("black screen on death is off: the world stays visible")
 	hud.hide_extras()
 	death_ui_hidden = true
-	hud.reason_later(key, true)
+	hud.reason_later(key, true, who)
 end
 
 -- The rescue failed (rescuers dead, luck, nobody came): real death, still under the black screen and in silence.
@@ -1044,9 +1044,9 @@ die = function()
 	end
 	-- black since the shot (0.6.35): that effect stays
 	if fade and not cfg.death_black and not (f and f.black) then
-		clear_death(key)
+		clear_death(key, s.refused)
 	else
-		black_death(key, vol, music, fade, f and f.black)
+		black_death(key, vol, music, fade, f and f.black, s.refused)
 	end
 	allow_death = true
 	actor:kill(killer or actor)

@@ -334,6 +334,8 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.1.0-test2 (2027-01-01): the death screen names the one who refused ("Danya Carp left you to die."), only when nobody came by the end of the time. Offline test with both death screens; not played.
+
 2.1.0-test1 (2027-01-01): own faction helps more often, whoever refuses says a line (`docs/rules.md`). One review: 1 finding (the line stayed on screen after giving up), reproduced offline and fixed.
 Runs on the code before the build (`Claude Test`, Quark, live link, save `claude_test`):
 `20270101-185507`: `refusal` FAIL, the test's fault: "Custom balance" was off, so the preset's 50 % counted and not the 0 set by the test, and the village loners always help a loner.

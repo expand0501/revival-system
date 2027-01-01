@@ -1,4 +1,4 @@
--- Revival System 2.1.0-test1 by Expand
+-- Revival System 2.1.0-test2 by Expand
 -- A stalker who noticed the player and doesn't help says so (2.1.0, Expand): one line per knockdown, by the nearest one who isn't
 -- fighting; a recording of the game in his own voice, and its text at the bottom of the screen (revival_system_hud.show_line).
 --
@@ -228,7 +228,7 @@ local function choose(npc, prefix)
 	return list[1] and list[math.random(#list)]
 end
 
--- ids: who stays out of it (pick_sides). Returns true when one of them spoke, nil when nobody is free to (asked again next scan).
+-- ids: who stays out of it (pick_sides). Returns the name of the one who spoke, nil when nobody is free to (asked again next scan).
 function speak(ids)
 	local pos = db.actor:position()
 	local npc, best
@@ -251,5 +251,5 @@ function speak(ids)
 	revival_system_hud.show_line(npc:character_name() .. ": " .. text, math.max(SHOW_MIN, r and r[3] + 500 or 0))
 	log("%s (%d, %.0f m) doesn't help: %s, %s", npc:name(), npc:id(), math.sqrt(best),
 		r and prefix .. r[1] .. r[2] or "no recording for " .. prefix, heard and "voice" or "text only")
-	return true
+	return npc:character_name()
 end
