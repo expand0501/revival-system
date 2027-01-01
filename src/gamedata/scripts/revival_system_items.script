@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Step 3 of the build plan: items the player doesn't keep go into a backpack stash at the knockdown spot.
 --
 -- Called by aaa_revival_system.script when a rescue succeeds (start of the blackout, screen black):
@@ -77,6 +77,14 @@ local function gun_ammo(actor)
 					ammo[sec] = true
 				end
 			end
+			-- 2.0.2: the list above is the one of the current mode (the engine swaps them): the other one of a gun with a launcher
+			local gl = wpn:cast_WeaponMagazinedWGrenade()
+			if gl and gl:IsGrenadeLauncherAttached() then
+				gl:AmmoTypeForEach2(function(_, sec)
+					ammo[sec] = true
+					return false
+				end)
+			end
 		end
 	end
 	return ammo
@@ -112,7 +120,7 @@ local function collect(actor, opts)
 				return
 			end
 		end
-		if ammo and ammo[sec] and IsAmmo(item) then
+		if ammo and ammo[sec] then  -- 2.0.2: no IsAmmo, launcher grenades have classes it doesn't know
 			return
 		end
 		if mags and mags(id) then

@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Stash decay (1.1.0): items with a condition lose it while they lie in a rescue stash (the backpack that
 -- revival_system_items.script leaves where the player fell).
 --
@@ -382,6 +382,11 @@ local function apply(rec, box)
 		rec.id, dh, h, nem, f[1], f[2], f[3], f[4], f[5], n, #parts > 0 and table.concat(parts, ", ") or "-")
 end
 
+local function level_of(gv)
+	local gg = game_graph()
+	return gg:valid_vertex_id(gv) and gg:vertex(gv):level_id() or nil
+end
+
 -- true if the record still belongs to an existing box of ours at its spot (a stolen one moves with the thief)
 local function valid(rec)
 	local se = alife_object(rec.id)
@@ -389,7 +394,8 @@ local function valid(rec)
 		return false
 	end
 	local expected = rec.stolen or rec
-	if rec.stolen and expected.gv ~= se.m_game_vertex_id then
+	-- 2.0.2: the level, not the vertex: the engine corrects the vertex of a hidden box by itself and keeps the position
+	if rec.stolen and level_of(expected.gv) ~= level_of(se.m_game_vertex_id) then
 		return false
 	end
 	local p = se.position
@@ -410,6 +416,10 @@ local function prune()
 		else
 			log("stash %d: gone, forgotten", rec.id)
 			local st = rec.stolen
+			local se = st and alife_object(rec.id)
+			if se and se:section_name() == BOX_SECTION then
+				alife():set_switch_online(rec.id, true)  -- 2.0.2: never left hidden without a record
+			end
 			if st and st.signal and tonumber(st.id) then
 				-- 1.9.4 (review 2026-12-18): the beacon's spot on the thief (revival_system_theft.script) goes with the record
 				level.map_remove_object_spot(st.id, THEFT_SPOT)

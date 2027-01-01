@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -76,7 +76,7 @@ function scan_enemies()
 	note_joined()
 end
 
--- a rescuer who is only offline and alive (he still counts: he can come)
+-- the id of a rescuer who is only offline and alive (he still counts: he can come), nil = none
 local function offline_alive(rescuers)
 	local sim = alife()
 	for i = 1, #rescuers do
@@ -84,17 +84,22 @@ local function offline_alive(rescuers)
 		if not level.object_by_id(id) then  -- online ones are counted by the fight script
 			local se = sim and sim:object(id)
 			if se and IsStalker(nil, se:clsid()) and se:alive() then
-				return true
+				return id
 			end
 		end
 	end
-	return false
+	return nil
+end
+
+-- no rescuer lives any more, here or offline (2.0.2: one test for all)
+local function nobody_left()
+	return revival_system_fight.rescuers_alive() == 0 and not offline_alive(seq.rescuers)
 end
 
 -- Disguise: rescuers who turned hostile (the G.A.M.M.A. disguise system exposed the player) are enemies now and
 -- don't help. Returns true when no rescuer is left (the caller ends the rescue: the exposing side finishes the
--- player off, Expand 0.6.2). 2.0.1: in the real fight a rescuer who is only offline still counts; update_fight keeps the
--- fight open until its timers, then it is lost.
+-- player off, Expand 0.6.2). A rescuer who is only offline still counts (2.0.1 in the real fight, 2.0.2 always); update_fight
+-- keeps the fight open until its timers, then it is lost.
 function check_disguise()
 	local turned = revival_system_fight.drop_hostile()
 	if #turned == 0 then
@@ -123,7 +128,7 @@ function check_disguise()
 		seq.help_done = nil
 		seq.t_arrive = nil
 	end
-	return revival_system_fight.rescuers_alive() == 0 and not (seq.fight == "real" and offline_alive(seq.rescuers))
+	return nobody_left()
 end
 
 function rescue_opts(since)
@@ -134,18 +139,21 @@ function rescue_opts(since)
 end
 
 -- Who rescued the player (0.6.41): name and section kept for the message and the wake-up (he may be offline then).
--- A dead savior is replaced by another living rescuer, if there is one.
+-- A dead savior is replaced by another living rescuer, if there is one. 2.0.2: nobody here: one who is only offline, the savior first.
 function keep_savior()
 	local s = seq
 	s.sav_name, s.sav_sec = nil, nil
 	local actor = db.actor
 	local o = s.savior and level.object_by_id(s.savior)
 	if actor and not (o and IsStalker(o) and o:alive()) then
-		s.savior = revival_system_fight.pick_savior(actor:position())
+		s.savior = revival_system_fight.pick_savior(actor:position()) or offline_alive({ s.savior }) or offline_alive(s.rescuers)
 		o = s.savior and level.object_by_id(s.savior)
 	end
 	if o and IsStalker(o) and o:alive() then
 		s.sav_name, s.sav_sec = o:character_name(), o:section()
+	elseif s.savior and not o then
+		local se = alife():object(s.savior)
+		s.sav_name, s.sav_sec = se:character_name(), se:section_name()
 	end
 end
 
@@ -263,16 +271,36 @@ function update_calc_black(now)
 	return false
 end
 
+local function time_up(now)
+	return now - seq.t_start >= seq.t_limit and now >= (seq.t_reopen_end or 0)
+end
+
+-- the calculation. It sees online fighters only: 2.0.2: with nobody here but a rescuer who is only offline it waits for him, as
+-- the real fight does (lost when the time on the ground is up, Expand 1.9.2)
+local function settle(now)
+	local r, _, _, alive = revival_system_fight.status()
+	if r == 0 and offline_alive(seq.rescuers) then
+		if alive == 0 then
+			end_fight(true)
+		elseif time_up(now) then
+			log("only offline rescuers left against %d enemies: the fight is lost", alive)
+			end_fight(false)
+		end
+		return
+	end
+	end_fight(revival_system_fight.resolve())
+end
+
 -- called every tick (500 ms) on the ground until the fight is over
 function update_fight(now)
 	local f = seq.fight
 	if f == "calc" then
 		if now - seq.t_fight >= CALC_AT + seq.lag then
-			end_fight(revival_system_fight.resolve())
+			settle(now)
 		end
 	elseif f == "real" and seq.cb then
 		if now - seq.cb.t >= fx.FADE then  -- fully black: the calculated deaths can't be seen
-			end_fight(revival_system_fight.resolve())
+			settle(now)
 		end
 	elseif f == "real" then
 		local r, e, rv, alive = revival_system_fight.status()
@@ -291,7 +319,7 @@ function update_fight(now)
 			end_fight(true)
 		else
 			local last = max(seq.t_fight, revival_system_fight.last_hit() or 0)
-			local over = now - seq.t_start >= seq.t_limit and now >= (seq.t_reopen_end or 0)
+			local over = time_up(now)
 			if r == 0 and (over or cfg.stall_calc and now - last >= max(1, cfg.stall_time) * 1000) then
 				-- 1.9.2 (Expand, review 2026-12-18): only offline rescuers left against enemies here: lost (the calculation
 				-- sees online fighters only and would call it a rescue without a fight); e > 0 here, e == 0 ended above
@@ -524,7 +552,7 @@ end
 -- a base all the same): the rescue is lost. Someone only offline still counts as alive. Returns true when lost.
 function rescuers_lost(now)
 	local s = seq
-	if FAILED[s.outcome] or #s.rescuers == 0 or revival_system_fight.rescuers_alive() > 0 or offline_alive(s.rescuers) then
+	if FAILED[s.outcome] or #s.rescuers == 0 or not nobody_left() then
 		return false
 	end
 	rescue_lost("lost")

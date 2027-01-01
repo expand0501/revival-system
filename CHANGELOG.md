@@ -1,5 +1,13 @@
 # Changelog - Revival System by Expand
 
+- 2.0.2: findings 1 to 10 and decisions 1 to 3 of the full review (`docs/reviews/2027-01-01-full-review.md`), and the findings of `docs/reviews/2027-01-01-review-2.0.1-changes.md` fixed since 2.0.1.
+  - Causes: new MCM switch `cause_psy_field` (on): a psy death in a psychic field counts as psy damage, this switch alone decides if it is rescued. Radiation hits are never the cause of a death in a field: radiation is rescued as set.
+  - Fight: wounded enemies are out of it (no 8 s wait, rescuers and the calculation leave them alone). A rescuer who is only offline doesn't lose the rescue before the time on the ground is up.
+  - Carry: an ambush is lost only when no rescuer lives any more. An offline savior's faction counts for the choice of the base.
+  - Goodwill: threats and unpaid debts stop one point above hostile, as refusing does. A level change during the savior's talk makes it a debt.
+  - Theft: no crash in the talk after a failed threat, a hidden backpack is never dropped from the records. Theft and beacon clocks are saved.
+  - Wake-up: danger other than a grenade doesn't take the savior away. Sound: the explosion deafening stays the engine's, one heartbeat only.
+  - Items: both ammo lists of a gun with a launcher stay. Balance: `neutral_chance` Hard 35 (was 25).
 - 2.0.1: findings 1 to 3 of the code review of 2.0.0 (`docs/reviews/2026-12-25-review-2.0.0.md`) and all three of the review of 2.0.1 itself (`docs/reviews/2026-12-25-review-2.0.1.md`).
   - Carry: an emission or psi storm running at the carry ends with it (Expand). `end_events` after the time skip: `started` = false, then the manager's own `end_surge(true)` / `finish(true)` clears waves, sounds and weather. Nobody is killed, it is not counted (statistics, stash decay), and the "end" event is sent. Before, a carry shorter than the rest of the emission only moved it closer to its deadly wave. Waking up on the spot leaves it running.
   - Disguise: when the last online rescuer turns hostile during the real fight, one who is only offline still counts. The fight stays open until its timers, then it is lost. After the fight: "exposed" as before.

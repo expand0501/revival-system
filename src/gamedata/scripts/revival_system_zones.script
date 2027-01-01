@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Quiet anomalies while the player is down (since 1.9.0, Expand): anomalies near the knockdown spot must not burst, spark or
 -- flash at the player lying in them (the mod already blocks the damage); the player is not moved out.
 -- * The zone reaction is engine-side (CCustomZone::feel_touch_contact checks IsVisibleForZones, no script binding), so
@@ -59,7 +59,7 @@ end
 -- stay listed (a save made with zones off, loaded elsewhere: they are fixed when that level is loaded). Returns how
 -- many were switched on, how many wait for the engine's answer and how many are elsewhere.
 -- 2.0.1: switching takes effect a frame later (a level change saves before that), so a zone leaves the list only at a later
--- call, when the engine reports it on (confirm).
+-- call: when the engine reports it on (confirm) or it has gone offline since (2.0.2).
 local function restore()
 	local n = #quiet
 	if n == 0 then
@@ -89,7 +89,7 @@ local function restore()
 				-- 1.9.1 (review 2026-12-18): offline now: still listed (saved, the next stop() or the MCM button switches
 				-- it on once it is online again), unless its id is gone or holds another object
 				local se = alife_object(q.id)
-				if se and se:section_name() == q.sec then
+				if not q.sent and se and se:section_name() == q.sec then
 					keep[#keep + 1] = q
 				end
 			end
@@ -105,8 +105,17 @@ end
 local function confirm()
 	tries = tries + 1
 	local _, waiting = restore()
-	if waiting == 0 or tries >= 10 then
-		return true  -- what is left stays listed (saved)
+	if waiting > 0 and tries >= 10 then
+		-- 2.0.2: somebody else keeps these off: not ours any more
+		for i = #quiet, 1, -1 do
+			if quiet[i].sent then
+				table.remove(quiet, i)
+			end
+		end
+		waiting = 0
+	end
+	if waiting == 0 then
+		return true  -- what is left (never switched on by us) stays listed (saved)
 	end
 	ResetTimeEvent("revival_system_zones", "confirm", 1)
 	return false
@@ -225,7 +234,7 @@ local function load_state(m_data)
 		end
 	end
 	if #quiet > 0 then
-		printf("[RevivalSystem] zones: the save holds %d anomalies switched off by the mod, switching them on again", #quiet)
+		printf("[RevivalSystem] zones: the save holds %s anomalies switched off by the mod, switching them on again", #quiet)
 	end
 end
 

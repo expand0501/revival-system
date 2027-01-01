@@ -1,5 +1,5 @@
--- Revival System 2.0.1 by Expand
--- Balance values (2.0.1; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
+-- Revival System 2.0.2-test1 by Expand
+-- Balance values (2.0.2-test1; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
 -- presets: MCM "Balance preset". They decide while "Custom balance" is off; on = the sliders decide (aaa_revival_system
 -- load_settings). normal is also the defaults. fixed: the same for everybody, no MCM option.
 
@@ -7,7 +7,7 @@ local CAUSES = revival_system_log.CAUSES
 
 -- easy, normal, hard
 local VALUES = {
-	neutral_chance      = { 75, 50, 25 },  -- % chance that a neutral stalker helps
+	neutral_chance      = { 75, 50, 35 },  -- % chance that a neutral stalker helps
 	down_time           = { 45, 30, 20 },  -- s on the ground at most (0.6.7): nobody came by then = real death; a real fight still going is calculated; the quick revival chance falls over this time
 	wait_loss           = { 15, 30, 45 },  -- %: share of the cause's survival chance lost by waiting the whole time on the ground (0.9.10)
 	meds_bonus          = { 20, 15, 10 },  -- %: added to the survival chance when there is medicine for the cause

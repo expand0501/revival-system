@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -111,6 +111,7 @@ local DEFAULTS = {
 	cause_fall      = true,
 	cause_radiation = true,
 	cause_psy       = true,
+	cause_psy_field = true,  -- 2.0.2 (Expand): a psy death in a psychic field; chance and medicine of cause psy
 	cause_bleeding  = true,
 	cause_hunger    = true,  -- hunger and thirst
 	cause_other     = true,  -- anything not recognised
@@ -192,6 +193,7 @@ for i = 1, #CAUSES do
 	TAB["cause_" .. c] = "causes"
 	TAB["survive_" .. c], TAB["quick_" .. c] = "causes", "causes"
 end
+TAB.cause_psy_field = "causes"
 for k, v in pairs(revival_system_balance.presets.normal) do
 	DEFAULTS[k] = v
 end
@@ -203,6 +205,8 @@ local cfg = {}
 local seq = nil
 -- last hit on the player (for the cause of death)
 local hit_t, hit_type, hit_who, hit_kind = 0, -1, nil, nil
+-- time of the last hit by a psi storm (vortex), nil = none since the load
+local storm_t = nil
 -- world volume to restore after a load / level change in the middle of a sequence
 local restore_vol = nil
 -- music volume factor to restore after a silent death (restore_vol holds the world one)
@@ -359,7 +363,10 @@ local function detect_cause(who_id)
 	-- The emission wave (surge_manager) and the psy death scene of a psi storm (about 5 s after its hit) kill with kill(actor)
 	-- while the health is still above zero; a death from a hit, bleeding, hunger ... happens at zero health. Asked before the
 	-- last hit (2.0.1): a shot just before the wave is not the cause.
-	if (surge or psi) and who_id == AC_ID and actor.health > 0 then
+	-- 2.0.2: for the storm its own hit counts, not that it still runs: the scene can outlast it, and other psy damage ends in the
+	-- same scene. The scene takes 25 steps of a game second (arszi_psy): about 5 s at time factor 6, longer at a lower one.
+	local scene = storm_t and time_global() - storm_t <= 3000 + 30000 / max(0.1, level.get_time_factor())
+	if (surge or scene) and who_id == AC_ID and actor.health > 0 then
 		return "event"
 	end
 
@@ -372,9 +379,11 @@ local function detect_cause(who_id)
 		end
 		if kind == "stalker" then return "stalker", hit_who end
 		if kind == "mutant" then return "mutant", hit_who end
+		if kind == "anomaly" and tp == hit.telepatic then
+			return "psy", nil, "psy_field"  -- 2.0.2 (Expand): a psychic field: psy damage with its own MCM switch
+		end
 		if kind == "anomaly" then return "anomaly" end
 		if tp == hit.explosion then return "explosion" end
-		if tp == hit.radiation then return "radiation" end
 		if tp == hit.telepatic then return "psy" end
 		if kind == "self" and (tp == hit.strike or tp == hit.wound) then return "fall" end
 		if tp == hit.burn or tp == hit.shock or tp == hit.chemical_burn or tp == hit.light_burn then
@@ -407,6 +416,8 @@ local WHY_ANOMALY = { [hit.burn] = "burn", [hit.light_burn] = "burn", [hit.shock
 local function why_of(cause, killer_id, detail)
 	if cause == "hunger" then
 		return detail == "thirst" and "thirst" or nil
+	elseif detail == "psy_field" then
+		return "psy"
 	elseif cause == "anomaly" then
 		return WHY_ANOMALY[hit_type]
 	end
@@ -777,6 +788,7 @@ local function road_begin(dest)
 	end
 	s.stage, s.t_stage, s.dest = "road", time_global(), dest
 	fx.hide_black()  -- the map covers the screen
+	fx.stop_sounds()  -- 2.0.2: the map has its own heartbeat
 	return true
 end
 
@@ -1052,6 +1064,7 @@ function watch_death(what)
 			restore_death_ui()
 			fx.hide_black()
 			hud.reason_off()
+			hud.wake_others()  -- 2.0.2
 			err("the player did not die after %s (another mod saved him?)", what)
 		end
 		return true
@@ -1444,6 +1457,7 @@ local function wake_after_error(stage)
 		return
 	end
 	err("the wake-up after it failed too: %s", tostring(e))
+	hud.wake_others()
 	if seq and not pcall(cleanup) then
 		RemoveTimeEvent("revival_system_tick", "tick")
 		pcall(fx.hide_black)
@@ -1666,7 +1680,7 @@ local function try_revive(who_id, debug)
 		log("death in the arena: no rescue")
 		return false, "arena"
 	end
-	if not (debug or cfg["cause_" .. cause]) then
+	if not (debug or cfg["cause_" .. (detail == "psy_field" and detail or cause)]) then
 		log("cause %s is disabled in MCM", cause)
 		return false, "cause", detail or cause
 	end
@@ -1770,8 +1784,7 @@ local function actor_on_before_death(who_id, flags)
 			why = "other"
 		elseif why == "event" then
 			-- 0.6.19 (Expand): own line for a psi storm; both running = the emission (its wave kills outright)
-			local surge, psi = event_running()
-			if psi and not surge then
+			if not event_running() then  -- 2.0.2: the storm may have ended during the psy death scene
 				why = "event_psi"
 			end
 		end
@@ -1808,10 +1821,16 @@ local function actor_on_before_hit(shit, bone_id, flags)
 	if kind == "mutant" and revival_system_fight.is_phantom(who) then
 		return  -- 0.6.56: no damage (xcv_phantoms takes it away and the phantom vanishes): not the cause, not the killer
 	end
-	if shit.power <= 0 then
-		return  -- 2.0.1: can't hurt (an emission hits a player in cover with power 0): not the cause
+	if shit.power <= 0 or shit.type == hit.radiation then
+		return  -- 2.0.2: a radiation hit only adds radiation, the health goes later (detect_cause, after the hit window). 2.0.1: can't hurt (an emission hits a player in cover with power 0): not the cause
 	end
 	hit_t = time_global()
+	if kind == "self" and (shit.type == hit.telepatic or shit.type == hit.shock) then
+		local _, psi = event_running()
+		if psi then
+			storm_t = hit_t
+		end
+	end
 	hit_type = shit.type
 	hit_kind = kind
 	hit_who = who and who:id() or nil
@@ -1900,7 +1919,7 @@ local function actor_on_first_update()
 	end
 	hud.forget_windows()  -- and the give-up hint: the HUD is a new one
 	set_seq(nil)
-	hit_t = 0
+	hit_t, storm_t = 0, nil
 	allow_death = false
 	RemoveTimeEvent("revival_system_fx", "start")
 	RemoveTimeEvent("revival_system_fx", "thump")
@@ -2087,7 +2106,9 @@ end
 -- the state at the death event, before other mods' handlers change it
 local function before_others()
 	limbs_part.snapshot()
-	hud.note_running()
+	if not allow_death then  -- our own kill after a failed rescue: what the first death event found stays noted (2.0.2)
+		hud.note_running()
+	end
 end
 
 function on_game_start()

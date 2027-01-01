@@ -22,9 +22,22 @@ One line each: the rule | who keeps it | source. Numbers = findings of `reviews/
 - An anomaly we switched off leaves our list only once the engine reports it on | zones `restore` | finding (14)
 - A script error after a successful rescue ends awake, before that in the real death | core `tick_failed` | 2.0.1
 
-## Broken at the moment (open findings of `reviews/2027-01-01-review-2.0.1-changes.md`)
-- A rescue is lost only when no rescuer lives any more | road `carriers`, `fight` | finding (1)
-- The rescuers' boost halves the damage of a hit, it never makes a rescuer unkillable | fight `npc_hit_post` | finding (2)
+## Findings of `reviews/2027-01-01-full-review.md`, fixed after 2.0.1; tests in `tests/unit/full_review_0101_test.lua`
+- Only a hit that can take health itself is a cause of death (never radiation) | core `actor_on_before_hit` | finding (1)
+- Every dialog phrase with followers has an available one in every state | `dialogs_revival_system.xml` | finding (2)
+- A record of a hidden box is never dropped while the box stays hidden | stash `valid`, `prune` | finding (3)
+- While the savior is held for the player, danger other than a grenade doesn't take him away | help `set_target` | finding (4)
+- While the engine's explosion deafening runs, the world volume is the engine's | fx `set_world_volume` | finding (5)
+- Only one heartbeat plays at a time | core `road_begin` | finding (6)
+- Every game hour counts once, whatever loads or level changes lie between | theft and beacon `save_state` | finding (7)
+- Both ammo lists of a gun with a launcher stay with the player | items `gun_ammo`, `collect` (no `IsAmmo`) | finding (8)
+- A rescuer who is only offline is not forgotten and doesn't lose the rescue before the time on the ground is up | `nobody_left`, `keep_savior`, `settle` | finding (9)
+- No goodwill loss of the mod makes anyone hostile | dialog `lose_goodwill` | finding (10), decision 1
+- A psy death in a psychic field is psy damage; its MCM switch `cause_psy_field` alone decides if it is rescued | `detect_cause`, `try_revive` | Expand 2027-01-01
+- A wounded enemy is out of the fight: nobody waits for him, rescuers leave him alone, the calculation skips him | fight `status`, `in_contact`, `ignore_wounded` | Expand 2027-01-01
+
+Findings 1 and 2 of `reviews/2027-01-01-review-2.0.1-changes.md` (lost ambush; the boost never makes a rescuer unkillable): fixed in the
+code after 2.0.1, not released yet; tests in `tests/unit/review_202_test.lua`.
 
 ## States of a knockdown (`seq.stage`, core)
 | Stage | Starts | Ends |

@@ -466,7 +466,7 @@ triggers on vanilla maps.
 
 | Value | Easy | Normal | Hard |
 |---|---|---|---|
-| `neutral_chance` | 75 | 50 | 25 |
+| `neutral_chance` | 75 | 50 | 35 (25 until 2.0.1; Expand 2027-01-01) |
 | `down_time` | 45 | 30 | 20 |
 | `wait_loss` | 15 | 30 | 45 |
 | `meds_bonus` | 20 | 15 | 10 |

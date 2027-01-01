@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- The carry as a journey (0.9.0, Expand): the Zone map with the way the rescuers take, and calculated ambushes on it.
 -- Adapted from The Long Road Ahead by Damage_Zedd (MIT License, see LICENSE_The_Long_Road_Ahead.txt; used with the author's
 -- permission): the idea, the pawn and the bootprints, the level bounds, the ambush range and the sneaking chance.
@@ -641,7 +641,8 @@ local function fall(f)
 	end
 end
 
--- settles event e: true / false = won / lost, nil when the attackers are gone
+-- settles event e: true / false = won / lost, nil when the attackers are gone. 2.0.2 (Expand): when everybody who fights falls, the
+-- next living rescuer goes on against the attackers still standing; lost only when no rescuer lives any more
 local function fight(e)
 	local sim = alife()
 	local ours = sim and carriers(sim) or {}
@@ -655,18 +656,7 @@ local function fight(e)
 		return nil
 	end
 	local fight_lib = revival_system_fight
-	local R, E = {}, {}
-	for i = 1, #ours do
-		local c = ours[i]
-		local ob = c.ob
-		local p = fight_lib.power_se(c.se) * J.boost
-		local f = fight_lib.fighter(p, p * max(0.1, ob and ob.health or 1), true)
-		if ob and ob.invulnerable and ob:invulnerable() then
-			f.hp, f.hp0 = 1e9, 1e9
-		end
-		f.id, f.obj, f.se = c.id, ob, c.se
-		R[#R + 1] = f
-	end
+	local E = {}
 	for i = 1, #mem do
 		local se = mem[i]
 		local ob = level.object_by_id(se.id)
@@ -677,41 +667,61 @@ local function fight(e)
 			E[#E + 1] = f
 		end
 	end
-	-- the calculated fight of the rescue (1.7.0: was a copy here), everybody against everybody
-	fight_lib.versus(R, E)
-	fight_lib.simulate(R, E, ROUNDS)
-	local killed, fell, survivors = 0, 0, {}
-	for i = 1, #E do
-		local f = E[i]
-		if f.hp <= 0 then
-			local se = f.se
-			local st = IsStalker(nil, se:clsid()) and true or false
-			J.kills[#J.kills + 1] = { stalker = st, power = f.power, name = st and se:character_name() or nil }
-			killed = killed + 1
-			fall(f)
-		end
-	end
-	for i = 1, #R do
-		local f = R[i]
-		if f.hp <= 0 then
-			fell = fell + 1
-			J.dead[f.id] = true
-			fall(f)
-		else
-			if f.obj and f.hp < f.hp0 then
-				local h = f.obj.health
-				f.obj:set_health_ex(max(min(h, KEEP), h * f.hp / f.hp0))
+	repeat
+		local R = {}
+		for i = 1, #ours do
+			local c = ours[i]
+			local ob = c.ob
+			local p = fight_lib.power_se(c.se) * J.boost
+			local f = fight_lib.fighter(p, p * max(0.1, ob and ob.health or 1), true)
+			if ob and ob.invulnerable and ob:invulnerable() then
+				f.hp, f.hp0 = 1e9, 1e9
 			end
-			survivors[#survivors + 1] = f.id
+			f.id, f.obj, f.se = c.id, ob, c.se
+			R[#R + 1] = f
 		end
-	end
-	J.lost = J.lost + fell
-	log("road: ambush by squad %d, %d of %d enemies killed, %d of %d rescuers lost", e.id, killed, #E, fell, #R)
-	if #survivors == 0 then
-		return false
-	end
-	J.savior, J.carriers = survivors[1], survivors
-	return true
+		-- the calculated fight of the rescue (1.7.0: was a copy here), everybody against everybody
+		if #E > 0 then
+			fight_lib.versus(R, E)
+			fight_lib.simulate(R, E, ROUNDS)
+		end
+		local killed, fell, survivors, left = 0, 0, {}, {}
+		for i = 1, #E do
+			local f = E[i]
+			if f.hp <= 0 then
+				local se = f.se
+				local st = IsStalker(nil, se:clsid()) and true or false
+				J.kills[#J.kills + 1] = { stalker = st, power = f.power, name = st and se:character_name() or nil }
+				killed = killed + 1
+				fall(f)
+			else
+				left[#left + 1] = f  -- with his wounds
+			end
+		end
+		for i = 1, #R do
+			local f = R[i]
+			if f.hp <= 0 then
+				fell = fell + 1
+				J.dead[f.id] = true
+				fall(f)
+			else
+				if f.obj and f.hp < f.hp0 then
+					local h = f.obj.health
+					f.obj:set_health_ex(max(min(h, KEEP), h * f.hp / f.hp0))
+				end
+				survivors[#survivors + 1] = f.id
+			end
+		end
+		J.lost = J.lost + fell
+		log("road: ambush by squad %d, %d of %d enemies killed, %d of %d rescuers lost", e.id, killed, #E, fell, #R)
+		if #survivors > 0 then
+			J.savior, J.carriers = survivors[1], survivors
+			return true
+		end
+		E = left
+		ours = carriers(sim)  -- without the fallen (J.dead)
+	until #ours == 0
+	return false
 end
 
 ------------------------------------------------------------------------------------------------------------------

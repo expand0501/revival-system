@@ -7,7 +7,7 @@ Edit the strings here, never the generated xml files.
 import os
 from xml.sax.saxutils import escape
 
-VERSION = "2.0.1"
+VERSION = "2.0.2-test1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = os.path.join(ROOT, "src", "gamedata", "configs", "text")
 
@@ -23,7 +23,7 @@ for _o in ("items", "keep_list", "keep_meds", "keep_food", "keep_ammo", "keep_be
 for _c in CAUSES:
     for _p in ("cause_", "survive_", "quick_"):
         TAB[_p + _c] = "causes"
-TAB["head_death"] = "causes"
+TAB["head_death"] = TAB["cause_psy_field"] = "causes"
 for _o in ("dark", "pale", "black_time", "msg_time", "news_hide", "quiet_zones", "zones_reset", "death_black", "death_reason", "hide_game_over", "hide_continue"):
     TAB[_o] = "screen"
 for _o in ("pay_dialog", "talk_look", "pay_price", "pay_goodwill", "pay_hours", "pay_interest", "pay_cancel"):
@@ -617,6 +617,13 @@ MCM = {
         "его. Дружественные воры и ваш спаситель так не делают."),
 }
 
+MCM[o("cause_psy_field")] = ("Can be rescued: psychic fields", "Возможно спасение: пси-поля")
+MCM[o("cause_psy_field") + "_desc"] = (
+    "Losing your mind inside a psychic field. This switch alone decides for the fields; the survival chance and the quick "
+    "revival are those of psy damage. Off = such a death is always final.",
+    "Разум не выдержал внутри пси-поля. Для полей решает только этот переключатель; шанс выжить и быстрое спасение те же, "
+    "что у пси-урона. Выкл. = такая смерть всегда окончательна.")
+
 for _c in CAUSES:
     t_en, t_ru, w_en, w_ru = CAUSE_TEXT[_c]
     MCM[M + "hdr_cause_" + _c] = (t_en, t_ru)
@@ -972,6 +979,7 @@ GAME = {
     "st_revival_system_death_cause_fall": ("You died from a fall.", "Вы разбились при падении."),
     "st_revival_system_death_cause_radiation": ("You died of radiation sickness.", "Вы погибли от лучевой болезни."),
     "st_revival_system_death_cause_psy": ("Your mind gave out.", "Ваш разум не выдержал."),
+    "st_revival_system_death_cause_psy_field": ("Your mind gave out.", "Ваш разум не выдержал."),
     "st_revival_system_death_cause_bleeding": ("You bled to death.", "Вы истекли кровью."),
     "st_revival_system_death_cause_hunger": ("You starved to death.", "Вы умерли от голода."),
     "st_revival_system_death_cause_thirst": ("You died of thirst.", "Вы умерли от жажды."),

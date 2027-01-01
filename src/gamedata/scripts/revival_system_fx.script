@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Screen and sound effects of a knockdown: fall and wake-up camera, blinks, heartbeat, pale and dimmed screen,
 -- the full black layer, and the engine's explosion deafening (world volume).
 --
@@ -124,12 +124,32 @@ function lid_at(now)
 	return 1 - x * x * (3 - 2 * x)
 end
 
+-- 2.0.2: while the engine's explosion deafening runs (note_shock) the world volume is the engine's: it writes its own on every frame,
+-- ours in between made the sound jump. It is over when the volume is back at the one the engine kept (it lasts as long as a hit
+-- sound of random length), SHOCK_MS at most.
+local SHOCK_MS = 7000     -- fixed: longer than the engine's effect
+local shock_kept = nil    -- the volume the engine kept, nil = no deafening
+local shock_max = 0       -- time_global() it is over at the latest
+local set_v = nil         -- the last volume set here in this knockdown
+
+local function shock_runs()
+	if shock_kept and (time_global() >= shock_max or (level.get_snd_volume() or 1) >= shock_kept * 0.99) then
+		shock_kept = nil
+	end
+	return shock_kept ~= nil
+end
+
 function set_world_volume(k)
 	if not seq then
 		return
 	end
 	local v = max(0, min(1, seq.vol * k))
-	level.set_snd_volume(v)
+	if shock_runs() then
+		v = level.get_snd_volume() or v
+	else
+		level.set_snd_volume(v)
+		set_v = v
+	end
 	if snd_heart and snd_heart:playing() then
 		snd_heart.volume = min(HEART_MAX, HEART_VOL / max(v, 0.05))
 	end
@@ -329,6 +349,9 @@ function blink_event()
 		elseif s.blink_next then
 			wait = (s.blink_next - now) / 1000
 		end
+		if shock_kept then
+			wait = min(wait, 0.1)  -- ours again soon after its end, not on the next tick (500 ms)
+		end
 		if not s.beat_next then
 			ending(now)  -- a looped heartbeat file: its speed
 			wait = min(wait, BLINK.loop_step)
@@ -448,7 +471,6 @@ end
 -- volume (psSoundVFactor, the one level.get/set_snd_volume use), sets it to 10 % of that, raises it back and writes
 -- the kept value back when it ends (ActorEffector.cpp; at most 6 s: power clamped to 1.5 x 4 s). Read during the
 -- effect, the volume is the muffled one; a knockdown or a death that saved it gave it back as "normal".
-local SHOCK_MS = 7000          -- fixed: longer than the engine's 6 s cap
 local shock_until = 0          -- time_global() until a deafening seen before a knockdown may still run
 local shock_vol = nil          -- the world volume before it (the value the engine writes back)
 local shock_down_until = 0     -- one started while the player was down may run until then
@@ -459,14 +481,18 @@ function note_shock(shit, down)
 		return
 	end
 	local now = time_global()
+	local cur = level.get_snd_volume() or 1
+	-- a fresh effect has just set kept x 0.1; a higher value = none started by this hit (no hit sound played)
+	local fresh = cur <= 0.1001 * (down and set_v or 1)
+	if fresh then
+		shock_kept, shock_max = min(1, cur * 10), now + SHOCK_MS
+	end
 	if down then
 		-- it keeps our dimmed knockdown volume and writes it back when it ends: set ours again after that
 		shock_down_until = now + SHOCK_MS
 		return
 	end
-	local cur = level.get_snd_volume() or 1
-	-- a fresh effect has just set kept x 0.1; a higher value = none started by this hit (no hit sound played)
-	if cur <= 0.1001 then
+	if fresh then
 		if now > shock_until or not shock_vol then
 			shock_vol = min(1, cur * 10)
 		end
@@ -521,6 +547,7 @@ end
 -- a new knockdown: no deafening from a knockdown before it is waited for
 function shock_reset()
 	shock_down_until = 0
+	set_v = nil
 end
 
 -- the knockdown's camera and screen effects end (the core's cleanup); a death keeps the shot's black

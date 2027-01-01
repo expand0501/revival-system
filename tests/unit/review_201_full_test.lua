@@ -244,6 +244,7 @@ T.test("4 5 a kill by an emission or psi storm is never rescued", function()
 			man(w, 5, "us")
 			local e = man(w, 10, "them")
 			w.G[m].is_started = function() return true end
+			if m == "psi_storm_manager" then w:hit(w:actor(), w:actor(), { type = w.G.hit.telepatic, power = 0.5 }) end  -- it kills only after its own hit
 			if shot then w:hit(w:actor(), e, { power = 0.1 }) end
 			w:run(500)
 			w:e(0).health = 0.8
@@ -483,10 +484,10 @@ local function zones(n, saved)
 		z.enable_anomaly = function() q[#q + 1] = function() z.on = true end end
 		z.is_enabled_anomaly = function() return z.on end
 	end
-	local m = T.load_script("revival_system_zones", { level = { name = function() return "l01_escape" end, object_by_id = function(i) return list[i] end,
+	local m = T.load_script("revival_system_zones", { level = { name = function() return "l01_escape" end, object_by_id = function(i) return not list[i].offline and list[i] or nil end,
 			iterate_nearest = function(_, _, f) for i = 1, n do f(list[i]) end end },
-		IsAnomaly = function() return true end, ini_sys = { r_string_ex = function() end }, alife_object = function() end,
-		revival_system_log = { log = function() end, errf = error }, printf = function() end,
+		IsAnomaly = function() return true end, ini_sys = { r_string_ex = function() end }, alife_object = function() return { section_name = function() return "zone_mine_electra" end } end,
+		revival_system_log = { log = function() end, errf = error }, printf = function(f) T.ok(not f:find("%%[^s]"), "printf fills in only %s: " .. f) end,
 		CreateTimeEvent = function(_, _, _, f) ev = f end, ResetTimeEvent = function() end, RemoveTimeEvent = function() ev = nil end,
 		RegisterScriptCallback = function(k, f) cbs[k] = f end })
 	m.on_game_start()
@@ -530,9 +531,29 @@ T.test("14 quiet anomalies: a start that fails, and a second knockdown at once",
 	T.eq(w.saved(), 0)
 end)
 
+T.test("2.0.2: a zone we switched on leaves the list for good: gone offline before the check, or kept off by someone else", function()
+	local w = zones(3)
+	w.m.start({})
+	w.frame()
+	w.m.stop()
+	w.frame()
+	w.list[1].offline = true
+	w.list[2].on, w.list[2].enable_anomaly = false, function() end
+	for _ = 1, 15 do w.second() end
+	T.eq(w.saved(), 0)
+	-- offline before we could switch it on: still listed
+	w = zones(1)
+	w.m.start({})
+	w.frame()
+	w.list[1].offline = true
+	w.m.stop()
+	w.second()
+	T.eq(w.saved(), 1)
+end)
+
 ------------------------------------------------------------------------------------------------------------------
 -- the thief of a stash at 0, 0, 0 dies at x
-local function thief_dies(x)
+local function thief_dies(x, beacon)
 	local w = world.new{}
 	local G = w.G
 	w.go_class.in_smart_cover = function() return false end
@@ -551,10 +572,20 @@ local function thief_dies(x)
 	w.ids[box.id].section = up(up(ST.is_valid, "valid"), "BOX_SECTION")
 	ST.begin(box.id, G.vector():set(0, 0, 0), nil, nil)
 	local rec = ST.info(box.id)
+	if beacon then rec.beacon = 1 end
 	local update = up(TH.on_game_start, "actor_on_update")
 	local hourly, check = up(update, "hourly"), up(update, "check_gone")
 	up(up(hourly, "roll"), "steal")(rec, w:server(box.id), w:server(tid))
 	T.ok(rec.stolen)
+	if beacon then
+		T.eq(rec.stolen.signal, true)
+		rec.stolen.charge = 0.001
+		hourly(ST.list(), 1)
+		T.eq(rec.stolen.signal, false)
+		local n = #w.news
+		check(w:actor(), ST.list())
+		T.eq(#w.news, n, "the old spot while the thief lives")
+	end
 	w.ids[tid].alive = false
 	w.ids[tid].at = { x, 0, 0 }
 	hourly(ST.list(), 1)
@@ -568,6 +599,12 @@ T.test("17 the thief of a backpack without a beacon died: the player still learn
 	local n = #w.news
 	T.eq(look(), n + 1)
 	T.eq(look(), n + 1)
+end)
+
+T.test("2.0.2: a theft told by the beacon, its battery empty: no line at the old spot, thief alive or dead", function()
+	local w, _, _, look = thief_dies(150, true)
+	local n = #w.news
+	T.eq(look(), n)
 end)
 
 T.test("17 the thief died next to the old spot: no line, the backpack is right there", function()

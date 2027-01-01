@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
+-- Revival System 2.0.2-test1 by Expand (since 1.1.0): stash theft and the transmitting stash beacon.
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Stash decay, theft, beacon"):
 -- * Only rescue stashes (revival_system_stash.script records) are stolen, only while the player is far away (the box is
 --   offline). Checked every CHECK_MS real time (Expand's OK); the real work runs once per game hour passed: one roll per
@@ -320,7 +320,7 @@ local function follow(rec, hours)
 			st.charge = max(0, (tonumber(st.charge) or 0) - hours / life)
 		end
 		if st.charge <= MARK_MIN then
-			st.signal = false
+			st.signal, st.told = false, true  -- 2.0.2: he knows, no line at the old spot (check_gone)
 			level.map_remove_object_spot(st.id, SPOT)
 			news("st_revival_system_beacon", "st_revival_system_beacon_lost")
 			log("theft: stash %d: beacon signal lost (charge %.3f)", rec.id, st.charge)
@@ -455,7 +455,17 @@ function state()
 end
 
 local function actor_on_first_update()
-	last_t, next_check = nil, 0  -- time outside the game (a loaded save) doesn't count
+	next_check = time_global() + CHECK_MS  -- not at once: the boxes near the player have to come online first (roll)
+end
+
+-- 2.0.2: the hours since the last work count after a load or level change too (before: none, a carry to another level included)
+local function save_state(m_data)
+	m_data.revival_system_theft = last_t and { v = 1, t = utils_data.CTime_to_table(last_t) } or nil
+end
+
+local function load_state(m_data)
+	local d = m_data.revival_system_theft
+	last_t = d and revival_system_log.ctime(d.t) or nil
 end
 
 local function actor_on_net_destroy()
@@ -468,4 +478,6 @@ function on_game_start()
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
 	RegisterScriptCallback("npc_on_death_callback", npc_on_death_callback)
+	RegisterScriptCallback("save_state", save_state)
+	RegisterScriptCallback("load_state", load_state)
 end

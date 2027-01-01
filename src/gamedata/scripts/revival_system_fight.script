@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
@@ -321,7 +321,7 @@ end
 
 -- A rescuer and an enemy that really met: nobody dies in the calculation from an enemy he never saw (0.6.32)
 local function in_contact(r, e, ro, eo)
-	if not mutual(r, e, ro, eo) then
+	if IsWounded(eo) or not mutual(r, e, ro, eo) then  -- 2.0.2 (Expand): a wounded enemy is out of the fight
 		return false
 	end
 	if F.met[r * 65536 + e] then
@@ -373,11 +373,12 @@ end
 -- 0.6.46 (automatic test: the winner kept the wounded loser as his enemy for 24 s and never came): a rescuer ignores
 -- a hostile rescuer who is wounded. Asked by the core's on_enemy_eval (cheap answer first: both must be rescuers).
 function ignore_wounded(id, eid)
-	if not F or F.side[id] ~= "r" or F.side[eid] ~= "r" or id == eid then
+	local side = F and F.side[id] == "r" and id ~= eid and F.side[eid]
+	if not side then
 		return false
 	end
 	local o, eo = alive_obj(id), alive_obj(eid)
-	return o and eo and IsWounded(eo) and rivals(id, eid, o, eo) or false
+	return o and eo and IsWounded(eo) and (side == "e" or rivals(id, eid, o, eo)) or false  -- "e": 2.0.2 (Expand)
 end
 
 -- ... and forgets the one he already has as his enemy (an enemy in sight stays selected, CEnemyManager::need_update).
@@ -492,7 +493,7 @@ end
 -- Sets up the fight. sides: result of pick_sides; boost: rescuers' health and damage multiplier (1 = none).
 -- Returns the number of enemies that fight.
 function start(sides, boost)
-	F = { side = {}, comp = sides.comp or {}, mutual = {}, pre = {}, kills = {}, nkills = 0, lost = {}, nlost = 0,
+	F = { side = {}, comp = sides.comp or {}, mutual = {}, pre = {}, saved = {}, kills = {}, nkills = 0, lost = {}, nlost = 0,
 		met = {}, rival = {}, joined = {}, t0 = time_global(), calc = {}, real = false, boost = max(1, tonumber(boost) or 1) }
 	for i = 1, #sides.rescuers do
 		F.side[sides.rescuers[i]] = "r"
@@ -568,8 +569,13 @@ local function npc_hit_post(npc, shit, bone_id, flags)
 	if pre then
 		local now = npc.health
 		local lost = pre - now
-		-- 2.0.1: a rescuer also at zero (G.A.M.M.A. sets the health itself and cuts it there, so the hit's real size is unknown)
-		if lost > 0 and (now > 0 or side == "r") then
+		-- 2.0.1: a rescuer also at zero (G.A.M.M.A. sets the health itself and cuts it there, so the hit's real size is unknown);
+		-- 2.0.2: once per fight and not when he lies wounded, else no bullet could kill him
+		local save = now <= 0 and side == "r" and not F.saved[id] and not IsWounded(npc)
+		if save then
+			F.saved[id] = true
+		end
+		if lost > 0 and (now > 0 or save) then
 			npc:set_health_ex(max(0, min(1, now - lost * (k - 1))))
 		end
 	end
@@ -615,7 +621,11 @@ function status()
 	for id, side in pairs(F.side) do
 		local o = alive_obj(id)
 		if o then
-			if side == "r" then rs[#rs + 1] = { id, o } else es[#es + 1] = { id, o } end
+			if side == "r" then
+				rs[#rs + 1] = { id, o }
+			elseif not IsWounded(o) then  -- 2.0.2 (Expand): nobody waits for a wounded enemy
+				es[#es + 1] = { id, o }
+			end
 		end
 	end
 	local fighting = 0
@@ -855,12 +865,13 @@ function resolve()
 	local R, E, rounds = {}, {}, MAX_ROUNDS
 	for id, side in pairs(F.side) do
 		local o = alive_obj(id)
-		if o then
-			local is_r = side == "r"
+		local is_r = side == "r"
+		local safe = o and o.invulnerable and o:invulnerable()  -- made invulnerable by the game: never killed
+		if o and (is_r or not safe) then  -- 2.0.2: an enemy like that (a rescuer who turned hostile) is left out
 			local p = power_of(o) * (is_r and F.boost or 1)
 			local f = fighter(p, p * max(0.1, o.health), is_r)
-			if is_r and o.invulnerable and o:invulnerable() then
-				f.hp, f.hp0, rounds = 1e9, 1e9, MANY_ROUNDS  -- 2.0.1: made invulnerable by the game: never killed
+			if safe then
+				f.hp, f.hp0, rounds = 1e9, 1e9, MANY_ROUNDS
 			end
 			f.id, f.obj = id, o
 			if is_r then R[#R + 1] = f else E[#E + 1] = f end

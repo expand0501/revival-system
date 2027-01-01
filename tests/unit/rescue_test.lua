@@ -151,7 +151,7 @@ T.test("disguise: the last online rescuer turned hostile, one offline: the real 
 	T.eq(seq.outcome, "lost")
 end)
 
-T.test("disguise: nobody offline, or the fight is over: exposed", function()
+T.test("disguise: nobody offline: exposed; one offline, the fight is over: the rescue goes on (review 2027-01-01, 9 b)", function()
 	local rescue = world({ 2 }, {})
 	T.eq(rescue.check_disguise(), true)
 	local rescue2, _, fight, seq = world({ 2 }, {})
@@ -159,7 +159,7 @@ T.test("disguise: nobody offline, or the fight is over: exposed", function()
 	seq.rescuers, seq.fight = { 1, 3 }, "done"
 	fight.start({ rescuers = { 1, 3 }, enemies = { 2 } }, 1)
 	go_offline(3)
-	T.eq(rescue2.check_disguise(), true)
+	T.eq(rescue2.check_disguise(), false)
 end)
 
 return T.run()

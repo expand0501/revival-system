@@ -8,7 +8,7 @@ One line each: the fact | source | mirror | date. V = `reference/anomaly-1.5.3/s
 - The before-hit callback of the player also comes for power 0, but not in god mode; `show_indicators(false)` switches runtime god mode on | ENG/Actor.cpp:672-690, level_script.cpp:658-667 | baseline
 - `set_health_ex` cuts at -0.01 to 1.0 | ENG/script_game_object4.cpp:451-457 | baseline
 - `npc_on_death_callback` is sent only when the killer is a stalker or mutant | V/xr_motivator.script:396 | vanilla; no other copy in gamma-main, dev2
-- GAMMA's `grok_bo` sets an NPC's health itself and leaves power 0.0001 | GM/G.A.M.M.A. Close Quarter Combat grok_bo.script:944-976 | gamma-main
+- GAMMA's `grok_bo` sets an NPC's health itself and leaves power 0.0001, only when the player is the shooter (line 506) | GM/G.A.M.M.A. Close Quarter Combat grok_bo.script:944-976 | gamma-main
 
 ## Psy
 - Vanilla: at psy <= 0 a scene sets `psy_death_scene`, locks input and kills only when its counter is exactly 25; the flag makes every NPC ignore the player and is saved | V/arszi_psy.script:87-93, 118-124, 177-212 | vanilla
@@ -52,3 +52,22 @@ One line each: the fact | source | mirror | date. V = `reference/anomaly-1.5.3/s
 - The emission's second wave tries its kill once | V/surge_manager.script:1051-1066 | vanilla, gamma-main
 - Psi storm: the last vortex hits at 248 s at the latest, the storm ends at 254 s | V/psi_storm_manager.script:63, 299, 335-361 | vanilla
 - The game's `printf` fills in only `%s` | V/_g.script:629 | vanilla
+
+## Full review of 2027-01-01
+- A radiation hit takes no health, it only adds radiation | ENG/EntityCondition.cpp:530-545 | baseline
+- Radiation and psychic fields are class `ZS_RADIO`, which `IsAnomaly` knows; the field is the sender, every 0.1 s | V/_g.script:2911-2912, ENG/RadioactiveZone.cpp:32-76 | vanilla, gamma-main, dev2
+- Psy antennas hit with the player as the sender | V/sr_psy_antenna.script:98 | vanilla
+- Hits between NPCs never change their relation, only the player's do | ENG/relation_registry_actions.cpp:117 | baseline
+- World and music volume go back to 1 on every load | `true_first_person_death.script:50-70` | baseline, gamma-main, dev2
+- Custom statics are drawn with the HUD hidden too | ENG/UIGameCustom.cpp:87 | baseline
+- The emission's hits end at 210 s, the emission at 222 s, its time factor is 10 | V/surge_manager.script:33, 153, 934-937 | vanilla
+- NPCs go offline past 750 m (vanilla) or 450 m (GAMMA) | `alife.ltx:11` | vanilla, gamma-main
+- A dialog phrase whose followers are all unavailable stops the game | ENG/PhraseDialog.cpp:141-144 | baseline, newest
+- Use and Esc close a talk unless its "break" is disabled; `stop_talk()` closes the window on its next update | ENG/ui/UITalkWnd.cpp:203-209, 370-377 | baseline
+- The engine can change node and game vertex of any object on the level, offline ones too, and keeps the position; an online NPC's server position is newer than his vertices | ENG/alife_dynamic_object.cpp:93-131, alife_switch_manager.cpp:128-156 | baseline
+- `AmmoTypeForEach` reads only the active ammo list; launcher mode swaps the two | ENG/Weapon.cpp:3318, WeaponMagazinedWGrenade.cpp:236 | baseline
+- Every completed task counts towards the toolkit reward | V/task_manager.script:230-235 | vanilla
+- `smarts[].squads` lists squads by their assigned target | V/sim_board.script:242-258 | vanilla
+- The explosion deafening keeps the world volume, sets x 0.1, raises it every frame in the second half and writes the kept one back at the end; it lasts as long as the hit sound | ENG/ActorEffector.cpp:309-367, Actor.cpp:616-628, 1277-1288 | baseline
+- A gun's two ammo lists are swapped in launcher mode; `AmmoTypeForEach` reads the current one, `AmmoTypeForEach2` the other | ENG/WeaponMagazinedWGrenade.cpp:277 | baseline
+- `IsAmmo` is false for launcher grenades (classes S_VOG25, S_OG7B, S_M209) | _g.script:3125, weapon_ammo.ltx `[ammo_vog-25]` | vanilla, gamma-main; seen in run 20270101-171641

@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand (since 1.1.0): the stash beacon (configs\items\items\items_revival_system.ltx).
+-- Revival System 2.0.2-test1 by Expand (since 1.1.0): the stash beacon (configs\items\items\items_revival_system.ltx).
 -- Expand's decisions 2026-12-02 (mods\revival-system\docs\notes.md, "Beacon values"):
 -- * Charge = condition. Battery recharge and "Unpack battery" are vanilla (item_device.script; the beacon is listed in
 --   devices.ltx [power_consumption] with 0, 0, 0, so the vanilla device code never drains it).
@@ -187,15 +187,11 @@ end
 -- callbacks
 ------------------------------------------------------------------------------------------------------------------
 local function save_state(m_data)
-	if not next(warned) then
-		m_data.revival_system_beacon = nil
-		return
-	end
-	m_data.revival_system_beacon = { v = DATA_VERSION, warned = warned }
+	m_data.revival_system_beacon = { v = DATA_VERSION, warned = warned, t = last_t and utils_data.CTime_to_table(last_t) or nil }
 end
 
 local function load_state(m_data)
-	warned = {}
+	warned, last_t = {}, nil
 	local d = m_data.revival_system_beacon
 	if type(d) ~= "table" then
 		return
@@ -204,6 +200,7 @@ local function load_state(m_data)
 		err("saved beacon data of an unknown version ignored")
 		return
 	end
+	last_t = d.t and revival_system_log.ctime(d.t) or nil  -- 2.0.2: the hours of a carry to another level drain too
 	if type(d.warned) == "table" then
 		for id, m in pairs(d.warned) do
 			if tonumber(id) and tonumber(m) then
@@ -214,8 +211,6 @@ local function load_state(m_data)
 end
 
 local function actor_on_first_update()
-	-- loading a save doesn't reload scripts: time spent outside the game doesn't drain
-	last_t = nil
 	next_check = 0
 end
 

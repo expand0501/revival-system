@@ -140,6 +140,9 @@ local function causes_page()
 		local c = causes[i]
 		gr[#gr + 1] = title("hdr_cause_" .. c)
 		gr[#gr + 1] = { id = "cause_" .. c, type = "check", val = 1 }
+		if c == "psy" then
+			gr[#gr + 1] = { id = "cause_psy_field", type = "check", val = 1 }  -- 2.0.2 (Expand)
+		end
 		gr[#gr + 1] = { id = "survive_" .. c, type = "track", val = 2, min = 0, max = 100, step = 5 }
 		gr[#gr + 1] = { id = "quick_" .. c, type = "check", val = 1 }
 	end

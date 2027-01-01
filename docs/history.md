@@ -334,6 +334,14 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.0.2-test1 (2027-01-01): findings 1 to 10 and decisions 1 to 3 of the full review of that day, findings of the review of the 2.0.1 changes.
+Runs on the code before the build (`Claude Test`, Quark, live link, save `claude_test`):
+`20270101-171336` `cause_radiation` PASS; `sound_shock` PASS, trace: 0.100 for 2.3 s, one rise to 1.000 at 5.5 s, then ours (0.587), no jumps.
+`20270101-170913` before it proved nothing: `g_god on` in `claude_test.ltx` keeps every hit from the scripts; the runner now switches it off for its hit.
+`20270101-171641` showed the launcher fix without effect: a second check, `IsAmmo`, doesn't know launcher grenades; removed, offline test added. Its gun and that of
+`20270101-172112` (plain Groza) has a removable launcher that was off: wrong setup. `20270101-172628` (Groza with a fixed launcher): `items` PASS, grenades stay; stopped after it.
+`road_map`: never reached the map, the runner found no place near the save's spot (mended, not run since). So one heartbeat on the map: offline test only.
+
 2.0.1 (2026-12-30): decisions 2 to 6 of the full review. One review: 3 findings, all reproduced offline and fixed.
 Run `20261230-222719` (`Claude Test`, Quark, live link, save `claude_test`): `pay_hud` and `pay_enemy` are reported as FAIL, but only for the error line "stored health loss: no
 condition update"; the runner puts that text only over a PASS, so all their own checks passed. Log: talk opened 20 s late with the HUD off, refusal -50 and savior not hostile; debt 1

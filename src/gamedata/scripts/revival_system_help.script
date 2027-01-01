@@ -183,8 +183,9 @@ end
 
 -- Called by the core script. m: "help" (default), "finish" or "stay". hold: finish mode, time_global before
 -- which he only comes and waits (nil = none).
+-- 2.0.2: "stay" ignores danger (grenades excepted) like the run and the kneeling: he walked off during the wake-up
 function set_target(id, vid, m, hold)
-	ignore_danger(false)
+	ignore_danger(m == "stay")
 	sent_vid, ended, here, kneeling = nil, nil, false, false
 	target_id = id
 	target_vid = vid

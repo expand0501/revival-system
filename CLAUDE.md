@@ -52,7 +52,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - The debt is paid to the rescuer (he keeps a map marker). Rescuer dies → debt task cancelled, no penalty.
 - Debt timer runs out unpaid: only a goodwill loss with that faction, bigger than for refusing (scaled by preset).
   No hostility, no bounty hunters.
-- 2.0.1 (Expand): refusing stops just before hostile (`refuse_loss`). A creditor who becomes an enemy (his real attitude) cancels the debt; far away
+- 2.0.1 (Expand): no goodwill loss goes past the point just before hostile (`lose_goodwill`; since 2.0.2 also threats and unpaid debts). A creditor who becomes an enemy (his real attitude) cancels the debt; far away
   this is checked only at the deadline. A hidden HUD doesn't block the talk; its 15 s stand still while a window or scope is open, he fights or the
   player talks with somebody else, 2 min at most (`WAIT_MAX`).
 - 2.0.1 (Expand): no quick revival while an emission or psi storm runs (the carry ends it). Waking up on the spot anyway: it goes on and can kill.
@@ -139,7 +139,11 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - Full review (`docs/reviews/2026-12-29-full-review-2.0.1.md`): findings 1 to 18 fixed in 2.0.1-test1, decisions 2 to 6 settled in 2.0.1. Open there:
   "Likely, needs a game test first", the Low table. Played: psy death with thirst, hunger and a quest package; a wounded savior is replaced
   (`docs/history.md`, "2.0.1-test1"). The other fixes: offline tests only.
-- Review of the changes since then (`docs/reviews/2027-01-01-review-2.0.1-changes.md`): 2 Medium (lost ambush ends the rescue although rescuers live; GAMMA: bullets can't kill a boosted rescuer), 8 Low, 3 decisions. All open.
+- Review of the changes since then (`docs/reviews/2027-01-01-review-2.0.1-changes.md`): 2 Medium (lost ambush ends the rescue although rescuers live; GAMMA: bullets can't kill a boosted rescuer), 8 Low, 3 decisions. Both Medium fixed in 2.0.2.
+- Second full review (`docs/reviews/2027-01-01-full-review.md`, with the unreleased fixes): 3 High (radiation death inside a field, crash in the thief's talk,
+  stolen backpack lost), 7 Medium, 4 decisions, Low table. All ten and decisions 1 to 3 (2: psychic fields, own switch `cause_psy_field`;
+  3: wounded enemies don't count) built in 2.0.2-test1; decision 4: a paid debt stays a completed task (Expand). Played: radiation, explosion sound, launcher grenades
+  (`docs/history.md`, "2.0.2-test1"). The rest: offline tests only.
 - 2.0.1-test2: a savior on a detour isn't given up while he moves, and counts as arrived when he kneels up to 4.2 m away (`KNEEL_DIST`):
   played: takeover (run 20261230-135347) and a detour of 85 m (run 20261230-211934). Kneeling 3 to 4 m away: offline test only.
 - 2.0.1-test3: a sitting savior gets up at once (`stop_animation` ends the animstate too). Offline test; in the game only one who was about to

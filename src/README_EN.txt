@@ -1,4 +1,4 @@
-Revival System 2.0.1 by Expand
+Revival System 2.0.2-test1 by Expand
 ==============================
 
 When you would die, nearby companions, friendly stalkers and sometimes neutral stalkers can rescue you.
@@ -149,6 +149,15 @@ Uninstalling with open debts: MCM "Payment" - tick "Cancel all debts", Apply, wa
 Uninstalling with a stolen backpack: get it back first, it is lost with the mod.
 
 History:
+2.0.2 - New MCM switch "Can be rescued: psychic fields" (tab Causes, on by default): losing your mind inside a psychic field can be rescued. Chance and medicine are those of psy damage.
+  Dying of radiation while you still stand in the radiation is rescued again, as set in MCM.
+  A fight is over as soon as only wounded enemies are left: your savior comes at once. Rescuers leave wounded enemies alone while you are down.
+  A rescuer who is only far away no longer loses you the rescue before your time on the ground is up. If all carriers fall in an ambush on the way, the next living rescuer goes on.
+  Threats and unpaid debts no longer make a faction your enemy either. A level change during your savior's talk makes it a debt instead of a free rescue.
+  Fixed a rare crash in the talk with a thief you threatened, and a rare case in which a stolen backpack was lost for good. Saving and loading no longer changes how often a theft is checked or how fast beacons lose charge.
+  The savior no longer walks off during your wake-up. After an explosion the game's own deafening is no longer cut short, and only one heartbeat plays.
+  Weapons with a grenade launcher: the launcher's grenades stay with you too.
+  Balance preset Hard: a neutral stalker helps 35 % of the time (was 25 %).
 2.0.1 - An emission or psi storm that is running when you are carried away now ends with the carry. Before, a short carry only brought its deadly wave closer.
   When a disguise is seen through and the last rescuer near you turns hostile, a rescuer who is only far away still counts while the fight lasts.
   The game log (xray_*.log) now shows when a rescue starts and how it ends. With "Debug" on, revival_system.log also shows for 60 s after a rescue who treats you as an enemy.

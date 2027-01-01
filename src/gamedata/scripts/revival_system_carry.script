@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Step 4: the rescuers carry the player to a sleep place (off screen, under the black screen of the blackout).
 --
 -- pick()   : the destination. Candidates = the sleep places of revival_system_places.script (built-in ones from
@@ -498,8 +498,9 @@ function pick(savior_id, debug, bases_only)
 		return nil
 	end
 
-	local sav = savior_id and level.object_by_id(savior_id)
-	local sav_comm = sav and IsStalker(sav) and sav:alive() and sav:character_community() or nil
+	-- 2.0.2: only offline he counts too: he is brought to the player there (place_savior)
+	local sav = savior_id and (level.object_by_id(savior_id) or sim:object(savior_id))
+	local sav_comm = sav and IsStalker(nil, sav:clsid()) and sav:alive() and get_object_community(sav) or nil
 	local sav_sq = sav and get_object_squad(sav)
 	local comp = axr_companions and axr_companions.companion_squads or {}
 	local ctx = { actor_comm = actor:character_community(), sav_comm = sav_comm, sav_squad = sav_sq and sav_sq.id,

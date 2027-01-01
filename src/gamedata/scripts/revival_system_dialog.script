@@ -1,4 +1,4 @@
--- Revival System 2.0.1 by Expand
+-- Revival System 2.0.2-test1 by Expand
 -- Step 6: the rescuer talks to the player after the wake-up, asks for money (companions and quick revivals don't) and keeps a debt.
 -- A debt costs up to MCM "Debt surcharge" (pay_interest) more, by goodwill with his faction (0.9.11).
 -- * begin(d): called by the core at the end of the wake-up. The savior stays in front of the player (revival_system_help
@@ -22,7 +22,7 @@ local GW_MAX_DEFAULT = 3000       -- community goodwill upper limit when game_re
 local OPEN_DELAY, OPEN_MAX, REOPEN = 800, 15000, 3  -- ms after the wake-up, ms to get it open, times
 local WAIT_MAX = 120000  -- ms to get it open at most, with the time OPEN_MAX stood still (2.0.1, Expand)
 
-local cur = nil      -- the dialog after the wake-up (nil = none); never saved
+local cur = nil      -- the dialog after the wake-up (nil = none); a load makes it a debt
 local debts = {}     -- [slot] = { id, sec, sname, name, comm, sum, loss, t (CTime table), h, done }
 local cache = {}     -- [slot] = { t = CTime, hour, title, descr }; not saved
 local armed = {}     -- [npc id] = true: our debt dialog was set as his start dialog (debt_end gives his own back)
@@ -169,9 +169,21 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- goodwill
 ------------------------------------------------------------------------------------------------------------------
-function lose_goodwill(comm, amount, why)
-	amount = floor(tonumber(amount) or 0)
-	if amount <= 0 or not comm then
+-- 2.0.1 / 2.0.2 (Expand): it never makes anyone hostile: stalker id (if he is here) and his faction stay one point above it. The
+-- faction's part alone counts too: his personal goodwill and the bonus for rank and reputation are not the same for the others.
+function lose_goodwill(comm, amount, why, id)
+	local actor = db.actor
+	if not (comm and actor) then
+		return
+	end
+	local all = (relation_registry.community_goodwill(comm, AC_ID) or 0)
+		+ (relation_registry.community_relation(comm, actor:character_community()) or 0)
+	amount = min(floor(tonumber(amount) or 0), all - ENEMIES - 1)
+	local o = level.object_by_id(id)
+	if o and IsStalker(o) then
+		amount = min(amount, o:general_goodwill(actor) - ENEMIES - 1)
+	end
+	if amount <= 0 then
 		return
 	end
 	relation_registry.change_community_goodwill(comm, AC_ID, -amount)
@@ -187,15 +199,6 @@ local function grudge(box, id, name, sum)
 	if box and id and revival_system_stash.set_grudge(box, { id = id, name = name, sum = floor(tonumber(sum) or 0) }) then
 		log("payment: %s holds a grudge over stash %d", tostring(name), box)
 	end
-end
-
--- 2.0.1 (Expand): how much goodwill refusing may cost: he and his faction stay one point above hostile. The faction's part alone
--- counts too: his personal goodwill and the bonus for rank and reputation are not the same for the others.
-local function refuse_loss(d)
-	local actor, o = db.actor, level.object_by_id(d.id)
-	local all = (relation_registry.community_goodwill(d.comm, AC_ID) or 0)
-		+ (relation_registry.community_relation(d.comm, actor:character_community()) or 0)
-	return min(d.loss_refuse, all - ENEMIES - 1, o and o:general_goodwill(actor) - ENEMIES - 1 or d.loss_refuse)
 end
 
 local function news(text)
@@ -385,7 +388,7 @@ local function status(tsk, task_id)
 	if late then
 		r.done = "fail"
 		news(strformat(tr("debt_late"), r.name))
-		lose_goodwill(r.comm, r.loss, "debt not paid in time")
+		lose_goodwill(r.comm, r.loss, "debt not paid in time", r.id)
 		local boxes = boxes_of(r)
 		for i = 1, #boxes do
 			local b = boxes[i]
@@ -414,7 +417,7 @@ local function debt_end(actor, npc, p)
 	end
 	debts[slot], cache[slot] = nil, nil
 	if not r.done then
-		lose_goodwill(r.comm, r.loss, "debt task cancelled")
+		lose_goodwill(r.comm, r.loss, "debt task cancelled", r.id)
 	end
 	local o = level.object_by_id(r.id)
 	if o and armed[r.id] then
@@ -447,14 +450,20 @@ local function finish(why)
 	log("payment: dialog over (%s, %s)", tostring(d.answer), why)
 end
 
--- the dialog never opened or was broken off without an answer: he keeps it as a debt
+-- a rescue to pay without an answer (d: begin, or the saved talk): he keeps it as a debt. Returns false when that isn't possible
+local function auto_debt(d, why)
+	if not add_debt(d, why) then
+		return false
+	end
+	news(strformat(tr("debt_auto"), d.name, d.debt_sum))
+	return true
+end
+
+-- the dialog never opened or was broken off without an answer
 local function no_answer(why)
 	local d = cur
 	if d and not d.answer and not d.free then
-		d.answer = add_debt(d, why) and "debt" or "none"
-		if d.answer == "debt" then
-			news(strformat(tr("debt_auto"), d.name, d.debt_sum or d.price))
-		end
+		d.answer = auto_debt(d, why) and "debt" or "none"
 	end
 	finish(why)
 end
@@ -628,7 +637,7 @@ end
 function on_refuse()
 	if cur and not cur.answer then
 		cur.answer = "refused"
-		lose_goodwill(cur.comm, refuse_loss(cur), "refused to pay")
+		lose_goodwill(cur.comm, cur.loss_refuse, "refused to pay", cur.id)
 		grudge(cur.box, cur.id, cur.name, cur.price)
 	end
 end
@@ -767,6 +776,8 @@ end
 ------------------------------------------------------------------------------------------------------------------
 -- callbacks
 ------------------------------------------------------------------------------------------------------------------
+local unanswered = nil  -- the talk a loaded save was made in: becomes a debt at the first update
+
 local function save_state(m_data)
 	local list = {}
 	for i = 1, SLOTS do
@@ -775,12 +786,20 @@ local function save_state(m_data)
 		end
 	end
 	m_data.revival_system_debts = next(list) and { v = DATA_VERSION, list = list } or nil
+	-- 2.0.2: a level change while the talk waits for its answer: a debt after the load (actor_on_first_update)
+	local d = cur
+	m_data.revival_system_talk = d and not d.answer and not d.free and { v = DATA_VERSION, id = d.id, sec = d.sec, name = d.name,
+		comm = d.comm, debt_sum = d.debt_sum, loss_unpaid = d.loss_unpaid, hours = d.hours, box = tonumber(d.box) } or nil
 end
 
 local function load_state(m_data)
 	debts, cache, armed, cur = {}, {}, {}, nil
 	local d = m_data.revival_system_debts
-	m_data.revival_system_debts = nil
+	unanswered = m_data.revival_system_talk
+	m_data.revival_system_debts, m_data.revival_system_talk = nil, nil
+	if type(unanswered) ~= "table" or unanswered.v ~= DATA_VERSION then
+		unanswered = nil
+	end
 	if type(d) ~= "table" then
 		return
 	end
@@ -806,6 +825,10 @@ local function actor_on_first_update()
 			log("payment: debt %d has no task any more, dropped", i)
 			debts[i] = nil
 		end
+	end
+	if unanswered then
+		auto_debt(unanswered, "level change or load during the talk")
+		unanswered = nil
 	end
 end
 
