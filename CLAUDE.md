@@ -139,6 +139,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - Full review (`docs/reviews/2026-12-29-full-review-2.0.1.md`): findings 1 to 18 fixed in 2.0.1-test1, decisions 2 to 6 settled in 2.0.1. Open there:
   "Likely, needs a game test first", the Low table. Played: psy death with thirst, hunger and a quest package; a wounded savior is replaced
   (`docs/history.md`, "2.0.1-test1"). The other fixes: offline tests only.
+- Review of the changes since then (`docs/reviews/2027-01-01-review-2.0.1-changes.md`): 2 Medium (lost ambush ends the rescue although rescuers live; GAMMA: bullets can't kill a boosted rescuer), 8 Low, 3 decisions. All open.
 - 2.0.1-test2: a savior on a detour isn't given up while he moves, and counts as arrived when he kneels up to 4.2 m away (`KNEEL_DIST`):
   played: takeover (run 20261230-135347) and a detour of 85 m (run 20261230-211934). Kneeling 3 to 4 m away: offline test only.
 - 2.0.1-test3: a sitting savior gets up at once (`stop_animation` ends the animstate too). Offline test; in the game only one who was about to

@@ -43,3 +43,12 @@ One line each: the fact | source | mirror | date. V = `reference/anomaly-1.5.3/s
 - `level.is_input_captured()` (baseline modded exes: true while input is off or a window holds it) does not exist on Quark; `level.disable_input()` also releases every held key | xray-monolith-baseline `level_script.cpp:787`, Quark 1.5.5 `level_script.cpp:706`
 - With `g_god on` the player's condition update stops: health changes are stored until god mode ends | ENG/ActorCondition.cpp:214-219 | baseline
 - `general_goodwill` (what makes an NPC hostile) includes rank and reputation; `get_general_goodwill_between` leaves them out | see `status` in `revival_system_dialog.script` | baseline
+
+## Combat state, talk, storm (read 2027-01-01)
+- `property_enemy` of stalkers is true with any `best_enemy`, wounded or not | V/post_combat_idle.script:24-43, 218-222 | vanilla
+- A bullet on a wounded stalker gets power 1000 before the script callback | ENG/ai/stalker/ai_stalker_fire.cpp:292-295 | baseline
+- After the hit callback an NPC dies only at health 0 or below; the killer is the shooter | ENG/Entity.cpp:131-134 | baseline
+- `run_talk_dialog` opens at once; refused only when talk is disabled or the man is dead | ENG/actor_communication.cpp:123-135, InventoryOwner.cpp:262-275 | baseline
+- The emission's second wave tries its kill once | V/surge_manager.script:1051-1066 | vanilla, gamma-main
+- Psi storm: the last vortex hits at 248 s at the latest, the storm ends at 254 s | V/psi_storm_manager.script:63, 299, 335-361 | vanilla
+- The game's `printf` fills in only `%s` | V/_g.script:629 | vanilla

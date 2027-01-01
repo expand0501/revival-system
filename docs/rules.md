@@ -22,6 +22,10 @@ One line each: the rule | who keeps it | source. Numbers = findings of `reviews/
 - An anomaly we switched off leaves our list only once the engine reports it on | zones `restore` | finding (14)
 - A script error after a successful rescue ends awake, before that in the real death | core `tick_failed` | 2.0.1
 
+## Broken at the moment (open findings of `reviews/2027-01-01-review-2.0.1-changes.md`)
+- A rescue is lost only when no rescuer lives any more | road `carriers`, `fight` | finding (1)
+- The rescuers' boost halves the damage of a hit, it never makes a rescuer unkillable | fight `npc_hit_post` | finding (2)
+
 ## States of a knockdown (`seq.stage`, core)
 | Stage | Starts | Ends |
 |---|---|---|
