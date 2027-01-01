@@ -1,6 +1,6 @@
 {
   "name": "Revival System",
-  "version": "2.0.2-test1",
+  "version": "2.1.0-test1",
   "zip": "Revival_System_by_Expand_{version}",
   "versionFiles": [
     "src/README_EN.txt",
@@ -35,6 +35,7 @@
     "src/gamedata/scripts/revival_system_saves.script",
     "src/gamedata/scripts/revival_system_finish.script",
     "src/gamedata/scripts/revival_system_rescue.script",
+    "src/gamedata/scripts/revival_system_refuse.script",
     "src/gamedata/scripts/revival_system_theft.script",
     "src/gamedata/scripts/revival_system_buyback.script",
     "src/gamedata/scripts/revival_system_beacon.script",

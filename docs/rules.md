@@ -39,6 +39,13 @@ One line each: the rule | who keeps it | source. Numbers = findings of `reviews/
 Findings 1 and 2 of `reviews/2027-01-01-review-2.0.1-changes.md` (lost ambush; the boost never makes a rescuer unkillable): fixed in the
 code after 2.0.1, not released yet; tests in `tests/unit/review_202_test.lua`.
 
+## Own faction and refusal (2.1.0), tests in `tests/unit/refusal_test.lua`
+- The player's own faction is the one he wears; its neutrals never have a lower chance than strangers | rescue `rescue_opts`, fight `faction` | Expand 2027-01-01
+- Own faction or not, nobody but a companion joins against somebody who isn't his enemy | `pick_sides` | Expand 2027-01-01
+- Every friend or neutral in reach who doesn't help is in `refused`; one of them speaks, once per knockdown, only while nobody helps | `pick_sides`, `wait_scan`, `seq.refused` | Expand 2027-01-01
+- A recording is played only if its length is the one its text was written for; else the text alone | refuse `installed`, `play` | design
+- The line's window is gone before the blackout and at level change | hud `hide_line` | design
+
 ## States of a knockdown (`seq.stage`, core)
 | Stage | Starts | Ends |
 |---|---|---|

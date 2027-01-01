@@ -12,4 +12,7 @@
 	<hint x="112" y="700" width="800" height="30">
 		<text font="letterica18" r="200" g="200" b="200" a="170" align="c" vert_align="c"/>
 	</hint>
+	<line x="12" y="640" width="1000" height="30">
+		<text font="letterica18" r="240" g="217" b="182" a="255" align="c" vert_align="c"/>
+	</line>
 </w>

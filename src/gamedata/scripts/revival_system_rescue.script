@@ -1,4 +1,4 @@
--- Revival System 2.0.2-test1 by Expand
+-- Revival System 2.1.0-test1 by Expand
 -- The rescue on the spot: enemies near, the fight (real or calculated, with its black screen), the savior's run to
 -- the player and his kneeling, takeovers, the quick revival decision, the savior kept for the wake-up.
 --
@@ -14,6 +14,7 @@ RESCUERS_BOOST = 2     -- "Rescuers boost" on: x2 damage dealt, half damage take
 local NOTICE_BEFORE, BOOST = NOTICE_BEFORE, RESCUERS_BOOST
 local ARRIVE_DIST   = 2.5    -- m: the savior has arrived
 local KNEEL_DIST    = 4.2    -- m: he kneels: arrived this far too (2.0.1; ARRIVE_END of revival_system_help and a little more)
+local REFUSE_AT     = 1500   -- ms after the fall: one who doesn't help says so (2.1.0)
 local CALC_AT       = 2000   -- ms: calculated fight is settled now (while the screen is dark after the impact)
 -- the savior kneels next to the player (0.6.4): at least KNEEL_MIN ms and until his "heal wounded" line ends,
 -- KNEEL_MAX ms
@@ -132,10 +133,14 @@ function check_disguise()
 end
 
 function rescue_opts(since)
-	if not cfg.seen_heard then
-		return { rescue_radius = cfg.rescue_radius }
+	local opts = { rescue_radius = cfg.rescue_radius }
+	if cfg.seen_heard then
+		opts = { since = since, rescue_radius = revival_system_fight.RESCUE_R_MAX, found_r = cfg.found_radius }
 	end
-	return { since = since, rescue_radius = revival_system_fight.RESCUE_R_MAX, found_r = cfg.found_radius }
+	opts.own_comm = revival_system_fight.faction(db.actor)
+	local own = revival_system_balance.own_chance[opts.own_comm]
+	opts.own_chance = own and max(own[cfg.balance] or own.normal, cfg.neutral_chance) or 100
+	return opts
 end
 
 -- Who rescued the player (0.6.41): name and section kept for the message and the wake-up (he may be offline then).
@@ -380,6 +385,9 @@ function wait_scan(now)
 			(now - seq.t_start) / 1000, #sides.rescuers, #sides.enemies, fighting, tostring(seq.fight),
 			tostring(seq.savior))
 		return
+	end
+	if not seq.refused and now - seq.t_start >= REFUSE_AT then
+		seq.refused = revival_system_refuse.speak(sides.refused)
 	end
 	seq.enemies = sides.enemies
 	for i = 1, #sides.enemies do

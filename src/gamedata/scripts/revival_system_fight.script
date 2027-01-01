@@ -1,4 +1,4 @@
--- Revival System 2.0.2-test1 by Expand
+-- Revival System 2.1.0-test1 by Expand
 -- Rescuers and enemies around the knocked-down player, and the fight between them.
 --
 -- Selection (pick_sides): companions always; friendly stalkers; neutral stalkers after a chance roll (MCM).
@@ -69,6 +69,11 @@ local function is_companion(obj)
 	return obj:has_info("npcx_is_companion")
 end
 
+-- 2.1.0: faction of a stalker or the player (the one he wears: disguise), without "actor_" and "_npc" (army_npc, greh_npc)
+function faction(obj)
+	return (obj:character_community():gsub("^actor_", ""):gsub("_npc$", ""))
+end
+
 local function can_rescue(obj)
 	if obj:wounded() or obj:critically_wounded() then
 		return false
@@ -127,6 +132,8 @@ end
 -- opts (optional): since = time_global() value: only stalkers who noticed the player since then (see the header);
 -- rescue_radius = how far friendly and neutral rescuers are looked for (default: radius; 1.10.0: may be smaller).
 -- Enemies always within radius, companions always within RESCUE_R_MAX (Expand, 2026-12-24).
+-- own_comm, own_chance = the player's faction and the chance for its neutrals (2.1.0).
+-- The result's "refused" = the friendly and neutral stalkers in reach who stay out of it (revival_system_refuse).
 function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty, opts)
 	local actor = db.actor
 	if not (actor and pos) then
@@ -201,7 +208,7 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 		end
 	end
 
-	local rescuers, comp = {}, {}
+	local rescuers, comp, refused = {}, {}, {}
 	for i = 1, #companions do
 		rescuers[#rescuers + 1] = companions[i]
 		comp[companions[i]] = true
@@ -211,19 +218,24 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 		local id = friends[i]
 		if no_enemy or hostile_to_any(objs[id], enemies, objs) then
 			rescuers[#rescuers + 1] = id
+		else
+			refused[#refused + 1] = id
 		end
 	end
 	for i = 1, #neutrals do
 		local id = neutrals[i]
 		local helps = rolled and rolled[id]
 		if helps == nil then
-			helps = random(100) <= neutral_chance
+			local own = opts and opts.own_comm and faction(objs[id]) == opts.own_comm
+			helps = random(100) <= (own and opts.own_chance or neutral_chance)
 			if rolled then
 				rolled[id] = helps
 			end
 		end
 		if helps and (no_enemy or hostile_to_any(objs[id], enemies, objs)) then
 			rescuers[#rescuers + 1] = id
+		else
+			refused[#refused + 1] = id
 		end
 	end
 
@@ -246,7 +258,7 @@ function pick_sides(pos, radius, neutral_chance, killer_id, rolled, allow_empty,
 	end
 
 	return { rescuers = rescuers, enemies = enemies, savior = savior or rescuers[1], companions = #companions,
-		comp = comp, phantoms = phantoms }
+		comp = comp, phantoms = phantoms, refused = refused }
 end
 
 -- Stalkers and mutants hostile to the player around pos (used to keep enemies blind to the player).

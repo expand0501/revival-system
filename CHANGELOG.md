@@ -1,6 +1,8 @@
 # Changelog - Revival System by Expand
 
-- 2.0.2: findings 1 to 10 and decisions 1 to 3 of the full review (`docs/reviews/2027-01-01-full-review.md`), and the findings of `docs/reviews/2027-01-01-review-2.0.1-changes.md` fixed since 2.0.1.
+- 2.1.0: findings 1 to 10 and decisions 1 to 3 of the full review (`docs/reviews/2027-01-01-full-review.md`), and the findings of `docs/reviews/2027-01-01-review-2.0.1-changes.md` fixed since 2.0.1.
+  - Own faction (Expand): neutrals of the player's faction (the one he wears) use `revival_system_balance.own_chance` per preset, never below `neutral_chance`; unlisted factions always help. No MCM option.
+  - Refusal (Expand): new `revival_system_refuse.script`; `pick_sides` returns `refused`, `wait_scan` lets the nearest free one speak once per knockdown, 1.5 s after the fall or later. Recordings per voice checked by length, text by `revival_system_hud.show_line`.
   - Causes: new MCM switch `cause_psy_field` (on): a psy death in a psychic field counts as psy damage, this switch alone decides if it is rescued. Radiation hits are never the cause of a death in a field: radiation is rescued as set.
   - Fight: wounded enemies are out of it (no 8 s wait, rescuers and the calculation leave them alone). A rescuer who is only offline doesn't lose the rescue before the time on the ground is up.
   - Carry: an ambush is lost only when no rescuer lives any more. An offline savior's faction counts for the choice of the base.

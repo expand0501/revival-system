@@ -334,6 +334,12 @@ New entries: a dated section at the end. Read only when a task needs the past.
 
 ## Version
 
+2.1.0-test1 (2027-01-01): own faction helps more often, whoever refuses says a line (`docs/rules.md`). One review: 1 finding (the line stayed on screen after giving up), reproduced offline and fixed.
+Runs on the code before the build (`Claude Test`, Quark, live link, save `claude_test`):
+`20270101-185507`: `refusal` FAIL, the test's fault: "Custom balance" was off, so the preset's 50 % counted and not the 0 set by the test, and the village loners always help a loner.
+`20270101-185905`: `refusal` PASS (Clear Sky, 7 m: "Just relax, we'll all end up there.", sent to his sound player, text at the bottom center for 4 s by screenshot, one line, real death), `own_always` PASS (a loner helps with the strangers' chance at 0).
+Not played: the other voices, a disguise, a refuser in a fight, the chances of Bandits, Renegades, Mercs and Freedom (offline tests). Nobody has listened to the voice.
+
 2.0.2-test1 (2027-01-01): findings 1 to 10 and decisions 1 to 3 of the full review of that day, findings of the review of the 2.0.1 changes.
 Runs on the code before the build (`Claude Test`, Quark, live link, save `claude_test`):
 `20270101-171336` `cause_radiation` PASS; `sound_shock` PASS, trace: 0.100 for 2.3 s, one rise to 1.000 at 5.5 s, then ours (0.587), no jumps.

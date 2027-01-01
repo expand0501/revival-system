@@ -70,4 +70,7 @@ One line each: the fact | source | mirror | date. V = `reference/anomaly-1.5.3/s
 - `smarts[].squads` lists squads by their assigned target | V/sim_board.script:242-258 | vanilla
 - The explosion deafening keeps the world volume, sets x 0.1, raises it every frame in the second half and writes the kept one back at the end; it lasts as long as the hit sound | ENG/ActorEffector.cpp:309-367, Actor.cpp:616-628, 1277-1288 | baseline
 - A gun's two ammo lists are swapped in launcher mode; `AmmoTypeForEach` reads the current one, `AmmoTypeForEach2` the other | ENG/WeaponMagazinedWGrenade.cpp:277 | baseline
+- The player's community is "actor_<faction>", also in a disguise; NPCs may have "army_npc", "greh_npc" | V/gameplay_disguise.script:176, 186; script_sound.ltx `avail_communities` | vanilla
+- The engine numbers the sounds of one name by the files that exist, not by their numbers | `corpse-dragging/cdr_lines:place_of` | game
+- `show_indicators(false)` makes `main_hud_shown()` false, NPC Subtitles then draws nothing | V/_g.script:292-313, npcsub.script `texts_allowed` | vanilla
 - `IsAmmo` is false for launcher grenades (classes S_VOG25, S_OG7B, S_M209) | _g.script:3125, weapon_ammo.ltx `[ammo_vog-25]` | vanilla, gamma-main; seen in run 20270101-171641

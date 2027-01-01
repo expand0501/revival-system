@@ -1,0 +1,255 @@
+-- Revival System 2.1.0-test1 by Expand
+-- A stalker who noticed the player and doesn't help says so (2.1.0, Expand): one line per knockdown, by the nearest one who isn't
+-- fighting; a recording of the game in his own voice, and its text at the bottom of the screen (revival_system_hud.show_line).
+--
+-- The same file name holds other words in every voice, and voice mods replace files under the same name, so each voice has its
+-- own list and a file of another length is never played. No fitting recording: the text NO_VOICE only.
+
+local BEGIN, BAD   = "states\\loot\\loot_begin_", "states\\loot\\loot_bad_"
+local KILL, NO_TALK = "help\\wounded\\kill_wounded_", "states\\meet\\meet_use_no_default_"
+
+-- voice -> { file name without its number, number, length in ms, text st_revival_system_refuse_<n>, soft }
+-- soft: preferred by friends and the player's own faction
+local LINES = {
+	bandit_1 = {
+		{ BEGIN, 1, 2391, 1 },
+		{ BEGIN, 2, 3685, 2 },
+		{ BEGIN, 3, 4569, 3 },
+	},
+	bandit_2 = {
+		{ BEGIN, 1, 2111, 1 },
+		{ BEGIN, 2, 3448, 4 },
+		{ BEGIN, 3, 4537, 3 },
+	},
+	bandit_3 = {
+		{ BEGIN, 1, 2391, 1 },
+		{ BEGIN, 2, 3685, 2 },
+		{ BEGIN, 3, 4569, 3 },
+	},
+	bandit_4 = {
+		{ BEGIN, 1, 2111, 1 },
+		{ BEGIN, 2, 3448, 4 },
+		{ BEGIN, 3, 4537, 3 },
+	},
+	build_1 = {
+		{ BEGIN, 1, 1152, 5 },
+		{ BEGIN, 2, 1667, 6 },
+	},
+	build_3 = {
+		{ BEGIN, 1, 1152, 5 },
+		{ BEGIN, 2, 1667, 6 },
+	},
+	csky_1 = {
+		{ KILL, 2, 2178, 7 },
+	},
+	csky_3 = {
+		{ KILL, 2, 2178, 7 },
+	},
+	dolg_1 = {
+		{ KILL, 3, 1160, 8 },
+		{ KILL, 4, 1888, 9 },
+		{ KILL, 5, 1807, 10, true },
+	},
+	dolg_3 = {
+		{ BEGIN, 2, 2017, 11 },
+		{ BEGIN, 3, 2067, 12 },
+		{ KILL, 3, 1170, 8 },
+		{ KILL, 5, 1817, 10, true },
+	},
+	ecolog_1 = {
+		{ KILL, 1, 2093, 13 },
+	},
+	ecolog_3 = {
+		{ KILL, 1, 2002, 13 },
+	},
+	freedom_1 = {
+		{ BEGIN, 1, 1953, 14 },
+		{ BEGIN, 2, 3776, 15 },
+		{ BEGIN, 3, 2931, 16, true },
+		{ KILL, 2, 3093, 17 },
+	},
+	freedom_3 = {
+		{ BEGIN, 1, 1963, 14 },
+		{ BEGIN, 2, 3786, 15 },
+		{ BEGIN, 3, 2941, 16, true },
+		{ KILL, 2, 3103, 17 },
+	},
+	greh_1 = {
+		{ BAD, 1, 2116, 18 },
+		{ BAD, 2, 1335, 19 },
+	},
+	greh_3 = {
+		{ BEGIN, 1, 1152, 5 },
+		{ BEGIN, 2, 1667, 6 },
+		{ BAD, 1, 2116, 18 },
+	},
+	killer_1 = {
+		{ BEGIN, 1, 2194, 20 },
+		{ BEGIN, 2, 1567, 21 },
+		{ BEGIN, 3, 2115, 22 },
+		{ KILL, 1, 1820, 23 },
+	},
+	killer_2 = {
+		{ BEGIN, 1, 1959, 24 },
+		{ BEGIN, 2, 2768, 25 },
+		{ BEGIN, 3, 1959, 26 },
+	},
+	killer_3 = {
+		{ BEGIN, 1, 1446, 27 },
+		{ BEGIN, 2, 1855, 28 },
+		{ BEGIN, 3, 3042, 29 },
+		{ KILL, 2, 2486, 30 },
+	},
+	killer_4 = {
+		{ BEGIN, 1, 1880, 31 },
+		{ BEGIN, 2, 2037, 32 },
+		{ BEGIN, 3, 2690, 33 },
+	},
+	killer_5 = {
+		{ BEGIN, 1, 1645, 34 },
+		{ BEGIN, 2, 1802, 35 },
+		{ BEGIN, 3, 2925, 36 },
+	},
+	killer_6 = {
+		{ BEGIN, 1, 1959, 37 },
+		{ BEGIN, 2, 1959, 38 },
+		{ BEGIN, 3, 2429, 39 },
+	},
+	killer_7 = {
+		{ BEGIN, 1, 1227, 39 },
+		{ BEGIN, 3, 1567, 40 },
+	},
+	killer_8 = {
+		{ BEGIN, 1, 1724, 41 },
+		{ BEGIN, 2, 1567, 42 },
+		{ BEGIN, 3, 1959, 43 },
+	},
+	military_1 = {
+		{ BEGIN, 1, 1723, 44 },
+		{ BEGIN, 2, 1910, 45 },
+		{ BEGIN, 3, 1945, 46 },
+		{ KILL, 3, 2061, 47 },
+		{ NO_TALK, 2, 1404, 48, true },
+	},
+	military_3 = {
+		{ BEGIN, 1, 1733, 44 },
+		{ BEGIN, 2, 1920, 45 },
+		{ BEGIN, 3, 1955, 46 },
+		{ KILL, 3, 2071, 47 },
+		{ NO_TALK, 2, 1414, 48, true },
+	},
+	monolith_3 = {
+		{ BEGIN, 1, 2778, 49 },
+		{ BEGIN, 2, 3600, 50 },
+		{ BEGIN, 3, 3267, 51 },
+	},
+	stalker_1 = {
+		{ BEGIN, 1, 2262, 52 },
+		{ BEGIN, 2, 2454, 53 },
+		{ BEGIN, 3, 3124, 54, true },
+	},
+	stalker_2 = {
+		{ BEGIN, 1, 2451, 52 },
+		{ BEGIN, 2, 2694, 53 },
+		{ BEGIN, 3, 4676, 55, true },
+	},
+	stalker_3 = {
+		{ BEGIN, 1, 2262, 52 },
+		{ BEGIN, 2, 2454, 53 },
+		{ BEGIN, 3, 3124, 54, true },
+	},
+	stalker_4 = {
+		{ BEGIN, 1, 2461, 52 },
+		{ BEGIN, 2, 2704, 53 },
+		{ BEGIN, 3, 4686, 55, true },
+	},
+}
+local NO_VOICE   = "st_revival_system_refuse_none"
+local LENGTH_TOL = 60       -- ms, as NPC Subtitles compares them
+local FILES      = 64       -- numbers 0-63 per name, as xr_sound asks for them
+local SOUND_ID   = 7815002  -- our key in the NPC's sound player, there only while the line is started; xr_sound counts from 1
+local PRIORITY, MASK = 2, 1 -- as the idle talk of xr_sound
+local SHOW_MIN   = 4000     -- ms the text stays at least
+
+local log = revival_system_log.log
+
+-- The engine numbers the files of one name by what exists: the bare name, then 0, 1, 2 ... Returns the place of number (from 1)
+-- and how many there are (as cdr_lines of Corpse Dragging).
+local function place_of(base, number)
+	local fs, n, at = getFS(), 0, nil
+	if fs:exist("$game_sounds$", base .. ".ogg") then
+		n = 1
+	end
+	for i = 0, FILES - 1 do
+		if fs:exist("$game_sounds$", base .. i .. ".ogg") then
+			n = n + 1
+			if i == number then
+				at = n
+			end
+		end
+	end
+	return at, n
+end
+
+local function installed(prefix, r)
+	local file = prefix .. r[1] .. r[2]
+	return getFS():exist("$game_sounds$", file .. ".ogg") and math.abs(sound_object(file):length() - r[3]) <= LENGTH_TOL
+end
+
+-- through the NPC's own sound player: the lips move
+local function play(npc, prefix, r)
+	local at, n = place_of(prefix .. r[1], r[2])
+	local got = npc:add_sound(r[1], FILES, snd_type.talk, PRIORITY, MASK, SOUND_ID)  -- the engine puts the voice's folder in front
+	if got == n then  -- another count: the place would be another line
+		npc:set_sound_mask(-1)  -- ends his idle talk, which would keep the line out (as sound_theme does)
+		npc:set_sound_mask(0)
+		npc:play_sound(SOUND_ID, 0, 0, 0, 0, at - 1)
+	end
+	if got > 0 then
+		npc:remove_sound(SOUND_ID)  -- the started line plays on
+	end
+	return got == n
+end
+
+local function choose(npc, prefix)
+	local voice = prefix:lower():match("human\\([^\\]+)\\$")
+	local all, soft = {}, {}
+	for _, r in ipairs(LINES[voice] or {}) do
+		if installed(prefix, r) then
+			all[#all + 1] = r
+			if r[5] then
+				soft[#soft + 1] = r
+			end
+		end
+	end
+	local near = npc:relation(db.actor) == game_object.friend
+		or revival_system_fight.faction(npc) == revival_system_fight.faction(db.actor)
+	local list = near and soft[1] and soft or all
+	return list[1] and list[math.random(#list)]
+end
+
+-- ids: who stays out of it (pick_sides). Returns true when one of them spoke, nil when nobody is free to (asked again next scan).
+function speak(ids)
+	local pos = db.actor:position()
+	local npc, best
+	for i = 1, #ids do
+		local o = level.object_by_id(ids[i])
+		if o and o:alive() and not o:best_enemy() then
+			local d = o:position():distance_to_sqr(pos)
+			if not best or d < best then
+				npc, best = o, d
+			end
+		end
+	end
+	if not npc then
+		return nil
+	end
+	local prefix = npc:sound_prefix() or ""
+	local r = choose(npc, prefix)
+	local heard = r and play(npc, prefix, r)
+	local text = game.translate_string(r and "st_revival_system_refuse_" .. r[4] or NO_VOICE)
+	revival_system_hud.show_line(npc:character_name() .. ": " .. text, math.max(SHOW_MIN, r and r[3] + 500 or 0))
+	log("%s (%d, %.0f m) doesn't help: %s, %s", npc:name(), npc:id(), math.sqrt(best),
+		r and prefix .. r[1] .. r[2] or "no recording for " .. prefix, heard and "voice" or "text only")
+	return true
+end

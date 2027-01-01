@@ -1,5 +1,5 @@
--- Revival System 2.0.2-test1 by Expand
--- Balance values (2.0.2-test1; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
+-- Revival System 2.1.0-test1 by Expand
+-- Balance values (2.1.0-test1; numbers approved by Expand, 2026-12-24: docs/notes.md, "Balance presets").
 -- presets: MCM "Balance preset". They decide while "Custom balance" is off; on = the sliders decide (aaa_revival_system
 -- load_settings). normal is also the defaults. fixed: the same for everybody, no MCM option.
 
@@ -58,6 +58,15 @@ presets = { easy = {}, normal = {}, hard = {} }
 for k, v in pairs(VALUES) do
 	presets.easy[k], presets.normal[k], presets.hard[k] = v[1], v[2], v[3]
 end
+
+-- 2.1.0 (Expand): % chance that a neutral stalker of the player's own faction helps, never below "neutral_chance". A faction
+-- that isn't listed always helps its own. No MCM option: the preset decides, with "Custom balance" on too.
+own_chance = {
+	killer   = { easy = 95, normal = 85, hard = 75 },
+	freedom  = { easy = 95, normal = 90, hard = 85 },
+	bandit   = { easy = 80, normal = 55, hard = 40 },
+	renegade = { easy = 75, normal = 50, hard = 35 },
+}
 
 fixed = {
 	fall_speed_stalker   = 120,

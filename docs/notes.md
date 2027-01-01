@@ -466,6 +466,7 @@ triggers on vanilla maps.
 
 | Value | Easy | Normal | Hard |
 |---|---|---|---|
+| `own_chance` killer / freedom / bandit / renegade (2.1.0, no MCM option; others 100) | 95 / 95 / 80 / 75 | 85 / 90 / 55 / 50 | 75 / 85 / 40 / 35 |
 | `neutral_chance` | 75 | 50 | 35 (25 until 2.0.1; Expand 2027-01-01) |
 | `down_time` | 45 | 30 | 20 |
 | `wait_loss` | 15 | 30 | 45 |

@@ -1,4 +1,4 @@
--- Revival System 2.0.2-test1 by Expand
+-- Revival System 2.1.0-test1 by Expand
 -- The HUD while down: what is hidden and shown again (Body Health System statics, news window; other HUD mods hide
 -- themselves on the callbacks revival_system_on_down / _on_up, 1.5.0), the game's debug menu while down, the
 -- "Give up" key and its hint, the message after waking, the death reason and the PDA sounds muted while the news are
@@ -509,6 +509,48 @@ end
 function update_hint(now)
 	if not hint_wnd and now - seq.t_start >= HINT_DELAY then
 		show_hint()
+	end
+end
+
+-- 2.1.0: what a stalker who refuses to help says, at the bottom of the screen. A HUD dialog for the reason of the hint; NPC
+-- Subtitles draws nothing while the HUD is hidden, so there is no double text.
+local line_wnd, line_end = nil, 0
+
+class "RevivalSystemLine" (CUIScriptWnd)
+function RevivalSystemLine:__init(text) super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("revival_system_black.xml")
+	xml:InitTextWnd("line", self):SetText(text)
+end
+
+function hide_line()
+	local w = line_wnd
+	if not w then
+		return
+	end
+	line_wnd = nil
+	local hud = get_hud()
+	if hud then
+		hud:RemoveDialogToRender(w)
+	end
+end
+
+function show_line(text, ms)
+	local hud = get_hud()
+	if not hud or fx.black_shown() then
+		return
+	end
+	hide_line()
+	line_wnd = RevivalSystemLine(text)
+	line_end = time_global() + ms
+	hud:AddDialogToRender(line_wnd)
+end
+
+-- every tick while down
+function update_line()
+	if line_wnd and time_global() >= line_end then
+		hide_line()
 	end
 end
 

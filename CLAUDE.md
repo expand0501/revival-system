@@ -9,7 +9,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - Only deaths from causes enabled in MCM. Cause = tracked from the last hit before death (hit type + who).
 - Deaths caused by an emission / psi storm: never rescued. A death while sleeping (info `actor_is_sleeping`): never rescued (Expand 2026-12-08: SleepAnimationImSleep can't be interrupted). Other causes while an emission / psi storm is running:
   rescued as usual (if the cause is enabled and everything else fits).
-- Rescuers: companions (always), friendlies, neutrals (MCM chance). Friendlies / neutrals only fight enemies that
+- Rescuers: companions (always), friendlies, neutrals (MCM chance; own faction more often, 2.1.0: `own_chance`, `docs/rules.md`). Friendlies / neutrals only fight enemies that
   are hostile to them too; companions always fight. No rescuer in range → real death.
 - No Azazel mode support. No xrRazom support for now.
 - Target (Expand, 2026-11-26, 0.9.16): Anomaly 1.5.3 + modded exes; G.A.M.M.A. not required. Stock 1.5.3 exes are not supported (DLTX registers the dialog file, DXML + `CScriptXmlInit:NodeExist` the messages). GAMMA integrations stay optional (runtime checks). One medicine list for both games: sections missing in the game are skipped, no FOMOD choice.
@@ -83,6 +83,7 @@ and revive them there, for a price. Built step by step (see "Build progress"); t
 - `src/gamedata/scripts/revival_system_limbs.script`: Body Health System limbs (`recieved_damage` wrapper,
   `limbs_now`, `restore_limbs`, `head_gone`).
 - `src/gamedata/scripts/revival_system_saves.script`: Ironman lives, save block, autosave hold.
+- `src/gamedata/scripts/revival_system_refuse.script`: what a stalker who doesn't help says (recordings per voice, 2.1.0).
 - `src/gamedata/scripts/revival_system_finish.script`: blinding enemies, the finishing (shot / mutant attack);
   exports `RUN_BASE` / `RUN_SPEED` / `RUN_MAX` / `RUN_STUCK`.
 - `src/gamedata/scripts/revival_system_rescue.script`: rescue on the spot (enemies, real / calculated fight,

@@ -1,4 +1,4 @@
--- Revival System 2.0.2-test1 by Expand
+-- Revival System 2.1.0-test1 by Expand
 -- When the player is "killed", nearby companions / friendlies / neutrals can rescue him.
 --
 -- 0.1.0 = step 1 of the build plan (catching the death + knockdown):
@@ -505,6 +505,7 @@ end
 -- every time event, callback, window, sound and part of a knockdown stopped (cleanup and the carry's level change;
 -- 1.7.0: one list for both)
 local function stop_parts()
+	hud.hide_line()
 	RemoveTimeEvent("revival_system_calc", "layer")
 	RemoveTimeEvent("revival_system_tick", "tick")
 	RemoveTimeEvent("revival_system_fx", "start")
@@ -623,6 +624,7 @@ end
 local function start_blackout()
 	revival_system_help.clear()
 	hud.hide_hint()
+	hud.hide_line()
 	rescue.keep_savior()
 	seq.stage = "black"
 	seq.t_stage = time_global()
@@ -1278,6 +1280,7 @@ end
 -- tick, stage "knock": on the ground (fight, help, finishing, the decision); 1.7.0: the stages of tick() are functions
 local function stage_knock(actor, now)
 	hud.update_hint(now)
+	hud.update_line()
 	-- the time on the ground runs out (0.6.7); the sound follows the blinks (fx.blink_event, the same values here)
 	fx.ending(now)
 	seq.vol_k = fx.knock_vol(now)
@@ -1943,6 +1946,7 @@ end
 local function actor_on_net_destroy()
 	fx.hide_black()  -- the HUD goes away with the level: never leave our window in its list
 	hud.hide_hint()
+	hud.hide_line()
 	revival_system_road.stop()
 	revival_system_shots.stop()  -- the 60 s after a wake-up (2.0.1)
 	if changing_level then
